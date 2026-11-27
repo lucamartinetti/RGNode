@@ -424,6 +424,20 @@ namespace RNS {
 		inline static void stamp_path_requests(bool stamp) { _stamp_path_requests = stamp; }
 		inline static NetStamp::Cost path_request_stamp_value() { return _path_request_stamp_value; }
 		inline static void path_request_stamp_value(NetStamp::Cost value) { _path_request_stamp_value = value; }
+		// Network stamps on this node's own announces (RETICULUM_BEHAVIOUR.md
+		// §8). announce_stamp() writes the extension for a destination that
+		// has its stamp; for one that has not, it sees that one gets made.
+		static bool announce_stamp(const Destination& destination, const Bytes& app_data, bool path_response, uint8_t* ext);
+		// Where stamps are kept across restarts: load() fills in
+		// NetStamp::STAMP_LENGTH bytes and returns true when it has a stamp
+		// for the destination; save() keeps one.
+		typedef bool (*load_stamp)(const Bytes& destination_hash, uint8_t* stamp);
+		typedef void (*save_stamp)(const Bytes& destination_hash, const uint8_t* stamp);
+		inline static void set_stamp_store(load_stamp load, save_stamp save) { _load_stamp = load; _save_stamp = save; }
+		inline static bool stamp_announces() { return _stamp_announces; }
+		inline static void stamp_announces(bool stamp) { _stamp_announces = stamp; }
+		inline static NetStamp::Cost announce_stamp_value() { return _announce_stamp_value; }
+		inline static void announce_stamp_value(NetStamp::Cost value) { _announce_stamp_value = value; }
 		static bool detach_interfaces();
 		static void drop_announce_queues();
 		static bool announce_cap_allows(const Interface& interface, const Packet& announce, double now);
@@ -574,7 +588,29 @@ namespace RNS {
 		static NetStamp::Search _path_request_stamp_search;
 		static bool _stamp_path_requests;
 		static NetStamp::Cost _path_request_stamp_value;
+
+		// The stamp of a destination this node announces (RETICULUM_BEHAVIOUR.md §8).
+		struct AnnounceStamp {
+			enum State : uint8_t { WANTED, READY, NONE_TO_MAKE };
+			Bytes destination_hash;
+			uint8_t stamp[NetStamp::STAMP_LENGTH];
+			State state = WANTED;
+			bool announce_again = false;  // announced without a stamp meanwhile
+			Bytes app_data;               // the app data of that announce
+		};
+		static const uint8_t ANNOUNCE_STAMPS = 3;
+		static AnnounceStamp _announce_stamps[ANNOUNCE_STAMPS];
+		static uint8_t _announce_stamp_count;
+		static NetStamp::Search _announce_stamp_search;
+		static int8_t _announce_stamp_searching;  // which one the search is for; -1: none
+		static double _announce_stamp_search_started;
+		static bool _stamp_announces;
+		static NetStamp::Cost _announce_stamp_value;
+		static load_stamp _load_stamp;
+		static save_stamp _save_stamp;
 		static bool work_on_path_request_stamp();
+		static void work_on_announce_stamp();
+		static bool announce_stamp_material(const Bytes& destination_hash, uint8_t* material);
 
 		// CBA
 		static std::map<Bytes, PacketEntry> _packet_table;           // A lookup table containing announce packets for known paths

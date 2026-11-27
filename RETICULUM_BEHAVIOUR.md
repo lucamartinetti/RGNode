@@ -168,6 +168,9 @@ These are RTNode's own choices, made to match other nodes:
 | First announce | 1 minute after boot |
 | IFAC network name and key | published only when the user turns that on (off by default) |
 
+Like every announce the node makes, this one also ends in the node's network
+stamp once it has one (§8, "Announces"), after the discovery stamp.
+
 ## 6. The link MTU in a relayed link request
 
 *Code: `fit_link_request_mtu()` in `Transport.cpp`.*
@@ -358,3 +361,48 @@ on average, so the request goes out about a second late.
 |---|---|---|
 | `RNS_STAMP_PATH_REQUESTS` | 1 | 0: the node makes no path request stamps; ones that arrive are still passed on |
 | `RNS_PATH_REQUEST_STAMP_VALUE` | 15.8 | the value its stamps are made for |
+
+### Announces
+
+*Code: `Destination::announce()` and `Destination::stamp_material()` in
+`Destination.cpp`; `Transport::announce_stamp()` and
+`work_on_announce_stamp()` in `Transport.cpp`; `StampStore.h`.*
+
+**Announces the node passes on** are left as they are. The stamp is part of
+the app data the announcing device signed.
+
+**The node's own announces** (its probe destination, and the interface
+discovery destination of §5) end in the extension once the node has that
+destination's stamp, made at value 25. The link cost in it is 0: none of the
+node's destinations checks a link request's stamp, so nobody need make one.
+
+**Making the stamp** takes 33.5 million hashes on average, minutes on an
+ESP32-S3, so it is made once and kept:
+
+- The search starts when the destination first announces. It runs as a path
+  request's does, up to 2 ms in a pass of the main loop, but only in a pass
+  where no path request is waiting for a stamp.
+- Until the stamp is found the destination's announces go out without one,
+  so that the node is reachable at once where stamps are not required. When
+  it is found, the node makes the last of those announces again, with the
+  same app data and the stamp. An announce that answered a path request is
+  not made again.
+- One search runs at a time, and the node keeps stamps for three
+  destinations. A fourth announces without one.
+- A found stamp is kept in NVS (namespace `rtnode`, key `ns` and the first
+  12 hex digits of the destination hash). After a restart it is used again
+  if it still meets the value for that destination; otherwise a new one is
+  made.
+- An announce that the 18 bytes would make larger than a packet holds goes
+  without them.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_STAMP_ANNOUNCES` | 1 | 0: the node's announces carry no stamp |
+| `RNS_ANNOUNCE_STAMP_VALUE` | 25.0 | the value its stamps are made for |
+
+**Nodes from before 1.6** take the 18 bytes for app data. For the probe
+destination that changes nothing. An interface discovery announce they then
+ignore: they look for the discovery stamp in the last 32 bytes of the app
+data, and find most of the extension there. They ignore the discovery
+announce of every Reticulum 1.6.1 node for the same reason.

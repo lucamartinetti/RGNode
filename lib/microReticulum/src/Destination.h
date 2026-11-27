@@ -198,6 +198,10 @@ namespace RNS {
 		//inline Type::Link::status status() const { assert(_object); return _object->_status; }
 		inline const Callbacks& callbacks() const { assert(_object); return _object->_callbacks; }
 		inline const Identity& identity() const { assert(_object); return _object->_identity; }
+		// What this destination's announce stamp is made over (RETICULUM_BEHAVIOUR.md
+		// §8): NetStamp::DESTINATION_MATERIAL_LENGTH bytes. False for a destination
+		// without the identity or the name hash an announce carries.
+		bool stamp_material(uint8_t* material) const;
 		inline const std::map<Bytes, PathResponse>& path_responses() const { assert(_object); return _object->_path_responses; }
 		inline const std::map<Bytes, RequestHandler>& request_handlers() const { assert(_object); return _object->_request_handlers; }
 

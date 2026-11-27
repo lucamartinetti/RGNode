@@ -116,13 +116,22 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 /*static*/ std::map<Bytes, Bytes> Transport::_pending_local_path_requests;
 
 // Network stamps (RETICULUM_BEHAVIOUR.md §8). A build can turn stamping of
-// path requests off, or change the value they are stamped to.
+// path requests or of announces off, or change the value they are stamped to.
 #ifndef RNS_STAMP_PATH_REQUESTS
 #define RNS_STAMP_PATH_REQUESTS 1
 #endif
 #ifndef RNS_PATH_REQUEST_STAMP_VALUE
 #define RNS_PATH_REQUEST_STAMP_VALUE 15.8
 #endif
+#ifndef RNS_STAMP_ANNOUNCES
+#define RNS_STAMP_ANNOUNCES 1
+#endif
+#ifndef RNS_ANNOUNCE_STAMP_VALUE
+#define RNS_ANNOUNCE_STAMP_VALUE 25.0
+#endif
+// What the destinations this node announces ask of a link request: nothing.
+// None of them checks a link request's stamp.
+static const NetStamp::Cost ANNOUNCED_LINK_COST = 0;
 // The search for a stamp gets up to this long in each loop() pass, as the one
 // in Advertise.h does.
 static const uint64_t STAMP_SLICE_MS = 2;
@@ -133,6 +142,15 @@ static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
 /*static*/ NetStamp::Search Transport::_path_request_stamp_search;
 /*static*/ bool Transport::_stamp_path_requests = (RNS_STAMP_PATH_REQUESTS != 0);
 /*static*/ NetStamp::Cost Transport::_path_request_stamp_value = NetStamp::cost(RNS_PATH_REQUEST_STAMP_VALUE);
+/*static*/ Transport::AnnounceStamp Transport::_announce_stamps[Transport::ANNOUNCE_STAMPS];
+/*static*/ uint8_t Transport::_announce_stamp_count = 0;
+/*static*/ NetStamp::Search Transport::_announce_stamp_search;
+/*static*/ int8_t Transport::_announce_stamp_searching = -1;
+/*static*/ double Transport::_announce_stamp_search_started = 0;
+/*static*/ bool Transport::_stamp_announces = (RNS_STAMP_ANNOUNCES != 0);
+/*static*/ NetStamp::Cost Transport::_announce_stamp_value = NetStamp::cost(RNS_ANNOUNCE_STAMP_VALUE);
+/*static*/ Transport::load_stamp Transport::_load_stamp = nullptr;
+/*static*/ Transport::save_stamp Transport::_save_stamp = nullptr;
 
 /*static*/ double Transport::_start_time				= 0.0;
 /*static*/ bool Transport::_jobs_locked					= false;
@@ -3984,9 +4002,13 @@ will announce it.
 	return true;
 }
 
-// RETICULUM_BEHAVIOUR.md §8: one slice of stamp work per loop() pass.
+// RETICULUM_BEHAVIOUR.md §8: one slice of stamp work per loop() pass. A path
+// request waiting for its stamp comes before an announce stamp: someone is
+// waiting for the first, and the second takes minutes either way.
 /*static*/ void Transport::work_on_stamps() {
-	work_on_path_request_stamp();
+	if (!work_on_path_request_stamp()) {
+		work_on_announce_stamp();
+	}
 }
 
 // Runs a search for one slice. True once it has found a stamp.
@@ -4044,6 +4066,114 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 		_path_request_stamp_jobs[--_path_request_stamp_job_count] = PathRequestStampJob();
 	}
 	return true;
+}
+
+// RETICULUM_BEHAVIOUR.md §8: writes the extension that ends an announce of
+// this destination. False while the destination has no stamp: the announce
+// then goes without, and, unless it answers a path request, is made again
+// with the same app data once the stamp is there.
+/*static*/ bool Transport::announce_stamp(const Destination& destination, const Bytes& app_data, bool path_response, uint8_t* ext) {
+	if (!_stamp_announces) { return false; }
+	const Bytes& destination_hash = destination.hash();
+	AnnounceStamp* entry = nullptr;
+	for (uint8_t i = 0; i < _announce_stamp_count; i++) {
+		if (_announce_stamps[i].destination_hash == destination_hash) { entry = &_announce_stamps[i]; }
+	}
+	if (!entry) {
+		uint8_t material[NetStamp::DESTINATION_MATERIAL_LENGTH];
+		if (_announce_stamp_count >= ANNOUNCE_STAMPS || !destination.stamp_material(material)) {
+			DEBUG("ANNOUNCE-STAMP - none for " + destination_hash.toHex().substr(0,8));
+			return false;
+		}
+		entry = &_announce_stamps[_announce_stamp_count++];
+		entry->destination_hash = destination_hash;
+		// A stamp kept from an earlier run serves if it still meets the
+		// value stamps are made for now.
+		if (_load_stamp && _load_stamp(destination_hash, entry->stamp)
+		    && NetStamp::valid(material, sizeof(material), entry->stamp, NetStamp::STAMP_LENGTH, _announce_stamp_value)) {
+			entry->state = AnnounceStamp::READY;
+			NOTICE("ANNOUNCE-STAMP - " + destination_hash.toHex().substr(0,8) + " has its stamp from an earlier run");
+		}
+	}
+	if (entry->state == AnnounceStamp::WANTED && !path_response) {
+		entry->announce_again = true;
+		entry->app_data = app_data;
+	}
+	if (entry->state != AnnounceStamp::READY) { return false; }
+	NetStamp::write_announce_ext(ext, entry->stamp, ANNOUNCED_LINK_COST);
+	return true;
+}
+
+// What the announce stamp of one of this node's destinations is made over.
+// False when the destination is no longer registered.
+/*static*/ bool Transport::announce_stamp_material(const Bytes& destination_hash, uint8_t* material) {
+#if defined(DESTINATIONS_SET)
+	for (auto& destination : _destinations) {
+		if (destination.hash() == destination_hash) { return destination.stamp_material(material); }
+	}
+	return false;
+#elif defined(DESTINATIONS_MAP)
+	auto iter = _destinations.find(destination_hash);
+	return iter != _destinations.end() && (*iter).second.stamp_material(material);
+#endif
+}
+
+// A slice of work on the stamp of the first destination that has none.
+/*static*/ void Transport::work_on_announce_stamp() {
+	if (_announce_stamp_searching < 0) {
+		for (uint8_t i = 0; i < _announce_stamp_count && _announce_stamp_searching < 0; i++) {
+			if (_announce_stamps[i].state == AnnounceStamp::WANTED) { _announce_stamp_searching = i; }
+		}
+		if (_announce_stamp_searching < 0) { return; }
+		AnnounceStamp& entry = _announce_stamps[_announce_stamp_searching];
+		uint8_t material[NetStamp::DESTINATION_MATERIAL_LENGTH];
+		const Bytes seed = Cryptography::random(NetStamp::STAMP_LENGTH);
+		if (!announce_stamp_material(entry.destination_hash, material)
+		    || !_announce_stamp_search.begin(material, sizeof(material), _announce_stamp_value, seed.data())) {
+			// The destination has gone. Its announces, should it come
+			// back, go without a stamp.
+			entry.state = AnnounceStamp::NONE_TO_MAKE;
+			entry.announce_again = false;
+			entry.app_data.clear();
+			_announce_stamp_searching = -1;
+			return;
+		}
+		_announce_stamp_search_started = OS::time();
+		NOTICE("ANNOUNCE-STAMP - making one for " + entry.destination_hash.toHex().substr(0,8) + " at value " + std::to_string(_announce_stamp_value / 256.0).substr(0,5)
+			+ ", a slice per loop pass");
+	}
+
+	if (!search_for_a_slice(_announce_stamp_search)) { return; }
+
+	AnnounceStamp& entry = _announce_stamps[_announce_stamp_searching];
+	memcpy(entry.stamp, _announce_stamp_search.stamp(), NetStamp::STAMP_LENGTH);
+	entry.state = AnnounceStamp::READY;
+	NOTICE("ANNOUNCE-STAMP - " + entry.destination_hash.toHex().substr(0,8) + " stamped after " + std::to_string((unsigned long long)_announce_stamp_search.tried())
+		+ " tries, " + std::to_string((int)(OS::time() - _announce_stamp_search_started)) + " s");
+	_announce_stamp_search.stop();
+	_announce_stamp_searching = -1;
+	if (_save_stamp) { _save_stamp(entry.destination_hash, entry.stamp); }
+
+	if (entry.announce_again) {
+		entry.announce_again = false;
+		const Bytes app_data = entry.app_data;
+		entry.app_data.clear();
+#if defined(DESTINATIONS_SET)
+		for (auto& destination : _destinations) {
+			if (destination.hash() == entry.destination_hash) {
+				NOTICE("ANNOUNCE-STAMP - announcing " + entry.destination_hash.toHex().substr(0,8) + " again, with its stamp");
+				Destination(destination).announce(app_data);
+				break;
+			}
+		}
+#elif defined(DESTINATIONS_MAP)
+		auto iter = _destinations.find(entry.destination_hash);
+		if (iter != _destinations.end()) {
+			NOTICE("ANNOUNCE-STAMP - announcing " + entry.destination_hash.toHex().substr(0,8) + " again, with its stamp");
+			(*iter).second.announce(app_data);
+		}
+#endif
+	}
 }
 
 /*static*/ uint64_t Transport::announce_emitted(const Packet& packet) {

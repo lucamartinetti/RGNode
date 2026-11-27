@@ -36,6 +36,7 @@
 #include "TcpInterface.h"
 #include "FirewallConfig.h"
 #include "Advertise.h"
+#include "StampStore.h"
 #include "BleInterface.h"
 #include "MdnsService.h"
 #include "EthernetUsb.h"
@@ -1268,6 +1269,10 @@ void setup() {
       reticulum.transport_enabled(op_mode == MODE_TNC);
 #endif
       reticulum.probe_destination_enabled(true);
+#ifdef FIREWALL_MODE
+      // Announce stamps found in an earlier run (RETICULUM_BEHAVIOUR.md §8).
+      stamp_store_init();
+#endif
       reticulum.start();
 
 #ifdef FIREWALL_MODE
