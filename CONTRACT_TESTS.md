@@ -106,6 +106,78 @@ held back; backbone ones wait for the cap:
 At SF10 an echo round over LoRa (request, proof, reply) is about 5 s of
 airtime; the two LoRa flows keep the channel about a quarter busy.
 
+## Network stamps, on a host
+
+Reticulum 1.6's stamps on path requests and announces
+([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §8) are checked against
+Python Reticulum without a board. `tests/host_node/run.sh` builds RTNode's
+transport for the host (`host_node.cpp`: `lib/microReticulum`, compiled as
+the V4 firmware compiles it, with one TCP link where a board has its radio
+and one where it has its backbone) and puts it between three Python
+instances (`stamp_agent.py`):
+
+```
+phone --- host_node --- server --- remote
+    LAN side       backbone
+```
+
+The server is a transport node whose listener for the node is in gateway
+mode. In most scenarios it and the remote require stamps (`enforce_stamps`),
+as Reticulum 1.6.2 is to do by default.
+
+```
+pio run -e rtnode_heltec_v4        # once: fetches the libraries the host build uses
+tests/host_node/run.sh --before <commit> --python <python with rns 1.6.1> --old-python <python with rns 1.5.7>
+```
+
+`--before` also builds the tree as it was at a commit from before the
+change, and `--old-python` gives the phone a Reticulum from before 1.6; both
+are optional and the scenarios that need them are skipped without. It takes
+about a quarter of an hour, most of it Python making value-25 stamps.
+
+| Check | Yes when |
+|---|---|
+| phone-path | the phone finds a path to the remote's announced destination (asked 12 s after the server heard the announce, so the path comes from the request) |
+| phone-path-silent | the phone finds a path to a destination the remote never announced |
+| phone-announce | the server learns of the phone from the phone's announce |
+| node-announce | the server learns of the node's probe destination from the node's announce |
+
+What should come out, and did on 2026-11-27 (rns 1.6.1; the old phone on
+rns 1.5.7):
+
+| Scenario | Node build | Others require stamps | phone-path | phone-path-silent | phone-announce | node-announce |
+|---|---|---|---|---|---|---|
+| before, phone on 1.6 | before the change | yes | no | no | yes | no |
+| before, phone without stamps | before the change | yes | no | no | no | no |
+| before, nobody requires stamps | before the change | no | yes | yes | yes | yes |
+| phone on 1.6 | as built | yes | yes | yes | yes | yes |
+| phone without stamps | as built | yes | yes | yes | no | yes |
+| phone on Reticulum before 1.6 | as built | yes | yes | yes | no | yes |
+| nobody requires stamps, phone on 1.6 | as built | no | yes | yes | yes | yes |
+| nobody requires stamps, phone before 1.6 | as built | no | yes | yes | yes | yes |
+| stamping off, phone on 1.6 | `RNS_STAMP_PATH_REQUESTS=0`, `RNS_STAMP_ANNOUNCES=0` | yes | yes | yes | yes | no |
+| stamping off, phone without stamps | the same | yes | no | no | no | no |
+| busy with an announce stamp | `RNS_ANNOUNCE_STAMP_VALUE=60` (never found) | yes | yes | yes | no | no |
+| node requires stamps, phone on 1.6 | `RNS_REQUIRE_STAMPS=1` | no | yes | yes | yes | yes |
+| node requires stamps, phone without stamps | the same | no | no | no | no | yes |
+
+Read across:
+
+- **Before the change** a node loses the stamp of every path request it
+  passes on, so behind a server that requires stamps even a phone on 1.6
+  finds nothing. The phone's own announce gets through: its stamp is in the
+  app data, which the node never read.
+- **A phone that stamps** has its stamp passed on. **A phone that does not**
+  has its path requests stamped by the node. Its announces the node cannot
+  help: the stamp would have to be in the data the phone signed. Such a
+  phone finds others, and is not found from beyond a node that requires
+  stamps, until its app is on Reticulum 1.6.
+- **The node's own announce** is taken by the server once the node has made
+  its stamp, and a node restarted with the stamp it kept is taken at once.
+
+This is the transport code and nothing a board adds: no radio, no 2 ms
+slices on an ESP32, no NVS, no heap limits. Those are in "Open".
+
 ## What is not an RTNode fault
 
 - **prnsd does not look for unknown paths in full mode.** A transport node
@@ -204,6 +276,15 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
 
 ## Open
 
+- **Network stamps have not run on a board.** The host run above covers
+  what the node says and accepts. On a V4 it remains to see: how long a
+  path request stamp takes (the node logs `PATH-REQ-STAMP - … stamped after
+  N tries, M ms`; expected about a second) and an announce stamp
+  (`ANNOUNCE-STAMP - … stamped after N tries, S s`; expected some ten
+  minutes, once per destination); that the loop and the heap stay within
+  PERFORMANCE_STRATEGY.md's budgets while an announce stamp is made; and
+  that a restart finds the stamp in NVS (`ANNOUNCE-STAMP - … has its stamp
+  from an earlier run`).
 - **Loop time.** `[STALL]` and `[RES]` now attribute time to `rx` (Reticulum
   processing a received packet), `jobs` (`reticulum.loop()`: Transport jobs,
   every interface's `loop()`, the filesystem), `ble` and `display` (measured
