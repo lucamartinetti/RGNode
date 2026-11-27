@@ -232,3 +232,75 @@ cap alone: the firewall protects LAN-side devices from the backbone, never
 from each other.
 
 Under heap pressure the node empties every announce queue.
+
+## 8. Network stamps
+
+*Code: `lib/microReticulum/src/NetStamp.h` (formats, costs, the search);
+tests in `tests/native/test_net_stamp.cpp`, with vectors from Reticulum
+itself (`tests/native/net_stamp_vectors.py`).*
+
+From 1.6, Reticulum asks for a little proof of work, a *stamp*, on every
+announce and every path request, so that flooding a network with them costs
+the sender something
+(https://reticulum.network/manual/protecting.html). 1.6.0 reads stamps and
+requires none. 1.6.1 also makes them by default. 1.6.2 is to require them by
+default: a node that does drops announces and path requests whose stamp is
+missing or too weak.
+
+**A stamp** is 14 bytes. It is good for some *material* at some *cost* when
+the SHA-256 of the material followed by the stamp, read as one 256-bit
+big-endian number, is no greater than the cost's *target*. The material is
+hashed as it is: no workblock is made from it first, as there is for the
+32-byte stamp of an interface discovery announce (§5).
+
+**Costs** run from 0 to 100 and are counted in 1/256ths. A cost written as a
+decimal is the nearest 1/256th (15.8 is 4045/256). The target for a whole
+cost *c* is 2^(256−*c*), so the hash starts with *c* zero bits and each
+whole step doubles the work. The 255 steps between two whole costs come from
+a table of 256 numbers, M[*f*] = floor(2^33 · 2^(*f*/256)), which every node
+holds to the last bit (the SHA-256 of the table, written as decimal numbers
+with commas between, is `55ba3ce1…8ac24f48`). For a cost of *c*/256, write
+65536 − *c* as 256·*i* + *f* with *f* below 256: the target is
+floor(M[*f*] · 2^*i* / 2^33). Cost 0 has every hash pass. A stamp's *value*
+is the highest cost it meets (1/256th less when the hash is exactly a
+target).
+
+| What | Value |
+|---|---|
+| Stamp size | 14 bytes |
+| First byte of a stamp extension | `0xC1` |
+| Path request stamp: value made / cost required | 15.8 / 15.8 (about 57,000 hashes) |
+| Announce stamp: value made / cost required | 25 / 23.5 (about 33.5 million hashes) |
+| Highest cost | 100 |
+
+**On a path request.** The stamp's material is the destination hash asked
+for, then the request's tag: 32 bytes. It does not cover the transport id,
+so it stays good when another node passes the request on under its own id.
+A path request's data is one of three lengths, and nothing else:
+
+| Bytes | Parts |
+|---|---|
+| 32 | destination hash, tag (before 1.6, from a node that is not a transport node) |
+| 48 | destination hash, transport id, tag (before 1.6, or unstamped) |
+| 64 | destination hash, transport id, tag, extension |
+
+The 16-byte extension is the marker `0xC1`, a flags byte, and the stamp. The
+flags are `0x00`. A node that stamps, passing on a request from one that
+doesn't, may send flags `0xFF` and a stamp of zeros instead, to say so.
+
+**On an announce.** The stamp's material is the destination hash, the public
+key and the name hash: 90 bytes, the same for every announce of that
+destination, so one stamp serves them all. The announce's app data ends in
+an 18-byte extension, signed with the rest of it:
+
+| Bytes | Part |
+|---|---|
+| 1 | the marker `0xC1` |
+| 1 | flags, `0x00` |
+| 14 | the stamp |
+| 1 | the 1/256ths of the cost the destination asks of a link request |
+| 1 | the whole part of that cost; the top bit is kept for a later format and is 0 |
+
+A node that does not read stamps sees those 18 bytes as part of the app
+data. Link requests are stamped too, inside the keys they carry; only the
+destination checks that, never a node in between.
