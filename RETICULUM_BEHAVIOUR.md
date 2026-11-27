@@ -304,3 +304,57 @@ an 18-byte extension, signed with the rest of it:
 A node that does not read stamps sees those 18 bytes as part of the app
 data. Link requests are stamped too, inside the keys they carry; only the
 destination checks that, never a node in between.
+
+### Path requests
+
+*Code: `Transport::path_request_handler()`, `path_request()`,
+`forward_path_request()`, `request_path()`, `queue_path_request_stamp()` and
+`work_on_stamps()` in `Transport.cpp`.*
+
+**Reading one.** A path request whose data is not 32, 48 or 64 bytes is
+ignored. The tag is the 16 bytes after the transport id (after the
+destination hash in the 32-byte form), and a 64-byte request's extension is
+kept beside it.
+
+**Passing one on that has a stamp.** The request goes on under this node's
+transport id with the tag and the extension it came with, byte for byte. The
+stamp was made by whoever first sent the request and does not cover the
+transport id, so it is as good after the hop as before it. An extension that
+does not start with the marker is passed on the same way: the node does not
+change what it cannot read.
+
+**Stamping.** The node makes a stamp, at value 15.8, for:
+- every path request it sends for itself;
+- a request it passes on that has no stamp (48 or 32 bytes, or flags
+  `0xFF`) and came from a LAN-side device: LoRa, Bluetooth, the local TCP
+  server. The stamp is over the destination asked for and the request's own
+  tag, so the tag still stops the request coming round again.
+
+A LAN-side device is one of the node's own, as the firewall has it, and the
+node does for it what a Reticulum instance does for the programs attached to
+it. A phone app from before 1.6 then still finds paths through a backbone
+that requires stamps.
+
+A request without a stamp that came from the backbone is passed on as it
+came: the node does no proof of work for strangers. (Reticulum 1.6.1 does
+none for them either, and adds the `0xFF` extension when it passes such a
+request on. RTNode leaves it off: 16 bytes of LoRa airtime that tell the next
+node only what the missing stamp already does.)
+
+**The work.** A request waiting for a stamp sits in a queue of eight, enough
+for a few devices asking at once. The search for the first one's stamp runs
+for up to 2 ms in each pass of the main loop, 16 candidates between looks at
+the clock, from a random starting stamp. A stamp at 15.8 takes 57,000 hashes
+on average, so the request goes out about a second late.
+
+- With the queue full, a request goes on at once without a stamp, as it did
+  before the node made stamps.
+- The node queues one request of its own per destination and interface, and
+  one copy of a request it passes on.
+- A request still waiting after `PATH_REQUEST_TIMEOUT` (15 s) is dropped:
+  whoever asked has stopped waiting.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_STAMP_PATH_REQUESTS` | 1 | 0: the node makes no path request stamps; ones that arrive are still passed on |
+| `RNS_PATH_REQUEST_STAMP_VALUE` | 15.8 | the value its stamps are made for |

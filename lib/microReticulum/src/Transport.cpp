@@ -115,6 +115,25 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 /*static*/ std::set<Bytes> Transport::_control_hashes;
 /*static*/ std::map<Bytes, Bytes> Transport::_pending_local_path_requests;
 
+// Network stamps (RETICULUM_BEHAVIOUR.md §8). A build can turn stamping of
+// path requests off, or change the value they are stamped to.
+#ifndef RNS_STAMP_PATH_REQUESTS
+#define RNS_STAMP_PATH_REQUESTS 1
+#endif
+#ifndef RNS_PATH_REQUEST_STAMP_VALUE
+#define RNS_PATH_REQUEST_STAMP_VALUE 15.8
+#endif
+// The search for a stamp gets up to this long in each loop() pass, as the one
+// in Advertise.h does.
+static const uint64_t STAMP_SLICE_MS = 2;
+// Candidates tried between two looks at the clock.
+static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
+/*static*/ Transport::PathRequestStampJob Transport::_path_request_stamp_jobs[Transport::PATH_REQUEST_STAMP_JOBS];
+/*static*/ uint8_t Transport::_path_request_stamp_job_count = 0;
+/*static*/ NetStamp::Search Transport::_path_request_stamp_search;
+/*static*/ bool Transport::_stamp_path_requests = (RNS_STAMP_PATH_REQUESTS != 0);
+/*static*/ NetStamp::Cost Transport::_path_request_stamp_value = NetStamp::cost(RNS_PATH_REQUEST_STAMP_VALUE);
+
 /*static*/ double Transport::_start_time				= 0.0;
 /*static*/ bool Transport::_jobs_locked					= false;
 /*static*/ bool Transport::_jobs_running				= false;
@@ -444,6 +463,7 @@ static void fit_link_request_mtu(const Packet& request, const Interface& onward,
 		_jobs_last_run = OS::time();
 	}
 	release_held_announces();
+	work_on_stamps();
 }
 
 // Set while a held announce is let back in through inbound(), which then
@@ -3623,7 +3643,7 @@ will announce it.
 :param on_interface: If specified, the path request will only be sent on this interface. In normal use, Reticulum handles this automatically, and this parameter should not be used.
 */
 ///*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface /*= {Type::NONE}*/, const Bytes& tag /*= {}*/, bool recursive /*= false*/) {
-/*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag /*= {}*/, bool recursive /*= false*/) {
+/*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag /*= {}*/, bool recursive /*= false*/, const Bytes& ext /*= {}*/) {
 	Bytes request_tag;
 	if (!tag) {
 		request_tag = Identity::get_random_hash();
@@ -3632,12 +3652,24 @@ will announce it.
 		request_tag = tag;
 	}
 
+	// RETICULUM_BEHAVIOUR.md §8: a request this node makes itself (it has
+	// no tag yet) waits for its stamp, and comes back through here with it.
+	// With the queue full it goes now, without one.
+	if (!tag && !ext && _stamp_path_requests
+	    && queue_path_request_stamp(destination_hash, request_tag, on_interface, false, recursive)) {
+		flatmap_upsert(_path_requests, destination_hash, OS::time());
+		return;
+	}
+
 	Bytes path_request_data;
 	if (true) {
 		path_request_data = destination_hash + _identity.hash() + request_tag;
 	}
 	else {
 		path_request_data = destination_hash + request_tag;
+	}
+	if (ext) {
+		path_request_data += ext;
 	}
 
 	Destination path_request_dst({Type::NONE}, Type::Destination::OUT, Type::Destination::PLAIN, Type::Transport::APP_NAME, "path.request");
@@ -3679,58 +3711,49 @@ will announce it.
 	TRACE("Transport::path_request_handler");
 	if (data.size() >= 16) { WLOG(packet, "PATH-REQ for " + data.left(16).toHex().substr(0,8) + " from " + packet.receiving_interface().toString()); }
 	try {
-		// If there is at least bytes enough for a destination
-		// hash in the packet, we assume those bytes are the
-		// destination being requested.
-		if (data.size() >= Type::Identity::TRUNCATED_HASHLENGTH/8) {
-			Bytes destination_hash = data.left(Type::Identity::TRUNCATED_HASHLENGTH/8);
-			//TRACE("Transport::path_request_handler: destination_hash: " + destination_hash.toHex());
-			// If there is also enough bytes for a transport
-			// instance ID and at least one tag byte, we
-			// assume the next bytes to be the trasport ID
-			// of the requesting transport instance.
-			Bytes requesting_transport_instance;
-			if (data.size() > (Type::Identity::TRUNCATED_HASHLENGTH/8)*2) {
-				requesting_transport_instance = data.mid(Type::Identity::TRUNCATED_HASHLENGTH/8, Type::Identity::TRUNCATED_HASHLENGTH/8);
-				//TRACE("Transport::path_request_handler: requesting_transport_instance: " + requesting_transport_instance.toHex());
+		// RETICULUM_BEHAVIOUR.md §8: a path request's data is 32, 48 or 64
+		// bytes. The tag and the stamp extension are kept apart: the
+		// extension goes on with the request exactly as it came.
+		const size_t hash_length = Type::Identity::TRUNCATED_HASHLENGTH/8;
+		NetStamp::PathRequest request;
+		if (!NetStamp::parse_path_request(data.data(), data.size(), request)) {
+			if (data.size() >= hash_length) {
+				DEBUG("Ignoring path request of " + std::to_string(data.size()) + " bytes for " + data.left(hash_length).toHex());
 			}
+			return;
+		}
+		Bytes destination_hash = data.left(hash_length);
+		//TRACE("Transport::path_request_handler: destination_hash: " + destination_hash.toHex());
+		Bytes requesting_transport_instance;
+		if (request.transport_id) {
+			requesting_transport_instance = data.mid(hash_length, hash_length);
+			//TRACE("Transport::path_request_handler: requesting_transport_instance: " + requesting_transport_instance.toHex());
+		}
+		Bytes tag_bytes = data.mid(request.tag - data.data(), hash_length);
+		//TRACE("Transport::path_request_handler: tag_bytes: " + tag_bytes.toHex());
+		Bytes ext;
+		if (request.ext) {
+			ext = data.mid(request.ext - data.data(), NetStamp::PR_EXT_LENGTH);
+		}
 
-			Bytes tag_bytes;
-			if (data.size() > Type::Identity::TRUNCATED_HASHLENGTH/8*2) {
-				tag_bytes = data.mid(Type::Identity::TRUNCATED_HASHLENGTH/8*2);
-			}
-			else if (data.size() > Type::Identity::TRUNCATED_HASHLENGTH/8) {
-				tag_bytes = data.mid(Type::Identity::TRUNCATED_HASHLENGTH/8);
-			}
+		Bytes unique_tag = destination_hash + tag_bytes;
+		//TRACE("Transport::path_request_handler: unique_tag: " + unique_tag.toHex());
 
-			if (tag_bytes) {
-				//TRACE("Transport::path_request_handler: tag_bytes: " + tag_bytes.toHex());
-				if (tag_bytes.size() > Type::Identity::TRUNCATED_HASHLENGTH/8) {
-					tag_bytes = tag_bytes.left(Type::Identity::TRUNCATED_HASHLENGTH/8);
-				}
+		if (_discovery_pr_tags.find(unique_tag) == _discovery_pr_tags.end()) {
+			// CBA ACCUMULATES
+			_discovery_pr_tags.insert(unique_tag);
 
-				Bytes unique_tag = destination_hash + tag_bytes;
-				//TRACE("Transport::path_request_handler: unique_tag: " + unique_tag.toHex());
-
-				if (_discovery_pr_tags.find(unique_tag) == _discovery_pr_tags.end()) {
-					// CBA ACCUMULATES
-					_discovery_pr_tags.insert(unique_tag);
-
-					path_request(
-						destination_hash,
-						false,
-						packet.receiving_interface(),
-						requesting_transport_instance,
-						tag_bytes
-					);
-				}
-				else {
-					NOTICE("[PKT] PATH-REQ-DUP for " + destination_hash.toHex().substr(0,8));
-				}
-			}
-			else {
-				DEBUG("Ignoring tagless path request for " + destination_hash.toHex());
-			}
+			path_request(
+				destination_hash,
+				false,
+				packet.receiving_interface(),
+				requesting_transport_instance,
+				tag_bytes,
+				ext
+			);
+		}
+		else {
+			NOTICE("[PKT] PATH-REQ-DUP for " + destination_hash.toHex().substr(0,8));
 		}
 	}
 	catch (std::exception& e) {
@@ -3738,7 +3761,7 @@ will announce it.
 	}
 }
 
-/*static*/ void Transport::path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id /*= {}*/, const Bytes& tag /*= {}*/) {
+/*static*/ void Transport::path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id /*= {}*/, const Bytes& tag /*= {}*/, const Bytes& ext /*= {}*/) {
 	TRACE("Transport::path_request");
 	bool should_search_for_unknown = false;
 	std::string interface_str;
@@ -3895,19 +3918,14 @@ will announce it.
 			const bool recursive = true;
 #endif
 
-#if defined(INTERFACES_SET)
-			for (const Interface& interface : _interfaces) {
-#elif defined(INTERFACES_LIST)
-			for (Interface& interface : _interfaces) {
-#elif defined(INTERFACES_MAP)
-			for (auto& [hash, interface] : _interfaces) {
-#endif
-				if (interface == attached_interface && interface.is_backbone()) {
-					TRACE("Transport::path_request: not requesting path back to sender on backbone " + interface.toString());
-				} else {
-					TRACE("Transport::path_request: requesting path on interface " + interface.toString());
-					request_path(destination_hash, interface, tag, recursive);
-				}
+			// RETICULUM_BEHAVIOUR.md §8: a request that came with a stamp
+			// goes on with it. One without, from a LAN-side device, waits
+			// for a stamp of ours; with the queue full, and from the
+			// backbone, it goes on as it came.
+			const bool ours_to_stamp = _stamp_path_requests && !attached_interface.is_backbone()
+				&& NetStamp::pr_is_unstamped(ext ? ext.data() : nullptr);
+			if (!ours_to_stamp || !queue_path_request_stamp(destination_hash, tag, attached_interface, true, recursive)) {
+				forward_path_request(destination_hash, attached_interface, tag, recursive, ext);
 			}
 
 			remember_asker(destination_hash, attached_interface);
@@ -3916,6 +3934,116 @@ will announce it.
 	else {
 		DEBUG("Ignoring path request for destination " + destination_hash.toHex() + interface_str + ", no path known");
 	}
+}
+
+// Passes a path request on to every interface but, on the backbone, the one it
+// came from, under this node's transport id and with the tag, and the stamp
+// extension if any, that it had.
+/*static*/ void Transport::forward_path_request(const Bytes& destination_hash, const Interface& attached_interface, const Bytes& tag, bool recursive, const Bytes& ext) {
+#if defined(INTERFACES_SET)
+	for (const Interface& interface : _interfaces) {
+#elif defined(INTERFACES_LIST)
+	for (Interface& interface : _interfaces) {
+#elif defined(INTERFACES_MAP)
+	for (auto& [hash, interface] : _interfaces) {
+#endif
+		if (interface == attached_interface && interface.is_backbone()) {
+			TRACE("Transport::path_request: not requesting path back to sender on backbone " + interface.toString());
+		} else {
+			TRACE("Transport::path_request: requesting path on interface " + interface.toString());
+			request_path(destination_hash, interface, tag, recursive, ext);
+		}
+	}
+}
+
+// RETICULUM_BEHAVIOUR.md §8: puts a path request in the queue for a stamp.
+// False when it has to go without one: the queue is full, or the tag is not
+// one a stamp can be made over.
+/*static*/ bool Transport::queue_path_request_stamp(const Bytes& destination_hash, const Bytes& tag, const Interface& interface, bool forward, bool recursive) {
+	if (destination_hash.size() != NetStamp::HASH_LENGTH || tag.size() != NetStamp::HASH_LENGTH) { return false; }
+	for (uint8_t i = 0; i < _path_request_stamp_job_count; i++) {
+		const PathRequestStampJob& job = _path_request_stamp_jobs[i];
+		// One request of ours for a destination, to the same interfaces, is
+		// enough; so is one copy of a request passed on.
+		if (job.destination_hash == destination_hash && job.forward == forward
+		    && (forward ? job.tag == tag : job.interface == interface)) {
+			return true;
+		}
+	}
+	if (_path_request_stamp_job_count >= PATH_REQUEST_STAMP_JOBS) {
+		NOTICE("PATH-REQ-STAMP - queue full, " + destination_hash.toHex().substr(0,8) + " goes without a stamp");
+		return false;
+	}
+	PathRequestStampJob& job = _path_request_stamp_jobs[_path_request_stamp_job_count++];
+	job.destination_hash = destination_hash;
+	job.tag = tag;
+	job.interface = interface;
+	job.forward = forward;
+	job.recursive = recursive;
+	job.queued = OS::time();
+	return true;
+}
+
+// RETICULUM_BEHAVIOUR.md §8: one slice of stamp work per loop() pass.
+/*static*/ void Transport::work_on_stamps() {
+	work_on_path_request_stamp();
+}
+
+// Runs a search for one slice. True once it has found a stamp.
+static bool search_for_a_slice(NetStamp::Search& search) {
+	const uint64_t slice_start = OS::ltime();
+	bool found = false;
+	do {
+		found = search.run(STAMP_CANDIDATES_PER_LOOK);
+	} while (!found && (OS::ltime() - slice_start) < STAMP_SLICE_MS);
+	return found;
+}
+
+// A slice of work on the stamp the first queued path request waits for.
+// False when no path request is waiting.
+/*static*/ bool Transport::work_on_path_request_stamp() {
+	if (_path_request_stamp_job_count == 0) { return false; }
+	PathRequestStampJob& job = _path_request_stamp_jobs[0];
+	bool done = false;
+
+	if (OS::time() > job.queued + Type::Transport::PATH_REQUEST_TIMEOUT) {
+		// Whoever asked has stopped waiting.
+		NOTICE("PATH-REQ-STAMP - gave up on " + job.destination_hash.toHex().substr(0,8) + " after " + std::to_string((unsigned long)_path_request_stamp_search.tried()) + " tries");
+		done = true;
+	}
+	else {
+		if (!_path_request_stamp_search.running() && !_path_request_stamp_search.found()) {
+			uint8_t material[NetStamp::PR_MATERIAL_LENGTH];
+			NetStamp::pr_material(material, job.destination_hash.data(), job.tag.data());
+			const Bytes seed = Cryptography::random(NetStamp::STAMP_LENGTH);
+			_path_request_stamp_search.begin(material, sizeof(material), _path_request_stamp_value, seed.data());
+		}
+		if (search_for_a_slice(_path_request_stamp_search)) {
+			uint8_t ext[NetStamp::PR_EXT_LENGTH];
+			NetStamp::write_pr_ext(ext, _path_request_stamp_search.stamp());
+			NOTICE("PATH-REQ-STAMP - " + job.destination_hash.toHex().substr(0,8) + " stamped after " + std::to_string((unsigned long)_path_request_stamp_search.tried())
+				+ " tries, " + std::to_string((int)((OS::time() - job.queued) * 1000)) + " ms");
+			// Copies: sending may queue another job and move this one.
+			const PathRequestStampJob ready = job;
+			const Bytes ready_ext(ext, sizeof(ext));
+			if (ready.forward) {
+				forward_path_request(ready.destination_hash, ready.interface, ready.tag, ready.recursive, ready_ext);
+			}
+			else {
+				request_path(ready.destination_hash, ready.interface, ready.tag, ready.recursive, ready_ext);
+			}
+			done = true;
+		}
+	}
+
+	if (done) {
+		_path_request_stamp_search.stop();
+		for (uint8_t i = 1; i < _path_request_stamp_job_count; i++) {
+			_path_request_stamp_jobs[i - 1] = _path_request_stamp_jobs[i];
+		}
+		_path_request_stamp_jobs[--_path_request_stamp_job_count] = PathRequestStampJob();
+	}
+	return true;
 }
 
 /*static*/ uint64_t Transport::announce_emitted(const Packet& packet) {
