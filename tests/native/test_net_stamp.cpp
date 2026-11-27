@@ -253,6 +253,53 @@ static void announce_extensions_are_written_and_refused() {
     check(find_announce_ext(app_data, sizeof(app_data), stamp, link_cost) && link_cost == COST_CAP, "the cap itself is read");
 }
 
+static void announces_are_checked_whole() {
+    // Reticulum made the vector's stamp for 12.25; its value is a little more.
+    const Cost made_for = cost(12.25);
+    check(announce_stamp_valid(ANNOUNCE_DESTINATION, ANNOUNCE_DATA, sizeof(ANNOUNCE_DATA), false, made_for), "Reticulum's announce passes at the cost its stamp was made for");
+    check(announce_stamp_valid(ANNOUNCE_DESTINATION, ANNOUNCE_DATA, sizeof(ANNOUNCE_DATA), false, (Cost)ANNOUNCE_STAMP_VALUE), "and at its stamp's value");
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, ANNOUNCE_DATA, sizeof(ANNOUNCE_DATA), false, (Cost)(ANNOUNCE_STAMP_VALUE + 1)), "and at nothing above");
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, ANNOUNCE_DATA, sizeof(ANNOUNCE_DATA), false, DESTINATION_COST), "so not at the cost announces must meet by default");
+    check(!announce_stamp_valid(PR_DESTINATION, ANNOUNCE_DATA, sizeof(ANNOUNCE_DATA), false, made_for), "nor under another destination hash");
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, ANNOUNCE_DATA, sizeof(ANNOUNCE_DATA) - ANNOUNCE_EXT_LENGTH, false, 0), "the same announce without its extension has no stamp, whatever the cost");
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, ANNOUNCE_DATA, 64 + 10 + 10 + 64, false, 0), "nor has one without app data");
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, ANNOUNCE_DATA, 100, false, 0), "nor one cut short");
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, nullptr, 0, false, 0), "nor none at all");
+
+    uint8_t changed[sizeof(ANNOUNCE_DATA)];
+    memcpy(changed, ANNOUNCE_DATA, sizeof(changed));
+    changed[3] ^= 0x01;  // in the public key
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, changed, sizeof(changed), false, made_for), "a changed public key spoils the stamp");
+    memcpy(changed, ANNOUNCE_DATA, sizeof(changed));
+    changed[64 + 2] ^= 0x01;  // in the name hash
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, changed, sizeof(changed), false, made_for), "and so does a changed name hash");
+    memcpy(changed, ANNOUNCE_DATA, sizeof(changed));
+    changed[64 + 10 + 4] ^= 0x01;  // in the random hash
+    changed[64 + 10 + 10 + 64 + 1] ^= 0x01;  // in the app's own data
+    check(announce_stamp_valid(ANNOUNCE_DESTINATION, changed, sizeof(changed), false, made_for), "the random hash and the app's data are not what the stamp is over");
+
+    // The same announce with a ratchet: 32 more bytes before the signature.
+    uint8_t ratcheted[sizeof(ANNOUNCE_DATA) + 32];
+    const size_t ratchet_at = 64 + 10 + 10;
+    memcpy(ratcheted, ANNOUNCE_DATA, ratchet_at);
+    memset(ratcheted + ratchet_at, 0x5A, 32);
+    memcpy(ratcheted + ratchet_at + 32, ANNOUNCE_DATA + ratchet_at, sizeof(ANNOUNCE_DATA) - ratchet_at);
+    check(announce_stamp_valid(ANNOUNCE_DESTINATION, ratcheted, sizeof(ratcheted), true, made_for), "an announce with a ratchet is checked the same");
+    check(!announce_stamp_valid(ANNOUNCE_DESTINATION, ratcheted, 64 + 10 + 10 + 32 + 64 - 1, true, 0), "and needs its signature to be all there");
+
+    // An extension has to lie in the app data: 18 bytes that end the packet
+    // but begin in the signature are not one, with or without a ratchet.
+    uint8_t short_app_data[64 + 10 + 10 + 32 + 64 + ANNOUNCE_EXT_LENGTH - 1];
+    for (int ratchet = 0; ratchet <= 1; ratchet++) {
+        const size_t length = sizeof(short_app_data) - (ratchet ? 0 : 32);
+        memset(short_app_data, 0x11, sizeof(short_app_data));
+        write_announce_ext(short_app_data + length - ANNOUNCE_EXT_LENGTH, SEED_A, 0);
+        check(!announce_stamp_valid(ANNOUNCE_DESTINATION, short_app_data, length, ratchet == 1, 0), "an extension that begins in the signature is not read");
+        check(announce_stamp_valid(ANNOUNCE_DESTINATION, short_app_data, length, ratchet == 0, 0) == (ratchet == 1),
+              "(the same bytes without a ratchet would hold one: any stamp meets cost 0)");
+    }
+}
+
 static void search_finds_valid_stamps() {
     uint8_t material[PR_MATERIAL_LENGTH];
     pr_material(material, PR_DESTINATION, PR_TAG);
@@ -385,6 +432,7 @@ int main(int argc, char** argv) {
     path_request_extensions_are_told_apart();
     reticulum_announce_reads_back();
     announce_extensions_are_written_and_refused();
+    announces_are_checked_whole();
     search_finds_valid_stamps();
     stamps_made_here_still_pass();
     if (failures == 0) { std::printf("test_net_stamp: all passed\n"); }

@@ -481,4 +481,18 @@ inline bool find_announce_ext(const uint8_t* app_data, size_t length, const uint
 	return true;
 }
 
+// True when an announce carries a stamp that meets cost. data is the announce
+// packet's data: public key, name hash, 10-byte random hash, a 32-byte ratchet
+// when the packet's context flag is set, 64-byte signature, app data.
+inline bool announce_stamp_valid(const uint8_t* destination, const uint8_t* data, size_t length, bool has_ratchet, Cost cost) {
+	const size_t app_data_at = PUBLIC_KEY_LENGTH + NAME_HASH_LENGTH + 10 + (has_ratchet ? 32 : 0) + 64;
+	if (!data || length < app_data_at) { return false; }
+	const uint8_t* stamp = nullptr;
+	Cost link_cost = 0;
+	if (!find_announce_ext(data + app_data_at, length - app_data_at, stamp, link_cost)) { return false; }
+	uint8_t material[DESTINATION_MATERIAL_LENGTH];
+	destination_material(material, destination, data, data + PUBLIC_KEY_LENGTH);
+	return valid(material, sizeof(material), stamp, STAMP_LENGTH, cost);
+}
+
 } }  // namespace RNS::NetStamp

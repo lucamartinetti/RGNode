@@ -406,3 +406,32 @@ destination that changes nothing. An interface discovery announce they then
 ignore: they look for the discovery stamp in the last 32 bytes of the app
 data, and find most of the extension there. They ignore the discovery
 announce of every Reticulum 1.6.1 node for the same reason.
+
+### Requiring stamps
+
+*Code: `Transport::path_request_handler()` and `Transport::inbound()` in
+`Transport.cpp`; `NetStamp::pr_stamp_valid()` and
+`NetStamp::announce_stamp_valid()`.*
+
+Off by default. A node that requires stamps (`enforce_stamps` in Reticulum's
+configuration) drops, on every interface:
+
+- a path request without an extension, with one that does not start with
+  the marker, or whose stamp does not meet the path request cost (15.8). It
+  is dropped before its tag is remembered, so a copy without a good stamp
+  does not shut out one that has it.
+- an announce whose app data does not end in an extension the node can
+  read, or whose stamp does not meet the announce cost (23.5). It is dropped
+  before ingress control (§1) and before its signature is checked: the
+  stamp costs two blocks of SHA-256 to check.
+
+The node then does no proof of work for anyone else: an unstamped request
+from a LAN-side device is dropped like any other, not stamped. So this is
+for a node all of whose devices run Reticulum 1.6.1 or later. One dropped
+packet in 64 is logged, with the count so far.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_REQUIRE_STAMPS` | 0 | 1: drop path requests and announces without a good stamp |
+| `RNS_PATH_REQUEST_COST` | 15.8 | what a path request's stamp must meet |
+| `RNS_ANNOUNCE_COST` | 23.5 | what an announce's stamp must meet |

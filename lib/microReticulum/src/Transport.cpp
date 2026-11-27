@@ -129,6 +129,17 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 #ifndef RNS_ANNOUNCE_STAMP_VALUE
 #define RNS_ANNOUNCE_STAMP_VALUE 25.0
 #endif
+// Off by default: with it on, the node drops the path requests and announces
+// of every device that does not stamp them.
+#ifndef RNS_REQUIRE_STAMPS
+#define RNS_REQUIRE_STAMPS 0
+#endif
+#ifndef RNS_PATH_REQUEST_COST
+#define RNS_PATH_REQUEST_COST 15.8
+#endif
+#ifndef RNS_ANNOUNCE_COST
+#define RNS_ANNOUNCE_COST 23.5
+#endif
 // What the destinations this node announces ask of a link request: nothing.
 // None of them checks a link request's stamp.
 static const NetStamp::Cost ANNOUNCED_LINK_COST = 0;
@@ -151,6 +162,10 @@ static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
 /*static*/ NetStamp::Cost Transport::_announce_stamp_value = NetStamp::cost(RNS_ANNOUNCE_STAMP_VALUE);
 /*static*/ Transport::load_stamp Transport::_load_stamp = nullptr;
 /*static*/ Transport::save_stamp Transport::_save_stamp = nullptr;
+/*static*/ bool Transport::_require_stamps = (RNS_REQUIRE_STAMPS != 0);
+/*static*/ NetStamp::Cost Transport::_path_request_cost = NetStamp::cost(RNS_PATH_REQUEST_COST);
+/*static*/ NetStamp::Cost Transport::_announce_cost = NetStamp::cost(RNS_ANNOUNCE_COST);
+/*static*/ uint32_t Transport::_unstamped_dropped = 0;
 
 /*static*/ double Transport::_start_time				= 0.0;
 /*static*/ bool Transport::_jobs_locked					= false;
@@ -2431,6 +2446,17 @@ static uint32_t ingress_dropped = 0;
 			TRACE("Transport::inbound: Packet is ANNOUNCE");
 			DEBUG("DIAG: ANNOUNCE-IN dest=" + packet.destination_hash().toHex().substr(0,8) + " iface=" + packet.receiving_interface().toString() + " hops=" + std::to_string(packet.hops()));
 
+			// RETICULUM_BEHAVIOUR.md §8, "Requiring stamps". Before ingress
+			// control and the signature: two blocks of SHA-256 settle it.
+			if (_require_stamps && !NetStamp::announce_stamp_valid(packet.destination_hash().data(), packet.data().data(), packet.data().size(),
+			                                                        packet.context_flag() == Type::Packet::FLAG_SET, _announce_cost)) {
+				if (_unstamped_dropped++ % 64 == 0) {
+					NOTICE("STAMP-DROP - announce of " + packet.destination_hash().toHex().substr(0,8) + " from " + packet.receiving_interface().toString()
+						+ " (" + std::to_string(_unstamped_dropped) + " dropped for their stamp so far)");
+				}
+				return;
+			}
+
 			// Ingress control (RETICULUM_BEHAVIOUR.md §1): an announce for a
 			// destination not in the path table, and that no path request is
 			// waiting for, is held while its source floods. Every arrival
@@ -3752,6 +3778,17 @@ will announce it.
 		Bytes ext;
 		if (request.ext) {
 			ext = data.mid(request.ext - data.data(), NetStamp::PR_EXT_LENGTH);
+		}
+
+		// RETICULUM_BEHAVIOUR.md §8, "Requiring stamps". Checked before the
+		// tag is remembered, so that a copy without a good stamp does not
+		// shut out one that has it.
+		if (_require_stamps && !NetStamp::pr_stamp_valid(request.destination, request.tag, request.ext, _path_request_cost)) {
+			if (_unstamped_dropped++ % 64 == 0) {
+				NOTICE("STAMP-DROP - path request for " + destination_hash.toHex().substr(0,8) + " from " + packet.receiving_interface().toString()
+					+ " (" + std::to_string(_unstamped_dropped) + " dropped for their stamp so far)");
+			}
+			return;
 		}
 
 		Bytes unique_tag = destination_hash + tag_bytes;

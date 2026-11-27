@@ -438,6 +438,14 @@ namespace RNS {
 		inline static void stamp_announces(bool stamp) { _stamp_announces = stamp; }
 		inline static NetStamp::Cost announce_stamp_value() { return _announce_stamp_value; }
 		inline static void announce_stamp_value(NetStamp::Cost value) { _announce_stamp_value = value; }
+		// Requiring stamps of others (RETICULUM_BEHAVIOUR.md §8); off unless
+		// turned on. The costs are what a path request and an announce must meet.
+		inline static bool require_stamps() { return _require_stamps; }
+		inline static void require_stamps(bool require) { _require_stamps = require; }
+		inline static NetStamp::Cost path_request_cost() { return _path_request_cost; }
+		inline static void path_request_cost(NetStamp::Cost cost) { _path_request_cost = cost; }
+		inline static NetStamp::Cost announce_cost() { return _announce_cost; }
+		inline static void announce_cost(NetStamp::Cost cost) { _announce_cost = cost; }
 		static bool detach_interfaces();
 		static void drop_announce_queues();
 		static bool announce_cap_allows(const Interface& interface, const Packet& announce, double now);
@@ -608,6 +616,10 @@ namespace RNS {
 		static NetStamp::Cost _announce_stamp_value;
 		static load_stamp _load_stamp;
 		static save_stamp _save_stamp;
+		static bool _require_stamps;
+		static NetStamp::Cost _path_request_cost;
+		static NetStamp::Cost _announce_cost;
+		static uint32_t _unstamped_dropped;
 		static bool work_on_path_request_stamp();
 		static void work_on_announce_stamp();
 		static bool announce_stamp_material(const Bytes& destination_hash, uint8_t* material);
