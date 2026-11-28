@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Asks RTNodes for their telemetry over LXMF and gives it out for Prometheus.
+
+    rtnode_telemetry.py address                      this collector's LXMF address, for the nodes' setup pages
+    rtnode_telemetry.py pull NAME=ADDRESS ...        ask each node once and print the answers
+    rtnode_telemetry.py serve NAME=ADDRESS ...       keep asking, and serve the answers at /metrics
+    rtnode_telemetry.py table [--markdown]           the table of values
+
+A node answers only the LXMF addresses listed in its setup page ("Telemetry"),
+so the first step is `address`, and entering what it prints on each node.
+ADDRESS is the node's telemetry address, shown on the same page. Needs the
+`rns` and `lxmf` Python packages, and a Reticulum that reaches the nodes: a
+running rnsd is used if there is one, else the interfaces in --rns-config.
+
+The collector keeps its identity in --storage (default
+~/.rtnode-telemetry). Lose that directory and the collector has a new
+address, to be entered on every node again.
+
+TELEMETRY.md in the RTNode repository describes all of it.
+"""
+
+import argparse
+import http.server
+import os
+import sys
+import threading
+import time
+
+# The table of values: number in a reply, Prometheus name, labels, type, what
+# the number is multiplied by, help. The same table as Metrics.h in the
+# firmware (tests/native/metrics_table.py checks). A number keeps its
+# meaning for good.
+TABLE = [
+    (1, "rtnode_boots_total", "", "counter", 1, "Times the node has started."),
+    (2, "rtnode_uptime_seconds", "", "gauge", 1, "Time since the node started."),
+    (3, "rtnode_battery_volts", "", "gauge", 0.001, "Battery voltage."),
+    (5, "rtnode_bluetooth_peers", "", "gauge", 1, "Bluetooth peers connected."),
+    (6, "rtnode_lora_airtime_seconds_total", "", "counter", 0.001, "Time the node has spent transmitting on LoRa."),
+    (7, "rtnode_lora_channel_utilization_ratio", "", "gauge", 0.0001, "Share of the last hour the LoRa channel was in use, by anyone."),
+    (8, "rtnode_lora_airtime_ratio", "", "gauge", 0.0001, "Share of the last hour the node was transmitting on LoRa."),
+    (9, "rtnode_lora_noise_floor_dbm", "", "gauge", 1, "LoRa noise floor."),
+    (10, "rtnode_lora_last_rssi_dbm", "", "gauge", 1, "Signal strength of the last LoRa packet received."),
+    (11, "rtnode_lora_last_snr_db", "", "gauge", 0.25, "Signal to noise ratio of the last LoRa packet received."),
+    (12, "rtnode_lora_tx_dropped_packets_total", "", "counter", 1, "Packets not sent on LoRa because its queue was full."),
+    (13, "rtnode_interface_rx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets received."),
+    (14, "rtnode_interface_tx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets sent."),
+    (15, "rtnode_interface_rx_bytes_total", 'side="lora"', "counter", 1, "Bytes of Reticulum packets received."),
+    (16, "rtnode_interface_tx_bytes_total", 'side="lora"', "counter", 1, "Bytes of Reticulum packets sent."),
+    (17, "rtnode_interface_rx_packets_total", 'side="wan"', "counter", 1, "Reticulum packets received."),
+    (18, "rtnode_interface_tx_packets_total", 'side="wan"', "counter", 1, "Reticulum packets sent."),
+    (19, "rtnode_interface_rx_bytes_total", 'side="wan"', "counter", 1, "Bytes of Reticulum packets received."),
+    (20, "rtnode_interface_tx_bytes_total", 'side="wan"', "counter", 1, "Bytes of Reticulum packets sent."),
+    (21, "rtnode_interface_rx_packets_total", 'side="lan"', "counter", 1, "Reticulum packets received."),
+    (22, "rtnode_interface_tx_packets_total", 'side="lan"', "counter", 1, "Reticulum packets sent."),
+    (23, "rtnode_interface_rx_bytes_total", 'side="lan"', "counter", 1, "Bytes of Reticulum packets received."),
+    (24, "rtnode_interface_tx_bytes_total", 'side="lan"', "counter", 1, "Bytes of Reticulum packets sent."),
+    (25, "rtnode_firewall_blocked_packets_total", "", "counter", 1, "Backbone packets the firewall dropped."),
+    (26, "rtnode_announces_dropped_total", "", "counter", 1, "Announces dropped with the held announces full."),
+    (27, "rtnode_paths", "", "gauge", 1, "Destinations in the path table."),
+    (28, "rtnode_links", "", "gauge", 1, "Links the node is carrying."),
+    (29, "rtnode_heap_free_bytes", "", "gauge", 1024, "Free internal heap."),
+    (30, "rtnode_heap_min_free_bytes", "", "gauge", 1024, "Least free internal heap since the node started."),
+    (31, "rtnode_backbone_connects_total", "", "counter", 1, "Times a backbone connection came up."),
+    (32, "rtnode_wifi_disconnects_total", "", "counter", 1, "Times WiFi was lost."),
+    (33, "rtnode_reset_reason", "", "gauge", 1, "Why the node last started: the ESP32's reset reason code."),
+    (34, "rtnode_wifi_rssi_dbm", "", "gauge", 1, "WiFi signal strength."),
+    (35, "rtnode_telemetry_replies_total", "", "counter", 1, "Telemetry replies sent."),
+    (36, "rtnode_telemetry_rejected_total", "", "counter", 1, "Messages to the telemetry address that got no reply."),
+    (37, "rtnode_lora_frequency_hertz", "", "gauge", 1, "LoRa frequency."),
+    (38, "rtnode_lora_bandwidth_hertz", "", "gauge", 1, "LoRa bandwidth."),
+    (39, "rtnode_lora_spreading_factor", "", "gauge", 1, "LoRa spreading factor."),
+    (40, "rtnode_lora_coding_rate", "", "gauge", 1, "LoRa coding rate, the 5 to 8 of 4/5 to 4/8."),
+    (41, "rtnode_lora_tx_power_dbm", "", "gauge", 1, "LoRa transmit power, as configured."),
+]
+
+# Number 4 is a set of bits, each a gauge that is 0 or 1.
+STATE_NUMBER = 4
+STATE_BITS = [
+    (0, "rtnode_lora_online", "The LoRa radio is on."),
+    (1, "rtnode_wifi_connected", "WiFi is connected."),
+    (2, "rtnode_backbone_connected", "At least one backbone connection is up."),
+    (3, "rtnode_lan_client_connected", "A device is connected to the local TCP server."),
+    (4, "rtnode_lora_airtime_locked", "LoRa sending is paused by an airtime limit."),
+    (5, "rtnode_battery_charging", "The battery is charging or full."),
+    (6, "rtnode_ethernet_up", "Wired Ethernet is up."),
+    (7, "rtnode_bluetooth_running", "Bluetooth is on."),
+]
+
+# Number 42 is the firmware version, major * 256 + minor: the version label of rtnode_info.
+VERSION_NUMBER = 42
+INFO_HELP = "The firmware version, in the version label."
+
+# What the collector adds, per node.
+COLLECTOR_METRICS = [
+    ("rtnode_up", "gauge", "Whether the node answered the last request."),
+    ("rtnode_battery_percent", "gauge", "Battery charge, as the node estimates it from the voltage."),
+    ("rtnode_telemetry_last_reply_timestamp_seconds", "gauge", "When the node last answered, on the collector's clock."),
+    ("rtnode_telemetry_reply_duration_seconds", "gauge", "How long the last answer took, from request to reply."),
+    ("rtnode_telemetry_requests_total", "counter", "Requests the collector has sent to the node."),
+    ("rtnode_telemetry_answers_total", "counter", "Requests the node answered."),
+]
+
+# LXMF and Sideband's numbers (RETICULUM_BEHAVIOUR.md §9 in the RTNode repository).
+FIELD_TELEMETRY = 0x02
+FIELD_COMMANDS = 0x09
+COMMAND_TELEMETRY_REQUEST = 0x01
+SENSOR_TIME = 0x01
+SENSOR_BATTERY = 0x04
+SENSOR_CUSTOM = 0xFF
+CUSTOM_LABEL = "rtnode"
+
+ANNOUNCE_INTERVAL = 2 * 60 * 60
+
+
+def table_lines():
+    """The table as tests/native/test_metrics --table prints it."""
+    lines = []
+    for number, name, labels, kind, scale, text in TABLE:
+        lines.append("%d\t%s\t%g\t%s%s\t%s" % (number, kind, scale, name, "{%s}" % labels if labels else "", text))
+    for bit, name, text in STATE_BITS:
+        lines.append("%d.%d\tgauge\t1\t%s\t%s" % (STATE_NUMBER, bit, name, text))
+    lines.append("%d\tinfo\t1\trtnode_info\t%s" % (VERSION_NUMBER, INFO_HELP))
+    return lines
+
+
+def table_markdown():
+    """The table as TELEMETRY.md has it."""
+    rows = ["| No. | Prometheus metric | Type | The number sent | What it is |", "|---|---|---|---|---|"]
+    units = {1: "as it is", 0.001: "thousandths", 0.0001: "ten-thousandths", 0.25: "quarters", 1024: "units of 1024"}
+    for number, name, labels, kind, scale, text in TABLE:
+        rows.append("| %d | `%s%s` | %s | %s | %s |" % (number, name, "{%s}" % labels if labels else "", kind, units[scale], text))
+    for bit, name, text in STATE_BITS:
+        rows.append("| %d, bit %d | `%s` | gauge | 0 or 1 | %s |" % (STATE_NUMBER, bit, name, text))
+    rows.append("| %d | `rtnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + minor | %s |" % (VERSION_NUMBER, INFO_HELP))
+    for name, kind, text in COLLECTOR_METRICS:
+        rows.append("| — | `%s` | %s | added by the collector | %s |" % (name, kind, text))
+    return rows
+
+
+def decode(telemetry):
+    """A reply's telemetry as {metric: value}: metric is (name, labels). Raises ValueError when it is not telemetry."""
+    from RNS.vendor import umsgpack
+    try:
+        sensors = umsgpack.unpackb(telemetry)
+    except Exception as e:
+        raise ValueError("not MessagePack: %s" % e)
+    if not isinstance(sensors, dict):
+        raise ValueError("not a map of sensors")
+
+    values = None
+    for entry in sensors.get(SENSOR_CUSTOM) or []:
+        if isinstance(entry, list) and len(entry) == 2 and entry[0] == CUSTOM_LABEL \
+                and isinstance(entry[1], list) and len(entry[1]) >= 1 and isinstance(entry[1][0], dict):
+            values = entry[1][0]
+    if values is None:
+        raise ValueError("no %r values in it" % CUSTOM_LABEL)
+
+    def whole(value):
+        return isinstance(value, int) and not isinstance(value, bool)
+
+    metrics = {}
+    for number, name, labels, kind, scale, text in TABLE:
+        if whole(values.get(number)):
+            metrics[(name, labels)] = values[number] * scale
+    if whole(values.get(STATE_NUMBER)):
+        for bit, name, text in STATE_BITS:
+            metrics[(name, "")] = (values[STATE_NUMBER] >> bit) & 1
+    if whole(values.get(VERSION_NUMBER)):
+        version = values[VERSION_NUMBER]
+        metrics[("rtnode_info", 'version="%d.%d"' % (version >> 8, version & 0xFF))] = 1
+    battery = sensors.get(SENSOR_BATTERY)
+    if isinstance(battery, list) and len(battery) >= 1 and isinstance(battery[0], (int, float)) and not isinstance(battery[0], bool):
+        metrics[("rtnode_battery_percent", "")] = battery[0]
+    return metrics
+
+
+class Node:
+    def __init__(self, name, address):
+        self.name = name
+        self.address = address
+        self.metrics = {}
+        self.up = None            # None until the first request is settled
+        self.last_reply = None
+        self.duration = None
+        self.requests = 0
+        self.answers = 0
+
+
+def parse_nodes(arguments):
+    nodes = []
+    for argument in arguments:
+        name, equals, address = argument.partition("=")
+        try:
+            address_bytes = bytes.fromhex(address.strip("<>"))
+        except ValueError:
+            address_bytes = b""
+        if not equals or not name or len(address_bytes) != 16:
+            raise SystemExit("%r: a node is NAME=ADDRESS, the address 32 hex digits" % argument)
+        if any(c in name for c in '"\\\n'):
+            raise SystemExit("%r: a node's name cannot hold quotes, backslashes or line ends" % name)
+        nodes.append(Node(name, address_bytes))
+    if len({node.address for node in nodes}) != len(nodes) or len({node.name for node in nodes}) != len(nodes):
+        raise SystemExit("a node is listed twice")
+    return nodes
+
+
+def exposition(nodes, stale_after=None, now=None):
+    """The nodes' values in the Prometheus text format. A node's own values are left out once its last answer is older than stale_after seconds."""
+    now = time.time() if now is None else now
+    families = {}
+
+    def add(name, kind, text, labels, value):
+        families.setdefault(name, (kind, text, []))[2].append((labels, value))
+
+    helps = {name: (kind, text) for number, name, labels, kind, scale, text in TABLE}
+    helps.update({name: ("gauge", text) for bit, name, text in STATE_BITS})
+    helps["rtnode_info"] = ("gauge", INFO_HELP)
+    helps.update({name: (kind, text) for name, kind, text in COLLECTOR_METRICS})
+
+    for node in nodes:
+        label = 'node="%s"' % node.name
+        fresh = node.last_reply is not None and (stale_after is None or now - node.last_reply <= stale_after)
+        if fresh:
+            for (name, labels), value in node.metrics.items():
+                add(name, *helps[name], label + ("," + labels if labels else ""), value)
+        if node.up is not None:
+            add("rtnode_up", *helps["rtnode_up"], label, 1 if node.up else 0)
+        if node.last_reply is not None:
+            add("rtnode_telemetry_last_reply_timestamp_seconds", *helps["rtnode_telemetry_last_reply_timestamp_seconds"], label, node.last_reply)
+            add("rtnode_telemetry_reply_duration_seconds", *helps["rtnode_telemetry_reply_duration_seconds"], label, node.duration)
+        add("rtnode_telemetry_requests_total", *helps["rtnode_telemetry_requests_total"], label, node.requests)
+        add("rtnode_telemetry_answers_total", *helps["rtnode_telemetry_answers_total"], label, node.answers)
+
+    lines = []
+    for name in sorted(families):
+        kind, text, samples = families[name]
+        lines.append("# HELP %s %s" % (name, text))
+        lines.append("# TYPE %s %s" % (name, kind))
+        for labels, value in samples:
+            lines.append("%s{%s} %s" % (name, labels, ("%.6f" % value).rstrip("0").rstrip(".") if isinstance(value, float) else value))
+    return "\n".join(lines) + "\n"
+
+
+class Collector:
+    """An LXMF address that asks nodes for telemetry and takes their replies."""
+
+    def __init__(self, storage, rns_config=None, name="RTNode telemetry collector", log=None, reticulum=None):
+        import LXMF
+        import RNS
+        self.LXMF = LXMF
+        self.RNS = RNS
+        self.log = log or (lambda text: None)
+        os.makedirs(storage, exist_ok=True)
+        # A program that has started Reticulum itself hands it over.
+        self.reticulum = reticulum or RNS.Reticulum(rns_config)
+
+        identity_path = os.path.join(storage, "identity")
+        if os.path.isfile(identity_path):
+            self.identity = RNS.Identity.from_file(identity_path)
+        else:
+            self.identity = RNS.Identity()
+            self.identity.to_file(identity_path)
+
+        self.router = LXMF.LXMRouter(identity=self.identity, storagepath=os.path.join(storage, "lxmf"))
+        # No stamp is asked of those who write to the collector: a node makes none.
+        self.destination = self.router.register_delivery_identity(self.identity, display_name=name, stamp_cost=None)
+        self.router.register_delivery_callback(self._delivered)
+        self.address = self.destination.hash
+        self.lock = threading.Lock()
+        self.waiting = {}      # node address -> [event, telemetry or None]
+        self.announced_at = 0
+
+    def announce(self):
+        """The nodes learn the collector's key, and the path to it, from its announce."""
+        self.router.announce(self.address)
+        self.announced_at = time.time()
+
+    def announce_if_due(self):
+        if time.time() - self.announced_at >= ANNOUNCE_INTERVAL:
+            self.announce()
+
+    def _delivered(self, message):
+        # A reply counts only when LXMF validated its signature, it comes
+        # from a node that was asked, and it holds telemetry.
+        if not message.signature_validated:
+            self.log("a message from %s whose signature LXMF could not validate: ignored" % message.source_hash.hex())
+            return
+        telemetry = (message.fields or {}).get(FIELD_TELEMETRY)
+        with self.lock:
+            waiting = self.waiting.get(message.source_hash)
+            if waiting is None or not isinstance(telemetry, bytes):
+                self.log("a message from %s that answers no request: ignored" % message.source_hash.hex())
+                return
+            waiting[1] = telemetry
+            waiting[0].set()
+
+    def request(self, address, timeout=120):
+        """Asks the node at `address` for its telemetry. Returns the telemetry's bytes, or None when no reply came in `timeout` seconds."""
+        LXMF, RNS = self.LXMF, self.RNS
+        deadline = time.time() + timeout
+
+        # The node's key comes with its announce; ask for it if it has not been heard.
+        if RNS.Identity.recall(address) is None:
+            RNS.Transport.request_path(address)
+            while RNS.Identity.recall(address) is None:
+                if time.time() > deadline:
+                    self.log("%s: its announce did not come" % address.hex())
+                    return None
+                time.sleep(0.2)
+
+        node = RNS.Destination(RNS.Identity.recall(address), RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
+        fields = {FIELD_COMMANDS: [{COMMAND_TELEMETRY_REQUEST: [time.time(), False]}]}
+        message = LXMF.LXMessage(node, self.destination, "", fields=fields, desired_method=LXMF.LXMessage.OPPORTUNISTIC)
+
+        waiting = [threading.Event(), None]
+        with self.lock:
+            self.waiting[address] = waiting
+        try:
+            self.router.handle_outbound(message)
+            waiting[0].wait(max(0, deadline - time.time()))
+        finally:
+            with self.lock:
+                self.waiting.pop(address, None)
+            if waiting[1] is None:
+                # Stop LXMF sending it again after we have stopped listening.
+                try:
+                    self.router.cancel_outbound(message.message_id)
+                except Exception:
+                    pass
+        return waiting[1]
+
+    def pull(self, node, timeout=120):
+        """Asks a Node and records what came of it. True when it answered with telemetry the table can read."""
+        started = time.time()
+        node.requests += 1
+        telemetry = self.request(node.address, timeout)
+        if telemetry is not None:
+            try:
+                metrics = decode(telemetry)
+            except ValueError as e:
+                self.log("%s: its reply is not telemetry: %s" % (node.name, e))
+                telemetry = None
+        if telemetry is None:
+            node.up = False
+            return False
+        node.metrics = metrics
+        node.up = True
+        node.answers += 1
+        node.last_reply = time.time()
+        node.duration = node.last_reply - started
+        return True
+
+
+def serve(collector, nodes, listen, interval, timeout, stale_after):
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path.split("?")[0] != "/metrics":
+                self.send_error(404)
+                return
+            body = exposition(nodes, stale_after).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    host, _, port = listen.rpartition(":")
+    server = http.server.ThreadingHTTPServer((host or "127.0.0.1", int(port)), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    collector.log("serving http://%s:%d/metrics" % server.server_address[:2])
+
+    while True:
+        collector.announce_if_due()
+        round_started = time.time()
+        for node in nodes:
+            answered = collector.pull(node, timeout)
+            collector.log("%s: %s" % (node.name, "answered in %.1f s" % node.duration if answered else "no answer"))
+        time.sleep(max(1, interval - (time.time() - round_started)))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=("address", "pull", "serve", "table"))
+    parser.add_argument("nodes", nargs="*", metavar="NAME=ADDRESS")
+    parser.add_argument("--storage", default=os.path.expanduser("~/.rtnode-telemetry"), help="where the collector keeps its identity")
+    parser.add_argument("--rns-config", default=None, help="Reticulum's configuration directory (default: Reticulum's own default)")
+    parser.add_argument("--timeout", type=float, default=120, help="seconds to wait for a node's reply (default 120)")
+    parser.add_argument("--interval", type=float, default=1800, help="serve: seconds between rounds of requests (default 1800)")
+    parser.add_argument("--listen", default="127.0.0.1:9469", help="serve: address and port of /metrics (default 127.0.0.1:9469)")
+    parser.add_argument("--stale-after", type=float, default=None,
+                        help="serve: seconds after which a node's last values are no longer given out (default: three intervals)")
+    parser.add_argument("--markdown", action="store_true", help="table: as the Markdown table in TELEMETRY.md")
+    arguments = parser.parse_args()
+
+    if arguments.command == "table":
+        print("\n".join(table_markdown() if arguments.markdown else table_lines()))
+        return 0
+
+    def log(text):
+        print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True)
+
+    collector = Collector(arguments.storage, arguments.rns_config, log=log)
+    if arguments.command == "address":
+        print(collector.address.hex())
+        return 0
+
+    nodes = parse_nodes(arguments.nodes)
+    if not nodes:
+        parser.error("%s needs at least one NAME=ADDRESS" % arguments.command)
+    if arguments.interval < 60:
+        parser.error("--interval is at least 60: a node answers a requester once a minute")
+    collector.announce()
+
+    if arguments.command == "pull":
+        answered = [collector.pull(node, arguments.timeout) for node in nodes]
+        print(exposition(nodes), end="")
+        return 0 if all(answered) else 1
+
+    stale_after = arguments.stale_after if arguments.stale_after is not None else 3 * arguments.interval
+    serve(collector, nodes, arguments.listen, arguments.interval, arguments.timeout, stale_after)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
