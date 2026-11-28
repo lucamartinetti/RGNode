@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RTNode Firmware Flasher</title>
+  <title>RTNode Firmware Flasher (network stamps test build)</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -41,6 +41,17 @@
     }
     header h1 span { color: var(--accent); }
     header p { color: var(--muted); margin-top: 0.4rem; font-size: 0.95rem; }
+    /* This fork's notice: a test build, not an RTNode release. */
+    header p.fork-note {
+      color: var(--text);
+      text-align: left;
+      margin-top: 1.4rem;
+      padding: 0.9rem 1.1rem;
+      border: 1px solid var(--warn);
+      border-radius: var(--radius);
+      background: rgba(224, 167, 66, 0.08);
+    }
+    header p.fork-note a { color: var(--accent-hi); }
 
     /* ── Steps ──────────────────────────────────────────── */
     .step { margin-bottom: 2.2rem; }
@@ -321,6 +332,14 @@
     <h1><span>RT</span>Node Firmware Flasher</h1>
     <p>Flash RTNode firmware directly from your browser &mdash; no Python or tools required.</p>
     <p><strong>Release track:</strong> All published firmware versions are labeled <strong>Beta</strong> and should be treated as lightly tested unless explicitly marked stable.</p>
+    <p class="fork-note"><strong>Test build &mdash; not an RTNode release.</strong>
+      This page is served from the fork
+      <a href="https://github.com/lucamartinetti/RTNode-HeltecV4/tree/network-stamps" target="_blank" rel="noopener">lucamartinetti/RTNode-HeltecV4</a>.
+      The first version in the list, <code>v1.0.54-stamps.1</code>, is RTNode <code>main</code> with Reticulum&nbsp;1.6
+      network stamps added (branch <code>network-stamps</code>). It is built for the Heltec V4 (V4.2 / V4.3) only,
+      and so far it has been tested on a host, not on a board.
+      The other versions are RTNode's own releases; RTNode's flasher is at
+      <a href="https://jrl290.github.io/RTNode-HeltecV4/" target="_blank" rel="noopener">jrl290.github.io/RTNode-HeltecV4</a>.</p>
   </header>
 
   <!-- Step 1: Detect -->
@@ -421,6 +440,11 @@
     RTNode Firmware &mdash;
     <a href="https://github.com/jrl290/RTNode-HeltecV4" target="_blank" rel="noopener">
       GitHub
+    </a>
+    &middot;
+    this page:
+    <a href="https://github.com/lucamartinetti/RTNode-HeltecV4/tree/network-stamps-flasher" target="_blank" rel="noopener">
+      fork, test build
     </a>
     &middot;
     Powered by
