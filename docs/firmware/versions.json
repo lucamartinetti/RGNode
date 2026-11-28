@@ -1,5 +1,16 @@
 [
   {
+    "tag": "v1.0.54-telemetry.1",
+    "name": "v1.0.54-telemetry.1 \u2014 Test build: telemetry over LXMF, with the network stamps, on main (fork, not an RTNode release; V4 only)",
+    "stability": "test",
+    "prerelease": true,
+    "published_at": "2026-11-28T12:00:00Z",
+    "assets": [
+      "rtnode_heltec_v4.bin",
+      "rtnode_heltec_v4_merged.bin"
+    ]
+  },
+  {
     "tag": "v1.0.54-stamps.1",
     "name": "v1.0.54-stamps.1 \u2014 Test build: Reticulum 1.6 network stamps on main (fork, not an RTNode release; V4 only)",
     "stability": "test",
