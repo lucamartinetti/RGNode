@@ -80,6 +80,7 @@ the node's code and the collector are also tested on a host against LXMF
    ```yaml
    scrape_configs:
      - job_name: rtnode
+       scrape_interval: 2m
        static_configs:
          - targets: ["127.0.0.1:9469"]
    ```
@@ -87,6 +88,38 @@ the node's code and the collector are also tested on a host against LXMF
    Every series carries the label `node`, the name given on the command
    line. A node that stops answering keeps `rtnode_up` at 0; its last values
    are given out for three intervals (`--stale-after`) and then left out.
+
+## In Prometheus and Grafana
+
+- **A scrape reaches no node.** It reads what the collector last heard. How
+  often the nodes are asked is `--interval`, whatever the scrape interval.
+- **Scrape every two minutes or so all the same.** The values change once an
+  interval, but Prometheus takes a series it has not seen for five minutes
+  to be gone, and then every graph and every `rtnode_up` has gaps. Two
+  minutes is the slowest that gets through one failed scrape.
+- **Take rates over an hour or more.** A counter moves once per interval, so
+  `rate()` over a few minutes is zero most of the time and a spike now and
+  then. With nodes asked every half hour:
+
+  ```
+  increase(rtnode_interface_rx_packets_total{side="lora"}[1h])     # LoRa packets heard in the last hour
+  rate(rtnode_interface_tx_bytes_total{side="wan"}[1h])            # bytes a second to the backbone
+  rtnode_lora_airtime_ratio                                        # the node's own figure for the last hour
+  ```
+
+- **Is a node there, and is its path good?**
+
+  ```
+  rtnode_up == 0                                                   # did not answer the last request
+  time() - rtnode_telemetry_last_reply_timestamp_seconds           # seconds since it last answered
+  sum by (node) (increase(rtnode_telemetry_answers_total[6h]))
+    / sum by (node) (increase(rtnode_telemetry_requests_total[6h])) # share of requests answered
+  ```
+
+- **A fall of `rtnode_uptime_seconds`**, or a step in `rtnode_boots_total`,
+  is a restart; `rtnode_reset_reason` then says what kind.
+- **Counters start again** when a node restarts (and the collector's two when
+  the collector does). `rate()` and `increase()` allow for that.
 
 ## The values
 
@@ -251,6 +284,10 @@ second of airtime per request and hop, a few hundredths of a percent.
 - **A requester whose clock is set back** gets no reply until its clock has
   passed the time of the last request the node answered, or the node
   restarts.
+- **The collector does not ask again early.** A request that gets no answer
+  is not repeated before the next round. One sent just after the collector's
+  own Reticulum has restarted, before a node with a backbone has dialled it
+  again, is lost that way, and the node reads `rtnode_up` 0 for an interval.
 - **After a node with a backbone restarts**, the LoRa-only nodes behind it
   cannot be asked until their announces have reached it again: the next
   one comes within the announce interval.
