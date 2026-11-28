@@ -26,11 +26,15 @@ values themselves are named and typed for Prometheus, and
 `tools/rtnode_telemetry.py` is a collector that asks a list of nodes and
 serves what they say at `/metrics`.
 
-**Not yet run on a board.** The message formats, the node's code and the
-collector are tested on a host against LXMF 1.3.1 on Reticulum 1.6.1
-([CONTRACT_TESTS.md](CONTRACT_TESTS.md), "Telemetry over LXMF, on a host").
-What a board adds is in "Open" there: how long its signatures take, the
-airtime as measured, and the values themselves.
+**Run on two boards so far** (2026-11-28, Heltec V4.2): one with WiFi and
+a backbone, asked over that backbone, and one with LoRa only, asked through
+the first. Both answered every request, in about half a second over the
+backbone and a second and a half over LoRa at SF8 and 250 kHz
+([CONTRACT_TESTS.md](CONTRACT_TESTS.md), "Results log"). What has not been
+measured on a board is in "Open" there: what each signature costs the main
+loop, and how many requests are answered over days. The message formats,
+the node's code and the collector are also tested on a host against LXMF
+1.3.1 on Reticulum 1.6.1 ("Telemetry over LXMF, on a host").
 
 ## Setting it up
 
@@ -226,7 +230,7 @@ Off, it costs one comparison per pass of the main loop.
 | Flash | 17.3 KB, on or off (V4: 1,594,317 to 1,612,049 bytes) |
 | Static RAM | 160 bytes, on or off (V4: 83,600 to 83,760 bytes, 25.5 % to 25.6 %): the settings, and one more announce stamp kept |
 | Heap | about 700 bytes when it starts, where Reticulum's other objects are (PSRAM on a V4): the address's destination and the requesters. A few hundred bytes more for the request in hand, freed when it is answered |
-| Loop time | nothing per forwarded packet. A request is answered over five passes of the loop, each with at most one of: a decryption, a signature check, a signature, a signature, an encryption. How long those take on an ESP32-S3 has not been measured |
+| Loop time | nothing per forwarded packet. A request is answered over five passes of the loop, each with at most one of: a decryption, a signature check, a signature, a signature, an encryption. On a V4.2 the reply to a request sent over WiFi was back 0.4 to 0.6 s after the request left, all five included; what each takes is in the reply's log line and has not been read off a board yet |
 | Flash writes | one per boot (the boot count) |
 | Airtime | the address's announce, about 200 bytes every two hours, and once more when its stamp is found. For each request answered over LoRa: the request (one frame, about 235 bytes), a proof of it (about 85 bytes), the reply (two frames, about 400 bytes together) and a proof of that. On a node with a backbone, each requester's announce is passed on to LoRa when it comes, about 200 bytes |
 | Announce stamps | one more destination to make a network stamp for, once: some ten minutes of 2 ms slices, as for the others ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §8) |

@@ -370,9 +370,10 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
   PERFORMANCE_STRATEGY.md's budgets while an announce stamp is made; and
   that a restart finds the stamp in NVS (`ANNOUNCE-STAMP - … has its stamp
   from an earlier run`).
-- **Telemetry has not run on a board.** The host runs above cover the
-  formats and what the node answers. On a V4 it remains to see: what a
-  reply costs the loop (the node logs `[Telemetry] Reply to …: N values, B
+- **Telemetry on a board: the first run only.** Two V4.2 answered every
+  request on 2026-11-28 (Results log), watched from the collector's side
+  for half an hour, without a serial log. On a V4 it remains to see: what
+  a reply costs the loop (the node logs `[Telemetry] Reply to …: N values, B
   bytes, T ms after the request (check V, proof P, sign S, send E ms)`, the
   four times being a signature check, two signatures and a key agreement,
   each in its own pass; `[STALL]` must stay quiet); that a request is one
@@ -380,6 +381,12 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
   one request every half hour, on a node with a backbone and on one with
   LoRa only; that the values agree with the display; and heap and loop
   timing against PERFORMANCE_STRATEGY.md's budgets with telemetry on.
+  Seen in that first run and not explained: the node with WiFi reported
+  the last LoRa packet from its neighbour, a metre or so away, at 0 dBm
+  (and a weak packet at −88 dBm, the neighbour itself reading −16 dBm the
+  other way), with a noise floor of −88 dBm against the neighbour's −103.
+  The value is the firmware's own `last_rssi`; whether it is the receiver
+  at the top of its scale or a reading fault was not looked into.
 - **Loop time.** `[STALL]` and `[RES]` now attribute time to `rx` (Reticulum
   processing a received packet), `jobs` (`reticulum.loop()`: Transport jobs,
   every interface's `loop()`, the filesystem), `ble` and `display` (measured
@@ -490,3 +497,4 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
 | 2026-10-25 | same | lan tcp,tcp2,tcp3 | **24/24** | |
 | 2026-10-25 | same | path response (`bench_path_response.py`) | **PASS** | answered from the cache in 1.19 s |
 | 2026-10-25 | same | ingress release (`bench_ingress_release.py`) | **PASS** | burst logged 0.6 s in, over 21.5 s after the flood stopped, 256 held; nothing leaked; releases 0.8, 5.2, 5.2 s apart, oldest first |
+| 2026-11-28 | 68e3e5d (branch `telemetry`), release V4 build, flashed over the running settings of two V4.2: A with WiFi and one backbone (an rsReticulum 1.5.1 transport node on the LAN), B with LoRa and Bluetooth only; 869.525 MHz SF8 250 kHz CR 4/5 | telemetry over LXMF: `tools/rtnode_telemetry.py` on rns 1.6.0 and lxmf 1.3.0, attached to that transport node, asking A (1 hop) and B (2 hops, through A and LoRa) | **A 15/15, B 7/7** | first run on boards, half an hour, no serial log. A answered 40 s after its restart (its announce goes out at 30 s), then in 0.4–0.6 s; B in 1.4–1.5 s, 4.0 s the first time. Ten rounds 100 s apart with the collector announcing once: answered throughout, so also on a path older than 72 s (`heard_from()`). A request 33 s after a reply was answered when LXMF sent it again after the minute. Internal heap min 182 KB (A), 186 KB (B); A's firewall had dropped 1,757 backbone packets in its first 5 minutes |
