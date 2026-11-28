@@ -26,6 +26,11 @@ fi
 mkdir -p "$out/obj"
 # The V4 build's flags that reach the library, less the ESP32 allocator.
 flags="-std=gnu++17 -O2 -w -DHAS_RNS -DRNS_USE_FS -DMSGPACK_USE_BOOST=OFF -DFIREWALL_MODE $*"
+# The telemetry responder is this checkout's; an older tree's transport does
+# not have what it calls.
+if [ "$tree" = "$checkout" ]; then
+    flags="$flags -DHOST_NODE_TELEMETRY"
+fi
 includes="-include $here/arduino_shim.h -I$tree/lib/microReticulum/src -I$deps/Crypto -I$deps/MsgPack -I$deps/ArduinoJson/src -I$deps/ArxContainer -I$deps/ArxTypeTraits -I$deps/DebugLog"
 
 objects=""

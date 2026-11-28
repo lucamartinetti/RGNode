@@ -67,15 +67,15 @@ SCENARIOS = [
 
 
 class Agent:
-    """A stamp_agent.py process: commands in, events out."""
+    """A stamp_agent.py process (or another script that speaks as it does): commands in, events out."""
 
-    def __init__(self, python, name, config, work, extra=()):
+    def __init__(self, python, name, config, work, extra=(), script="stamp_agent.py"):
         config_path = os.path.join(work, name + ".config")
         with open(config_path, "w") as f:
             f.write(config)
         self.name = name
         self.process = subprocess.Popen(
-            [python, os.path.join(HERE, "stamp_agent.py"), "--name", name, "--config", config_path,
+            [python, os.path.join(HERE, script), "--name", name, "--config", config_path,
              "--workdir", os.path.join(work, name), *extra],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.events = []

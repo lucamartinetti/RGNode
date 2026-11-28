@@ -178,6 +178,91 @@ Read across:
 This is the transport code and nothing a board adds: no radio, no 2 ms
 slices on an ESP32, no NVS, no heap limits. Those are in "Open".
 
+## Telemetry over LXMF, on a host
+
+Telemetry ([TELEMETRY.md](TELEMETRY.md); the formats and the node's rules
+are in [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9) is checked
+against Python LXMF without a board, in three layers.
+
+**The formats** (`tests/native/run.sh`). `test_lxmf_lite.cpp` reads messages
+that LXMF 1.3.1 packed (`lxmf_vectors.py make`): telemetry requests as
+Sideband sends them, with a ticket, in the old form, among other commands
+and fields, with an LXMF stamp; messages that are no request; and content
+that is no message. For each message the bytes the id is made over must be
+the bytes LXMF hashed. Every part of a message, and every message with one
+byte changed eleven ways, has to be refused or read within its own bytes.
+`test_metrics.cpp` packs telemetry into every size of buffer up to the
+largest. The other way:
+
+```
+c++ -std=c++17 -o /tmp/test_metrics tests/native/test_metrics.cpp
+/tmp/test_metrics --emit | python tests/native/lxmf_vectors.py check [--sideband <Sideband's sense.py>]
+/tmp/test_metrics --table | python tests/native/metrics_table.py
+```
+
+The first has LXMF read a reply RTNode's code wrote: it validates the
+signature over it, and finds the telemetry field and the name in the
+announce. With `--sideband` Sideband's own code reads the telemetry too.
+The second checks that the firmware, the collector and TELEMETRY.md hold
+the same table of values.
+
+**The node's code and the collector** (`tests/host_node/run_telemetry.sh`).
+`host_node` is RTNode's transport with `TelemetryResponder.h` on top, as
+the firmware has it, answering with made-up values. The collector is
+`tools/rtnode_telemetry.py` on Python Reticulum and LXMF; the stranger is a
+second one, which the node does not list. The server requires stamps.
+
+```
+phone --- host_node --- server --- collector, stranger
+    LAN side       backbone
+
+host_node B --- air --- host_node A --- server --- collector
+          LAN side of both       backbone
+```
+
+```
+pio run -e rtnode_heltec_v4        # once: fetches the libraries the host build uses
+tests/host_node/run_telemetry.sh --python <python with rns 1.6.1 and lxmf 1.3.1>
+```
+
+It takes about ten minutes, most of them spent letting a path go stale.
+The node under test answers a requester every 8 seconds
+(`TELEMETRY_REPLY_INTERVAL_S`), not every 60, to keep it to that.
+
+What should come out, and did on 2026-11-28 (rns 1.6.1, lxmf 1.3.1):
+
+| Check | The node |
+|---|---|
+| answered | answers the collector's first request, once its announce, with its stamp, has reached the collector through the server |
+| values | sends the values it was given, and the collector gives them out under their Prometheus names |
+| counts-its-replies | counts the replies it has sent |
+| too-soon | does not answer a second request that comes at once |
+| after-the-interval | answers the next one after the interval, and has counted the one it did not answer |
+| stranger | does not answer a collector it does not list |
+| forged | neither answers nor acknowledges a request that names the listed collector and is signed by someone else |
+| request-in-a-packet | acknowledges and answers a request sent in a packet by hand |
+| sent-again | acknowledges that same request when it comes again, and does not answer it twice |
+| older | neither acknowledges nor answers a request dated before the last one |
+| only-the-listed | has sent as many replies as the collector got, and counted the rest |
+| path-gone-stale, path-stale-again | still answers when its path to the collector is older than 72 seconds and the collector has announced nothing new, twice running |
+| node-restarted | answers after a restart with its identity kept, having asked for the collector's key and path again |
+| collector-restarted | answers the collector after the collector restarts with its identity kept |
+
+and for node B, which has no backbone and is asked through node A, which
+has: answered, values, path-gone-stale. Node A lists nobody and has
+telemetry off; its firewall lets the request through to B because B's
+announce came from the LAN side, and the collector's announce through to B
+because B asked for it.
+
+The two stale-path checks are there for `Transport::heard_from()`. With
+that call taken out of the responder (tried once, 2026-11-28), they are the
+two that do not come out right, and the other thirteen do: the node answers
+until its path to the collector is 72 seconds old, and then has no path
+until the collector announces again or the node restarts.
+
+This is the node's code and nothing a board adds: no radio, no frames, no
+NVS, no heap limits, no ESP32 doing signatures. Those are in "Open".
+
 ## What is not an RTNode fault
 
 - **prnsd does not look for unknown paths in full mode.** A transport node
@@ -285,6 +370,16 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
   PERFORMANCE_STRATEGY.md's budgets while an announce stamp is made; and
   that a restart finds the stamp in NVS (`ANNOUNCE-STAMP - … has its stamp
   from an earlier run`).
+- **Telemetry has not run on a board.** The host runs above cover the
+  formats and what the node answers. On a V4 it remains to see: what a
+  reply costs the loop (the node logs `[Telemetry] Reply to …: N values, B
+  bytes, T ms after the request (check V, proof P, sign S, send E ms)`, the
+  four times being a signature check, two signatures and a key agreement,
+  each in its own pass; `[STALL]` must stay quiet); that a request is one
+  LoRa frame and a reply two; the share of requests answered over a day at
+  one request every half hour, on a node with a backbone and on one with
+  LoRa only; that the values agree with the display; and heap and loop
+  timing against PERFORMANCE_STRATEGY.md's budgets with telemetry on.
 - **Loop time.** `[STALL]` and `[RES]` now attribute time to `rx` (Reticulum
   processing a received packet), `jobs` (`reticulum.loop()`: Transport jobs,
   every interface's `loop()`, the filesystem), `ble` and `display` (measured

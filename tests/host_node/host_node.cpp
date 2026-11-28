@@ -4,12 +4,16 @@
 // without a board (tests/host_node/stamp_interop.py; CONTRACT_TESTS.md,
 // "Network stamps, on a host").
 //
-//   host_node --lan HOST:PORT --wan HOST:PORT [--keep DIR]
+//   host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]
 //
 // --lan connects a LAN-side interface, registered as LoRa and Bluetooth are;
-// --wan a backbone interface. Both speak Reticulum's TCP framing (HDLC). With
+// --wan a backbone interface, which a LoRa-only node does not have. Both
+// speak Reticulum's TCP framing (HDLC). With
 // --keep the node keeps its identity and its announce stamps in DIR, as a
-// board keeps them in flash; without it every run is a new node.
+// board keeps them in flash; without it every run is a new node. With
+// --telemetry it answers telemetry requests from those LXMF addresses
+// (TelemetryResponder.h; tests/host_node/telemetry_interop.py), with made-up
+// values.
 //
 // Not the firmware: no radio, no WiFi, no heap limits, no portal. It runs the
 // transport code and nothing else.
@@ -42,6 +46,10 @@
 // what that tree does (run.sh --before).
 #if __has_include(<NetStamp.h>)
 #define HOST_NODE_HAS_STAMPS 1
+#endif
+// build.sh sets HOST_NODE_TELEMETRY for this checkout's own tree.
+#ifdef HOST_NODE_TELEMETRY
+#include "../../TelemetryResponder.h"
 #endif
 
 HostSerial Serial;
@@ -214,6 +222,56 @@ private:
     std::vector<uint8_t> _frame;
 };
 
+#ifdef HOST_NODE_TELEMETRY
+// What a board measures, made up: the same every time, so that a test knows
+// what to expect. The counters of the two links are real.
+static RNS::Interface telemetry_lan = {RNS::Type::NONE};
+static RNS::Interface telemetry_wan = {RNS::Type::NONE};
+
+static void collect_telemetry(Metrics::Sample& sample, Metrics::Battery& battery) {
+    namespace No = Metrics::No;
+    sample.set(No::Boots, 7);
+    sample.set(No::UptimeSeconds, 4242);
+    sample.set(No::BatteryMillivolts, 3987);
+    sample.set(No::State, (1 << Metrics::Bit::LoraOnline) | (telemetry_wan ? 1 << Metrics::Bit::BackboneConnected : 0));
+    sample.set(No::LoraNoiseFloorDbm, -112);
+    sample.set(No::LoraLastSnrQuarterDb, -37);
+    sample.set(No::LoraRxPackets, telemetry_lan.rx_packets());
+    sample.set(No::LoraTxPackets, telemetry_lan.tx_packets());
+    sample.set(No::LoraRxBytes, telemetry_lan.rx_bytes());
+    sample.set(No::LoraTxBytes, telemetry_lan.tx_bytes());
+    if (telemetry_wan) {
+        sample.set(No::WanRxPackets, telemetry_wan.rx_packets());
+        sample.set(No::WanTxPackets, telemetry_wan.tx_packets());
+        sample.set(No::WanRxBytes, telemetry_wan.rx_bytes());
+        sample.set(No::WanTxBytes, telemetry_wan.tx_bytes());
+    }
+    sample.set(No::FirewallBlocked, RNS::Transport::firewall_blocked_count());
+    sample.set(No::Paths, (int64_t)RNS::Transport::get_destination_table().size());
+    sample.set(No::TelemetryReplies, telemetry::replies());
+    sample.set(No::TelemetryRejected, telemetry::rejected());
+    sample.set(No::FirmwareVersion, 0x0136);
+    battery = { true, 87, false };
+}
+
+// Addresses in hex with commas between; false when one is not an address.
+static bool telemetry_settings(const std::string& list, telemetry::Settings& settings) {
+    settings = {};
+    settings.name = "Host node";
+    size_t start = 0;
+    while (start < list.size()) {
+        size_t comma = list.find(',', start);
+        if (comma == std::string::npos) { comma = list.size(); }
+        RNS::Bytes address;
+        address.assignHex(list.substr(start, comma - start).c_str());
+        if (address.size() != LxmfLite::HASH_LENGTH || settings.requester_count >= telemetry::REQUESTERS) { return false; }
+        memcpy(settings.requesters[settings.requester_count++], address.data(), LxmfLite::HASH_LENGTH);
+        start = comma + 1;
+    }
+    return settings.requester_count > 0;
+}
+#endif
+
 static bool host_and_port(const char* text, std::string& host, int& port) {
     const char* colon = strrchr(text, ':');
     if (!colon) { return false; }
@@ -226,15 +284,16 @@ static volatile sig_atomic_t stopping = 0;
 static void stop(int) { stopping = 1; }
 
 int main(int argc, char** argv) {
-    std::string lan_host, wan_host;
+    std::string lan_host, wan_host, telemetry_requesters;
     int lan_port = 0, wan_port = 0;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--lan")) { host_and_port(argv[i + 1], lan_host, lan_port); }
         else if (!strcmp(argv[i], "--wan")) { host_and_port(argv[i + 1], wan_host, wan_port); }
         else if (!strcmp(argv[i], "--keep")) { keep_dir = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--telemetry")) { telemetry_requesters = argv[i + 1]; }
     }
-    if (!lan_port || !wan_port) {
-        fprintf(stderr, "usage: host_node --lan HOST:PORT --wan HOST:PORT [--keep DIR]\n");
+    if (!lan_port) {
+        fprintf(stderr, "usage: host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]\n");
         return 2;
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -255,17 +314,21 @@ int main(int argc, char** argv) {
     RNS::Transport::register_interface(lan);
     RNS::Transport::register_local_client_interface(lan);
 
-    TcpLink* wan_link = new TcpLink("BackboneLink", wan_host, wan_port);
-    RNS::Interface wan = wan_link;
-    wan.mode(RNS::Type::Interface::MODE_FULL);
-    wan.is_backbone(true);
-    RNS::Transport::register_interface(wan);
+    TcpLink* wan_link = nullptr;
+    RNS::Interface wan = {RNS::Type::NONE};
+    if (wan_port) {
+        wan_link = new TcpLink("BackboneLink", wan_host, wan_port);
+        wan = wan_link;
+        wan.mode(RNS::Type::Interface::MODE_FULL);
+        wan.is_backbone(true);
+        RNS::Transport::register_interface(wan);
+    }
 
     // The firmware connects its TCP interfaces after Reticulum has started,
     // so the announce a board makes as it starts goes out on LoRa only. Here
     // both links stand in for the radio as well: connected first, so that
     // announce is heard on them.
-    if (!lan_link->start() || !wan_link->start()) { return 1; }
+    if (!lan_link->start() || (wan_link && !wan_link->start())) { return 1; }
 
 #ifdef HOST_NODE_HAS_STAMPS
     if (!keep_dir.empty()) { RNS::Transport::set_stamp_store(load_stamp, save_stamp); }
@@ -279,8 +342,25 @@ int main(int argc, char** argv) {
     RNS::Bytes probe_hash = RNS::Destination::hash(RNS::Transport::identity(), "rnstransport", "probe");
     printf("HOSTNODE identity %s probe %s\n", RNS::Transport::identity().hash().toHex().c_str(), probe_hash.toHex().c_str());
 
+#ifdef HOST_NODE_TELEMETRY
+    if (!telemetry_requesters.empty()) {
+        telemetry::Settings settings;
+        if (!telemetry_settings(telemetry_requesters, settings)) {
+            fprintf(stderr, "--telemetry takes up to %d LXMF addresses in hex, with commas between\n", telemetry::REQUESTERS);
+            return 2;
+        }
+        telemetry_lan = lan;
+        telemetry_wan = wan;
+        telemetry::begin(settings, collect_telemetry);
+        printf("HOSTNODE telemetry %s\n", telemetry::address().toHex().c_str());
+    }
+#endif
+
     while (!stopping) {
         reticulum.loop();
+#ifdef HOST_NODE_TELEMETRY
+        telemetry::loop();
+#endif
         usleep(200);
     }
     return 0;
