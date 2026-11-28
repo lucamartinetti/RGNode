@@ -23,12 +23,14 @@
 #include <DNSServer.h>
 #include "MdnsService.h"
 #include "CoordinateInput.h"
+#include "LxmfLite.h"
 
 // ─── Node hash (cached in RTC by normal boot, read here without starting RNS) ─
 #define NODE_HASH_RTC_MAGIC  0x504B4841UL
 extern uint32_t rtc_node_hash_magic;
 extern char     rtc_node_hash_hex[33];
 extern char     rtc_probe_hash_hex[21];
+extern char     rtc_telemetry_hash_hex[33];
 
 #define RESET_REPORT_MAGIC    0x42525054UL
 #define RESET_REPORT_VERSION  1
@@ -443,6 +445,82 @@ static void config_send_html() {
     html += F("<p class='note'>Run: <code>rnprobe rnstransport.probe &lt;hash&gt;</code> "
               "from any reachable Reticulum node.  The hash is also printed in the serial log "
               "as <code>PROBE-DST</code> at boot.</p>");
+
+    // ── Telemetry Section ──
+    html += F(
+        "<h2>&#x1f4c8; Telemetry (LXMF)</h2>"
+        "<p class='note'>When enabled, this node has an LXMF address of its own and answers telemetry "
+        "requests sent to it: battery, uptime, airtime, traffic.  It answers only the LXMF addresses "
+        "listed here, once a minute at most each, and announces its address every few hours.  "
+        "<code>tools/rtnode_telemetry.py</code> in the RTNode repository asks nodes and gives the answers "
+        "out for Prometheus; <code>rtnode_telemetry.py address</code> prints the address to list here.</p>"
+        "<label>Telemetry</label>"
+        "<select name='tlm_en'>"
+    );
+    html += F("<option value='1'");
+    if (firewall_state.telemetry_enabled) html += F(" selected");
+    html += F(">Enabled</option>");
+    html += F("<option value='0'");
+    if (!firewall_state.telemetry_enabled) html += F(" selected");
+    html += F(">Disabled</option>");
+    html += F("</select>");
+
+    for (size_t r = 0; r < FIREWALL_TELEMETRY_REQUESTERS; r++) {
+        html += F("<label>Requester ");
+        html += String((unsigned)(r + 1));
+        html += F(" (LXMF address)</label><input id='tlm_req");
+        html += String((unsigned)r);
+        html += F("' name='tlm_req");
+        html += String((unsigned)r);
+        html += F("' maxlength='48' autocapitalize='off' autocorrect='off' spellcheck='false' "
+                  "placeholder='32 hex digits, or empty' value='");
+        bool set = false;
+        for (size_t i = 0; i < FIREWALL_TELEMETRY_ADDRESS_LEN; i++) {
+            if (firewall_state.telemetry_requesters[r][i] != 0) set = true;
+        }
+        if (set) {
+            char hex[2 * FIREWALL_TELEMETRY_ADDRESS_LEN + 1];
+            for (size_t i = 0; i < FIREWALL_TELEMETRY_ADDRESS_LEN; i++) {
+                snprintf(hex + 2 * i, 3, "%02x", firewall_state.telemetry_requesters[r][i]);
+            }
+            html += String(hex);
+        }
+        html += F("'>");
+    }
+
+    html += F("<label>Announce the telemetry address every</label><select name='tlm_hours'>");
+    {
+        static const uint8_t choices[] = { 1, 2, 6, 12, 24 };
+        uint8_t current = firewall_state.telemetry_announce_hours ? firewall_state.telemetry_announce_hours : 2;
+        for (size_t c = 0; c < sizeof(choices); c++) {
+            html += F("<option value='");
+            html += String((unsigned)choices[c]);
+            html += F("'");
+            if (choices[c] == current) html += F(" selected");
+            html += F(">");
+            html += String((unsigned)choices[c]);
+            html += (choices[c] == 1) ? F(" hour</option>") : F(" hours</option>");
+        }
+    }
+    html += F("</select>");
+
+    html += F("<div class='node-hash' style='margin-top:8px;'><span class='nh-label'>&#x1f4c8; Telemetry Address (LXMF)</span><code>");
+    {
+        // Thirty-two hex digits, or it is not an address a normal boot left here.
+        bool valid = (rtc_node_hash_magic == NODE_HASH_RTC_MAGIC);
+        for (size_t i = 0; valid && i < 32; i++) {
+            char c = rtc_telemetry_hash_hex[i];
+            valid = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+        }
+        if (valid && rtc_telemetry_hash_hex[32] == '\0') {
+            html += String(rtc_telemetry_hash_hex);
+        } else {
+            html += F("<span style='color:#888;font-style:italic;'>Available after first normal boot</span>");
+        }
+    }
+    html += F("</code></div>");
+    html += F("<p class='note'>Give this address to the collector.  It is also printed in the serial log "
+              "at boot when telemetry is enabled.</p>");
 
     // ── LoRa Radio Section ──
     html += F(
@@ -871,6 +949,19 @@ static void config_handle_save() {
 
     // ── rnprobe responder ──
     firewall_state.probe_enabled = (config_server->arg("probe_en").toInt() == 1);
+
+    // ── Telemetry ──
+    // A field that does not hold an address is saved as no address.
+    firewall_state.telemetry_enabled = (config_server->arg("tlm_en").toInt() == 1);
+    for (size_t r = 0; r < FIREWALL_TELEMETRY_REQUESTERS; r++) {
+        String field = String("tlm_req") + String((unsigned)r);
+        memset(firewall_state.telemetry_requesters[r], 0, FIREWALL_TELEMETRY_ADDRESS_LEN);
+        LxmfLite::read_address(config_server->arg(field).c_str(), firewall_state.telemetry_requesters[r]);
+    }
+    {
+        long hours = config_server->arg("tlm_hours").toInt();
+        firewall_state.telemetry_announce_hours = (hours >= 1 && hours <= 24) ? (uint8_t)hours : 0;
+    }
 
     // Save firewall config to EEPROM
     firewall_save_config();

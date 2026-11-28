@@ -1,0 +1,258 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  Telemetry.h — the node's telemetry: what it measures, and when it runs
+//
+//  When the operator has turned "Telemetry" on in the captive-portal
+//  configuration and listed who may ask, the node answers telemetry requests
+//  sent to it by LXMF (TelemetryResponder.h, TELEMETRY.md). This file is the
+//  firmware's side of that: it reads the settings, gathers the values a
+//  reply carries (Metrics.h has the table), and keeps the few counts nothing
+//  else in the firmware keeps.
+//
+//  Off, it costs one comparison per pass of loop() and sends nothing.
+// ─────────────────────────────────────────────────────────────────────────────
+#ifndef TELEMETRY_H
+#define TELEMETRY_H
+
+#ifdef FIREWALL_MODE
+
+#include <Arduino.h>
+#include <Interface.h>
+#include <Destination.h>
+#include <Transport.h>
+#include <Log.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "FirewallMode.h"
+#include "ResourceMonitor.h"
+#include "TelemetryResponder.h"
+
+#if defined(ESP32)
+    #include <Preferences.h>
+    #include <WiFi.h>
+    #include <esp_timer.h>
+    #include <rom/rtc.h>
+#endif
+
+static_assert(FIREWALL_TELEMETRY_REQUESTERS == telemetry::REQUESTERS, "the settings hold as many requesters as the responder takes");
+static_assert(FIREWALL_TELEMETRY_ADDRESS_LEN == LxmfLite::HASH_LENGTH, "a requester is an LXMF address");
+
+// Externally-defined state (see Config.h / RNode_Firmware.ino)
+extern RNS::Interface lora_interface;
+extern RNS::Interface tcp_rns_interfaces[FIREWALL_BACKBONE_SLOTS];
+extern RNS::Interface local_tcp_rns_interface;
+extern uint32_t lora_freq;
+extern uint32_t lora_bw;
+extern int      lora_sf;
+extern int      lora_cr;
+extern int      lora_txp;
+extern bool     radio_online;
+extern bool     airtime_lock;
+extern float    longterm_airtime;
+extern float    longterm_channel_util;
+extern int      noise_floor;
+extern int      last_rssi;
+extern uint8_t  last_snr_raw;
+extern bool     battery_ready;
+extern float    battery_voltage;
+extern float    battery_percent;
+extern uint8_t  battery_state;
+
+// The node's telemetry address in RTC memory, for the captive-portal page
+// (see RNode_Firmware.ino, next to the node and probe hashes).
+#ifndef NODE_HASH_RTC_MAGIC
+#define NODE_HASH_RTC_MAGIC  0x504B4841UL
+#endif
+extern uint32_t rtc_node_hash_magic;
+extern char     rtc_node_hash_hex[33];
+extern char     rtc_telemetry_hash_hex[33];
+
+// ─── Counts kept here ───────────────────────────────────────────────────────
+static uint32_t telemetry_boots             = 0;   // kept in NVS
+static uint64_t telemetry_lora_airtime_us   = 0;   // since boot
+static uint32_t telemetry_backbone_connects = 0;
+static uint32_t telemetry_wifi_disconnects  = 0;
+static bool     telemetry_backbone_was_up[FIREWALL_BACKBONE_SLOTS] = { false, false, false, false };
+static bool     telemetry_wifi_was_up       = false;
+
+// A LoRa transmission's time on air, from add_airtime().
+inline void telemetry_note_lora_airtime(float milliseconds) {
+    if (milliseconds > 0) { telemetry_lora_airtime_us += (uint64_t)(milliseconds * 1000.0f); }
+}
+
+#if defined(ESP32)
+static const char* TELEMETRY_NVS_NS    = "rtnode";
+static const char* TELEMETRY_NVS_BOOTS = "tlm_boots";
+
+// One flash write per boot, and only with telemetry on.
+static void telemetry_count_boot() {
+    Preferences prefs;
+    if (!prefs.begin(TELEMETRY_NVS_NS, false)) return;
+    telemetry_boots = prefs.getUInt(TELEMETRY_NVS_BOOTS, 0) + 1;
+    prefs.putUInt(TELEMETRY_NVS_BOOTS, telemetry_boots);
+    prefs.end();
+}
+#endif
+
+// ─── The values of a reply ──────────────────────────────────────────────────
+// Set in order of importance: should a reply ever lack room for all of them,
+// the last ones set are the ones left out (Metrics.h).
+static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery) {
+    namespace No = Metrics::No;
+    namespace Bit = Metrics::Bit;
+
+    const bool charging = (battery_state == BATTERY_STATE_CHARGING || battery_state == BATTERY_STATE_CHARGED);
+    uint32_t state = 0;
+    if (radio_online)                             state |= 1UL << Bit::LoraOnline;
+    if (firewall_state.wifi_connected)            state |= 1UL << Bit::WifiConnected;
+    if (firewall_backbone_connected_count() > 0)  state |= 1UL << Bit::BackboneConnected;
+    if (firewall_state.ap_tcp_connected)          state |= 1UL << Bit::LanClientConnected;
+    if (airtime_lock)                             state |= 1UL << Bit::LoraAirtimeLocked;
+    if (battery_ready && charging)                state |= 1UL << Bit::BatteryCharging;
+    if (firewall_state.eth_up)                    state |= 1UL << Bit::EthernetUp;
+    if (firewall_state.ble_running)               state |= 1UL << Bit::BluetoothRunning;
+
+    // Power and health.
+#if defined(ESP32)
+    sample.set(No::UptimeSeconds, esp_timer_get_time() / 1000000);
+#else
+    sample.set(No::UptimeSeconds, millis() / 1000);
+#endif
+    sample.set(No::Boots, telemetry_boots);
+    if (battery_ready) {
+        sample.set(No::BatteryMillivolts, (int64_t)(battery_voltage * 1000.0f + 0.5f));
+        float percent = battery_percent;
+        if (percent < 0.0f) percent = 0.0f;
+        if (percent > 100.0f) percent = 100.0f;
+        battery.known = true;
+        battery.percent = (uint8_t)(percent + 0.5f);
+        battery.charging = charging;
+    }
+    sample.set(No::State, state);
+#if defined(ESP32)
+    sample.set(No::ResetReason, (int64_t)rtc_get_reset_reason(0));
+    sample.set(No::HeapFreeKib, ESP.getFreeHeap() / 1024);
+    sample.set(No::HeapMinFreeKib, ESP.getMinFreeHeap() / 1024);
+#endif
+
+    // LoRa. A level the radio has not measured yet stays at -292.
+    sample.set(No::LoraAirtimeMs, (int64_t)(telemetry_lora_airtime_us / 1000));
+    sample.set(No::LoraAirtime, (int64_t)(longterm_airtime * 10000.0f + 0.5f));
+    sample.set(No::LoraChannelUtilization, (int64_t)(longterm_channel_util * 10000.0f + 0.5f));
+    if (noise_floor > -292) sample.set(No::LoraNoiseFloorDbm, noise_floor);
+    if (last_rssi > -292) {
+        sample.set(No::LoraLastRssiDbm, last_rssi);
+        sample.set(No::LoraLastSnrQuarterDb, (int8_t)last_snr_raw);
+    }
+    sample.set(No::LoraTxDropped, res::lora_drops_total());
+
+    // Traffic, by side: LoRa, the backbone connections, the local TCP server.
+    if (lora_interface) {
+        sample.set(No::LoraRxPackets, lora_interface.rx_packets());
+        sample.set(No::LoraTxPackets, lora_interface.tx_packets());
+        sample.set(No::LoraRxBytes, lora_interface.rx_bytes());
+        sample.set(No::LoraTxBytes, lora_interface.tx_bytes());
+    }
+    if (firewall_any_backbone_enabled()) {
+        uint32_t rx_packets = 0, tx_packets = 0, rx_bytes = 0, tx_bytes = 0;
+        for (size_t slot = 0; slot < FIREWALL_BACKBONE_SLOTS; slot++) {
+            if (!tcp_rns_interfaces[slot]) continue;
+            rx_packets += tcp_rns_interfaces[slot].rx_packets();
+            tx_packets += tcp_rns_interfaces[slot].tx_packets();
+            rx_bytes   += tcp_rns_interfaces[slot].rx_bytes();
+            tx_bytes   += tcp_rns_interfaces[slot].tx_bytes();
+        }
+        sample.set(No::WanRxPackets, rx_packets);
+        sample.set(No::WanTxPackets, tx_packets);
+        sample.set(No::WanRxBytes, rx_bytes);
+        sample.set(No::WanTxBytes, tx_bytes);
+    }
+    if (local_tcp_rns_interface) {
+        sample.set(No::LanRxPackets, local_tcp_rns_interface.rx_packets());
+        sample.set(No::LanTxPackets, local_tcp_rns_interface.tx_packets());
+        sample.set(No::LanRxBytes, local_tcp_rns_interface.rx_bytes());
+        sample.set(No::LanTxBytes, local_tcp_rns_interface.tx_bytes());
+    }
+
+    // Transport.
+    sample.set(No::FirewallBlocked, RNS::Transport::firewall_blocked_count());
+    sample.set(No::AnnouncesDropped, RNS::Transport::ingress_dropped_count());
+    sample.set(No::Paths, (int64_t)RNS::Transport::get_destination_table().size());
+    sample.set(No::Links, (int64_t)RNS::Transport::get_link_table().size());
+
+    // Connections.
+    sample.set(No::BackboneConnects, telemetry_backbone_connects);
+    sample.set(No::WifiDisconnects, telemetry_wifi_disconnects);
+#if defined(ESP32)
+    if (firewall_state.wifi_connected) sample.set(No::WifiRssiDbm, (int64_t)WiFi.RSSI());
+#endif
+    sample.set(No::BluetoothPeers, firewall_state.ble_peers);
+
+    sample.set(No::TelemetryReplies, telemetry::replies());
+    sample.set(No::TelemetryRejected, telemetry::rejected());
+
+    // What the node is set to.
+    sample.set(No::LoraFrequencyHz, lora_freq);
+    sample.set(No::LoraBandwidthHz, lora_bw);
+    sample.set(No::LoraSpreadingFactor, lora_sf);
+    sample.set(No::LoraCodingRate, lora_cr);
+    if (lora_txp != 0xFF) sample.set(No::LoraTxPowerDbm, lora_txp);
+    sample.set(No::FirmwareVersion, ((int64_t)MAJ_VERS << 8) | MIN_VERS);
+}
+
+// ─── Public API ─────────────────────────────────────────────────────────────
+
+// Call once after RNS has started and Transport::identity() is available.
+// Notes the telemetry address for the captive-portal page whether telemetry
+// is on or not, so that it can be given to a collector first.
+inline void telemetry_init() {
+    if (!RNS::Transport::identity()) return;
+
+    const std::string address = RNS::Destination::hash(RNS::Transport::identity(), "lxmf", "delivery").toHex();
+    snprintf(rtc_telemetry_hash_hex, sizeof(rtc_telemetry_hash_hex), "%.32s", address.c_str());
+
+    if (!firewall_state.telemetry_enabled) {
+        RNS::verbose("[Telemetry] Telemetry disabled (configure in portal to enable)");
+        return;
+    }
+
+    telemetry::Settings settings = {};
+    char name_buf[40];
+    if (firewall_state.node_name[0] != '\0') {
+        settings.name = firewall_state.node_name;
+    } else {
+        // As the interface discovery announce names a node without a name.
+        const char* hex = (rtc_node_hash_magic == NODE_HASH_RTC_MAGIC && rtc_node_hash_hex[0] != '\0') ? rtc_node_hash_hex : "";
+        snprintf(name_buf, sizeof(name_buf), "RTNode-%.8s", hex[0] ? hex : "unknown");
+        settings.name = name_buf;
+    }
+    settings.announce_interval_s = (uint32_t)firewall_state.telemetry_announce_hours * 60UL * 60UL;
+    settings.requester_count = FIREWALL_TELEMETRY_REQUESTERS;
+    memcpy(settings.requesters, firewall_state.telemetry_requesters, sizeof(settings.requesters));
+
+    if (telemetry::begin(settings, telemetry_collect)) {
+#if defined(ESP32)
+        telemetry_count_boot();
+#endif
+    }
+}
+
+// Periodic loop hook — call from the main loop().
+inline void telemetry_loop() {
+    if (!telemetry::started()) return;
+
+    // The connection flags are kept up to date by loop(); a change between
+    // two passes is a connection made or lost.
+    for (size_t slot = 0; slot < FIREWALL_BACKBONE_SLOTS; slot++) {
+        const bool up = firewall_state.backbones[slot].connected;
+        if (up && !telemetry_backbone_was_up[slot]) telemetry_backbone_connects++;
+        telemetry_backbone_was_up[slot] = up;
+    }
+    if (!firewall_state.wifi_connected && telemetry_wifi_was_up) telemetry_wifi_disconnects++;
+    telemetry_wifi_was_up = firewall_state.wifi_connected;
+
+    telemetry::loop();
+}
+
+#endif // FIREWALL_MODE
+#endif // TELEMETRY_H

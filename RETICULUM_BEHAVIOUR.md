@@ -438,16 +438,17 @@ packet in 64 is logged, with the count so far.
 
 ## 9. LXMF messages and telemetry requests
 
-*Code: `LxmfLite.h` (the message, and the MessagePack it takes) and
-`Metrics.h` (the telemetry); tests in `tests/native/test_lxmf_lite.cpp` and
-`test_metrics.cpp`, with vectors from LXMF itself
-(`tests/native/lxmf_vectors.py`).*
+*Code: `LxmfLite.h` (the message, and the MessagePack it takes), `Metrics.h`
+(the telemetry) and `TelemetryResponder.h` (what the node does with them);
+tests in `tests/native/test_lxmf_lite.cpp` and `test_metrics.cpp`, with
+vectors from LXMF itself (`tests/native/lxmf_vectors.py`).*
 
 LXMF is the message format of Sideband, Columba, NomadNet and MeshChat
 (https://github.com/markqvist/LXMF). RTNode reads one kind of LXMF message
 and writes one kind, both small enough for a single packet. It keeps no
 conversations, uses no propagation nodes and no links, and neither makes
-nor asks for LXMF's own stamps.
+nor asks for LXMF's own stamps. [TELEMETRY.md](TELEMETRY.md) says what the
+feature is for and how to use it; this section is the formats.
 
 **An LXMF address** is the hash of a destination named `lxmf.delivery` on
 an identity. The app data of its announce is a MessagePack list: the display
@@ -499,3 +500,81 @@ passes over the sensors it does not know. Those RTNode sends:
 | `0x01` | time | Unix seconds, a whole number. Sideband keeps no telemetry without it. |
 | `0x04` | battery | a list: the charge in percent, whether it is charging, and a temperature or nil |
 | `0xFF` | custom | a list of entries, each a label and a pair: a value of any kind, and an icon's name or nil |
+
+### What the node does
+
+*Code: `telemetry::on_packet()`, `verify()`, `prove()`, `build()`, `send()`
+and `loop()` in `TelemetryResponder.h`; `Transport::heard_from()` and
+`Transport::firewall_mention()` in `Transport.cpp`; `Telemetry.h`.*
+
+Off by default. Turned on, with at least one requester listed, the node has
+an LXMF address on its own identity, with the node's name as display name
+and no stamp cost. It **announces** the address half a minute after it
+starts and then every two hours (1 to 24 in the setup page), and answers
+path requests for it as for any of its destinations.
+
+It takes messages in one packet only. A link request to the address is not
+accepted, so a message sent over a link, as Sideband and Columba send
+theirs by default, does not arrive.
+
+**A message that arrives** is answered when all of this holds, checked in
+this order. Anything else is counted and dropped, one in sixteen logged:
+
+1. No other request is in hand.
+2. It is one well-formed message: a list of at least four, the time a
+   number, the title and the content bytes or text, the fields a map, and
+   not a byte after the list.
+3. Its source is one of the up to four listed requesters.
+4. Its fields hold a telemetry request.
+5. It is not the request last answered for that requester, come again.
+   That one has its packet proved again, up to four times, and gets no
+   second reply: the sender did not get the first proof.
+6. Its time is later than that of the last request answered for that
+   requester. An old request played back is dropped here. The node keeps
+   the time in memory, so after a restart it takes one old request.
+7. At least 60 seconds have passed since the last reply to that requester.
+8. Its signature is the requester's. If the requester's announce has not
+   been heard the node asks for it, with a path request, and keeps the
+   message for up to 20 seconds.
+
+The packet's decryption comes before all of them, as for any packet to one
+of the node's destinations: the sender's address is inside. The first seven
+cost no more than a SHA-256.
+
+**Answering** is four steps, one to a pass of the main loop, so that no
+pass holds more than one signature or key agreement:
+
+1. The signature is checked. The request came over some interface, so the
+   paths to the requester through that interface count as fresh
+   (`Transport::heard_from()`): the reply is then sent once, on the best of
+   them, and the node neither asks for the path again nor shortens its
+   life, which it does when it sends on a path older than 72 seconds.
+2. The request's packet is proved.
+3. The reply is written and signed. It is never sent without a path to the
+   requester, since a packet with none goes out on every interface: the
+   node asks for the path and waits up to 20 seconds, then drops the
+   request.
+4. The reply is encrypted and sent, without a receipt. Whether it arrived
+   is for the requester to notice.
+
+**The reply** is a message whose list is the time, an empty title, an empty
+content, and the one field `0x02`. The node has no clock: the time is the
+one in the request plus what has passed since it arrived. The telemetry is
+the time sensor, the battery sensor on a board that reads its battery, and
+one custom entry labelled `rtnode` whose value is a map from the numbers in
+[TELEMETRY.md](TELEMETRY.md)'s table to whole numbers. A reply's list is 19
+bytes around its telemetry, which leaves the telemetry 284; the table at
+its largest takes 268.
+
+**On a node with a backbone** the firewall would drop requests from the
+backbone, which name only the node's own address, and the requesters'
+announces, which nobody on the LAN side asked for. The node therefore
+mentions its telemetry address and the listed requesters to the firewall
+itself, every 30 seconds ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)).
+
+| Setting or build flag | Default | |
+|---|---|---|
+| Telemetry (setup page) | off | on: the node has an LXMF address and answers the listed requesters |
+| Requesters (setup page) | none | up to four LXMF addresses; with none listed nothing starts |
+| Announce interval (setup page) | 2 hours | 1, 2, 6, 12 or 24 |
+| `TELEMETRY_REPLY_INTERVAL_S` | 60 | seconds between two replies to one requester |

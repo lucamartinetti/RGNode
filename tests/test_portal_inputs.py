@@ -23,3 +23,18 @@ def test_coordinate_inputs_offer_a_minus_key():
             assert f"inputmode='{keypad}'" not in tag, (
                 f"{field} requests the {keypad} keypad, which has no minus key on iOS"
             )
+
+
+def test_telemetry_fields_are_saved_under_the_names_they_are_shown_with():
+    # A field the page shows under one name and the save handler reads under
+    # another is saved as empty, with no error anywhere.
+    source = PORTAL_SOURCE.read_text()
+    for field in ("tlm_en", "tlm_hours"):
+        assert f"name='{field}'" in source, f"the page has no field {field}"
+        assert f'arg("{field}")' in source, f"the save handler does not read {field}"
+    assert "name='tlm_req" in source, "the page has no requester fields"
+    assert 'String("tlm_req")' in source, "the save handler does not read the requester fields"
+    # The page offers the announce intervals the save handler accepts (1 to 24 hours).
+    choices = re.search(r"static const uint8_t choices\[\] = \{([^}]*)\};", source)
+    assert choices, "the announce interval choices are not where they were"
+    assert all(1 <= int(hours) <= 24 for hours in choices.group(1).split(","))

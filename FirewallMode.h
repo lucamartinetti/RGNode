@@ -109,13 +109,19 @@
 #define ADDR_CONF_ADVERT_IFAC   0x23D // Publish IFAC name + passphrase in adverts (1 byte; 0x73 = yes, 0xFF = unset = no)
 #define ADDR_CONF_BLE_EN        0x23E // Bluetooth peers (1 byte; 0x00 = off, 0x73 or 0xFF = unset = on)
 #define ADDR_CONF_ETH_EN        0x23F // Ethernet through a USB adapter (1 byte; 0x73 = on, 0x00 or 0xFF = off)
+// Telemetry over LXMF (Telemetry.h, TELEMETRY.md).
+#define FIREWALL_TELEMETRY_REQUESTERS 4
+#define FIREWALL_TELEMETRY_ADDRESS_LEN 16
+#define ADDR_CONF_TLM_EN        0x240 // Telemetry (1 byte; 0x73 = on, 0x00 or 0xFF = off)
+#define ADDR_CONF_TLM_HOURS     0x241 // Hours between announces of the telemetry address (1 byte; 0x00 or 0xFF = the default)
+#define ADDR_CONF_TLM_REQ       0x242 // Requesters: 4 LXMF addresses of 16 bytes (all 0x00 or all 0xFF = none)
 // Extra backbone slots 1-3 (slot 0 remains in the legacy BTCP/BHOST/BHPORT
 // fields for backward compatibility with existing devices).
 #define ADDR_CONF_BSLOT_BASE    0x173
 #define ADDR_CONF_BSLOT_EN(slot)   (ADDR_CONF_BSLOT_BASE + ((slot) - 1) * FIREWALL_BACKBONE_SLOT_BYTES)
 #define ADDR_CONF_BSLOT_HOST(slot) (ADDR_CONF_BSLOT_EN(slot) + 1)
 #define ADDR_CONF_BSLOT_PORT(slot) (ADDR_CONF_BSLOT_HOST(slot) + FIREWALL_BACKBONE_HOST_LEN)
-// Total: 0x23F (575 bytes — still within the extended CONFIG area used on ESP32)
+// Total: 0x281 (642 bytes — still within the extended CONFIG area used on ESP32)
 
 #define FIREWALL_ENABLE_BYTE 0x73
 #define FIREWALL_APP_MARKER0 0x52
@@ -186,6 +192,13 @@ struct FirewallState {
     // The destination hash is deterministic: hash(transport_identity_hash +
     // name_hash("rnstransport", "probe")).  Default: disabled.
     bool     probe_enabled;
+
+    // Telemetry over LXMF (Telemetry.h): off unless turned on. The node then
+    // has an LXMF address and answers telemetry requests from the addresses
+    // listed here; an address of zeros is no address. Applied at boot.
+    bool     telemetry_enabled;
+    uint8_t  telemetry_requesters[FIREWALL_TELEMETRY_REQUESTERS][FIREWALL_TELEMETRY_ADDRESS_LEN];
+    uint8_t  telemetry_announce_hours;   // 0 = the default
 
     // Runtime state
     bool     wifi_connected;
@@ -329,6 +342,9 @@ inline void firewall_load_config() {
         lt_airtime_limit = 0.0f;
         firewall_state.mdns_enabled = true;
         firewall_state.mdns_hostname[0] = '\0';
+        firewall_state.telemetry_enabled = false;
+        memset(firewall_state.telemetry_requesters, 0, sizeof(firewall_state.telemetry_requesters));
+        firewall_state.telemetry_announce_hours = 0;
         // Mark as enabled since we're compiled with FIREWALL_MODE
         firewall_state.enabled = true;
         return;
@@ -492,6 +508,23 @@ inline void firewall_load_config() {
     // Ethernet through a USB adapter: off unless turned on (0xFF = unset = off)
     firewall_state.eth_enabled = (EEPROM.read(config_addr(ADDR_CONF_ETH_EN)) == FIREWALL_ENABLE_BYTE);
 
+    // Telemetry over LXMF: off unless turned on (0xFF = unset = off). An
+    // address never written reads as 0xFF throughout, which is no address.
+    firewall_state.telemetry_enabled = (EEPROM.read(config_addr(ADDR_CONF_TLM_EN)) == FIREWALL_ENABLE_BYTE);
+    {
+        uint8_t hours = EEPROM.read(config_addr(ADDR_CONF_TLM_HOURS));
+        firewall_state.telemetry_announce_hours = (hours == 0xFF) ? 0 : hours;
+    }
+    for (size_t r = 0; r < FIREWALL_TELEMETRY_REQUESTERS; r++) {
+        bool unset = true;
+        for (size_t i = 0; i < FIREWALL_TELEMETRY_ADDRESS_LEN; i++) {
+            uint8_t b = EEPROM.read(config_addr(ADDR_CONF_TLM_REQ + r * FIREWALL_TELEMETRY_ADDRESS_LEN + i));
+            firewall_state.telemetry_requesters[r][i] = b;
+            if (b != 0xFF) unset = false;
+        }
+        if (unset) memset(firewall_state.telemetry_requesters[r], 0, FIREWALL_TELEMETRY_ADDRESS_LEN);
+    }
+
     // Reset runtime state
     firewall_state.packets_bridged_lora_to_tcp = 0;
     firewall_state.packets_bridged_tcp_to_lora = 0;
@@ -607,6 +640,17 @@ inline void firewall_save_config() {
     // Ethernet through a USB adapter
     EEPROM.write(config_addr(ADDR_CONF_ETH_EN),
                  firewall_state.eth_enabled ? FIREWALL_ENABLE_BYTE : 0x00);
+
+    // Telemetry over LXMF
+    EEPROM.write(config_addr(ADDR_CONF_TLM_EN),
+                 firewall_state.telemetry_enabled ? FIREWALL_ENABLE_BYTE : 0x00);
+    EEPROM.write(config_addr(ADDR_CONF_TLM_HOURS), firewall_state.telemetry_announce_hours);
+    for (size_t r = 0; r < FIREWALL_TELEMETRY_REQUESTERS; r++) {
+        for (size_t i = 0; i < FIREWALL_TELEMETRY_ADDRESS_LEN; i++) {
+            EEPROM.write(config_addr(ADDR_CONF_TLM_REQ + r * FIREWALL_TELEMETRY_ADDRESS_LEN + i),
+                         firewall_state.telemetry_requesters[r][i]);
+        }
+    }
 
     EEPROM.write(config_addr(ADDR_CONF_APP_MARKER0), FIREWALL_APP_MARKER0);
     EEPROM.write(config_addr(ADDR_CONF_APP_MARKER1), FIREWALL_APP_MARKER1);

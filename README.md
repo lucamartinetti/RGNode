@@ -37,6 +37,7 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **Automatic reconnection** — WiFi and TCP connections recover from drops with exponential backoff
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
+- **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rtnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
 
 ## Hardware
 
@@ -245,6 +246,16 @@ The payload is sealed with an LXMF proof-of-work stamp (value 16, Reticulum 1.5.
 | **Use Browser Location** | Button that fills the latitude/longitude fields from the browser's geolocation service (requires user permission; some browsers block it on plain HTTP origins) |
 | **Randomize Offset** | When enabled, the *advertised* coordinates are shifted by a deterministic per-device offset of approximately half a kilometre (about half a mile) for privacy. The exact stored coordinates are not changed, and the offset is stable across announces so the pin doesn't move around |
 | **Publish Network Access (IFAC)** | Include the IFAC network name and passphrase in the advertisement. Default **No**: anyone who hears the advertisement could then join the IFAC-protected network |
+
+#### 📈 Telemetry (LXMF)
+Optional: let a collector ask this node how it is doing (battery, uptime, airtime, traffic and more) over the Reticulum network itself, so that it also works for a node that has LoRa and nothing else. **Disabled by default.** [TELEMETRY.md](TELEMETRY.md) describes it, with the list of values and the collector that serves them to Prometheus.
+
+| Field | Description |
+|-------|-------------|
+| **Telemetry** | Enable/Disable. Enabled, the node has an LXMF address and announces it |
+| **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rtnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
+| **Announce the telemetry address every** | 1 to 24 hours (default 2) |
+| **Telemetry Address** | Shown, not set: this node's LXMF address, to give to the collector. Available after the first normal boot |
 
 After saving, the device reboots with the new configuration applied.
 

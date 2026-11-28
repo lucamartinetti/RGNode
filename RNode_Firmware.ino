@@ -37,6 +37,7 @@
 #include "FirewallConfig.h"
 #include "Advertise.h"
 #include "StampStore.h"
+#include "Telemetry.h"
 #include "BleInterface.h"
 #include "MdnsService.h"
 #include "EthernetUsb.h"
@@ -328,6 +329,7 @@ RTC_NOINIT_ATTR uint32_t bootloop_first_boot_ms;
 RTC_NOINIT_ATTR uint32_t rtc_node_hash_magic;
 RTC_NOINIT_ATTR char     rtc_node_hash_hex[33];  // 32 hex chars + NUL
 RTC_NOINIT_ATTR char     rtc_probe_hash_hex[21]; // 20 hex chars + NUL
+RTC_NOINIT_ATTR char     rtc_telemetry_hash_hex[33]; // the node's LXMF address (Telemetry.h): 32 hex chars + NUL
 
 RTC_NOINIT_ATTR ResetReport reset_report;
 
@@ -1373,6 +1375,9 @@ void setup() {
       // announcer is a no-op until the user has enabled "Advertise Device"
       // in the captive-portal configuration.
       advertise_init();
+      // Telemetry over LXMF (TELEMETRY.md). A no-op unless the user has
+      // enabled "Telemetry" in the captive-portal configuration.
+      telemetry_init();
 #ifdef RTNODE_BLE
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
         ble::start();
@@ -1875,6 +1880,9 @@ void add_airtime(uint16_t written) {
     uint16_t nb = cb+1; if (nb == AIRTIME_BINS) { nb = 0; }
     airtime_bins[cb] += packet_cost_ms;
     airtime_bins[nb] = 0;
+    #ifdef FIREWALL_MODE
+      telemetry_note_lora_airtime(packet_cost_ms);
+    #endif
 
   #endif
 }
@@ -3045,6 +3053,7 @@ void loop() {
   // No-op until Reticulum is up and the user has enabled "Advertise Device".
   if (reticulum) {
     advertise_loop();
+    telemetry_loop();
   }
 #ifdef RTNODE_BLE
   if (reticulum) {
