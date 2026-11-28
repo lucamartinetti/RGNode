@@ -435,3 +435,67 @@ packet in 64 is logged, with the count so far.
 | `RNS_REQUIRE_STAMPS` | 0 | 1: drop path requests and announces without a good stamp |
 | `RNS_PATH_REQUEST_COST` | 15.8 | what a path request's stamp must meet |
 | `RNS_ANNOUNCE_COST` | 23.5 | what an announce's stamp must meet |
+
+## 9. LXMF messages and telemetry requests
+
+*Code: `LxmfLite.h` (the message, and the MessagePack it takes) and
+`Metrics.h` (the telemetry); tests in `tests/native/test_lxmf_lite.cpp` and
+`test_metrics.cpp`, with vectors from LXMF itself
+(`tests/native/lxmf_vectors.py`).*
+
+LXMF is the message format of Sideband, Columba, NomadNet and MeshChat
+(https://github.com/markqvist/LXMF). RTNode reads one kind of LXMF message
+and writes one kind, both small enough for a single packet. It keeps no
+conversations, uses no propagation nodes and no links, and neither makes
+nor asks for LXMF's own stamps.
+
+**An LXMF address** is the hash of a destination named `lxmf.delivery` on
+an identity. The app data of its announce is a MessagePack list: the display
+name, as bytes, then the stamp cost the address asks of those who write to
+it, or nil for none. Newer versions put more after those two, and a reader
+takes what it knows. From Reticulum 1.6 the 18 bytes of §8 follow the list.
+
+**A message** is the destination's address, the sender's address, a
+signature, and a MessagePack list of four:
+
+| Part | Bytes | |
+|---|---|---|
+| destination | 16 | the address written to |
+| source | 16 | the sender's address |
+| signature | 64 | by the sender's identity |
+| list | | the time (Unix seconds, a float), the title (bytes), the content (bytes), the fields (a map from small numbers to values) |
+
+- The message's **id** is the SHA-256 of the destination, the source and
+  the list.
+- The **signature** is over those same bytes followed by the id.
+- A sender who owes the destination an LXMF stamp puts it in the list as a
+  fifth element. The id and the signature are made over the list of four,
+  without it.
+- **In one packet.** A message that fits is sent as one packet to the
+  destination's `lxmf.delivery` destination, encrypted for it as any packet
+  to a single destination is. The packet's content is the message without
+  its first 16 bytes, the destination's address, which the packet carries
+  anyway. One packet holds 383 bytes of content: 80 of source and signature,
+  and a list of up to 303.
+- The receiver **proves** the packet (the acknowledgement of Reticulum's
+  packets). Until a proof comes the sender sends the message again, as a new
+  packet with the same id: five times in all by default, ten seconds apart,
+  or further apart on a slow path.
+- The receiver has the sender's public key from the sender's announce, and
+  cannot check a message from a sender whose announce it has not heard.
+
+**A telemetry request** is Sideband's. The field `0x09` (commands) holds a
+list of commands, each a map from a command's number to its arguments.
+Command `0x01` asks the receiver for its telemetry. Its argument is a list
+of the time from which telemetry is wanted and whether the sender asks as a
+collector; older versions send the time alone.
+
+**Telemetry** is also Sideband's. The field `0x02` holds bytes: a
+MessagePack map from a sensor's number to that sensor's data. A reader
+passes over the sensors it does not know. Those RTNode sends:
+
+| No. | Sensor | Data |
+|---|---|---|
+| `0x01` | time | Unix seconds, a whole number. Sideband keeps no telemetry without it. |
+| `0x04` | battery | a list: the charge in percent, whether it is charging, and a temperature or nil |
+| `0xFF` | custom | a list of entries, each a label and a pair: a value of any kind, and an icon's name or nil |
