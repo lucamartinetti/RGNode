@@ -129,6 +129,10 @@ namespace RNS {
 		inline void accepts_links(bool accepts) { assert(_object); _object->_accept_link_requests = accepts; }
 		inline bool accepts_links() { assert(_object); return _object->_accept_link_requests; }
 
+		// The app data of an announce made without any: one that answers a
+		// path request, for instance.
+		inline void set_default_app_data(const Bytes& app_data) { if (_object) { _object->_default_app_data = app_data; } }
+
 		/*
 			Registers a function to be called when a link has been established to
 			this destination.

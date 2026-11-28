@@ -409,6 +409,11 @@ namespace RNS {
 		static double first_hop_timeout(const Bytes& destination_hash);
 		static double extra_link_proof_timeout(const Interface& interface);
 		static bool expire_path(const Bytes& destination_hash);
+		// A packet that only `destination_hash` can have sent has arrived on
+		// `interface`. Its paths through that interface count as fresh from
+		// now: outbound() then sends a packet back on the best of them,
+		// once, without asking for the path again. False without such a path.
+		static bool heard_from(const Bytes& destination_hash, const Interface& interface);
 		static bool mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface = {});
 		//static void request_path(const Bytes& destination_hash, const Interface& on_interface = {Type::NONE}, const Bytes& tag = {}, bool recursive = false);
 		static void request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag = {}, bool recursive = false, const Bytes& ext = {});
@@ -475,6 +480,12 @@ namespace RNS {
 
 		static Destination find_destination_from_hash(const Bytes& destination_hash);
 		static bool is_whitelisted_packet_address(const Bytes& destination_hash);
+		// FIREWALL_MODE: an address this node itself has to do with, kept
+		// among the addresses the LAN side mentioned (FIREWALL_ADDRESSES.md,
+		// "Addresses the node mentions itself"). To be called again every so
+		// often: the list is culled like any other.
+		static void firewall_mention(const Bytes& address);
+		static uint32_t firewall_blocked_count();
 		static bool packet_contains_whitelisted_address(const Packet& packet);
 		static const char* packet_whitelist_annotation(const Packet& packet);
 
@@ -606,7 +617,7 @@ namespace RNS {
 			bool announce_again = false;  // announced without a stamp meanwhile
 			Bytes app_data;               // the app data of that announce
 		};
-		static const uint8_t ANNOUNCE_STAMPS = 3;
+		static const uint8_t ANNOUNCE_STAMPS = 4;
 		static AnnounceStamp _announce_stamps[ANNOUNCE_STAMPS];
 		static uint8_t _announce_stamp_count;
 		static NetStamp::Search _announce_stamp_search;

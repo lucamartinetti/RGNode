@@ -209,6 +209,8 @@ static std::vector<Bytes> _firewall_local_addresses;
 // FIREWALL MODE Whitelist 2: addresses mentioned in packets from local devices
 static std::vector<Bytes> _firewall_mentioned_addresses;
 static const uint16_t _firewall_maxsize = 200;
+// Backbone packets dropped for naming no address on either list, since boot.
+static uint32_t _firewall_blocked = 0;
 
 // ── Whitelist helpers: enforce uniqueness on push (no per-node alloc) ──
 // The lists are culled from the front when over _firewall_maxsize, so every
@@ -1879,6 +1881,7 @@ static uint32_t ingress_dropped = 0;
 				// packet is already whitelisted (WL#1 or WL#2) or is an
 				// active link. No other gates.
 				if (!any_known && !answers_us) {
+					++_firewall_blocked;
 					WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - WL-BLOCK hops=" + std::to_string(packet.hops()) + " sz=" + std::to_string(packet.raw().size()));
 					return;
 				}
@@ -3654,6 +3657,22 @@ Deregisters an announce handler.
 	return _destination_table.erase(destination_hash) > 0;
 }
 
+/*static*/ bool Transport::heard_from(const Bytes& destination_hash, const Interface& interface) {
+	auto iter = _destination_table.find(destination_hash);
+	if (iter == _destination_table.end() || !interface) return false;
+
+	const Bytes interface_hash = interface.get_hash();
+	const double now = OS::time();
+	bool found = false;
+	for (auto& entry : iter->second) {
+		if (!entry.is_expired(now) && entry.receiving_interface == interface_hash) {
+			entry.timestamp = now;
+			found = true;
+		}
+	}
+	return found;
+}
+
 /*static*/ bool Transport::mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface /*= {}*/) {
 	auto iter = _destination_table.find(destination_hash);
 	if (iter == _destination_table.end()) return false;
@@ -4742,6 +4761,20 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	}
 	Serial.printf("\r\n");
 #endif
+}
+
+// FIREWALL_ADDRESSES.md, "Addresses the node mentions itself".
+/*static*/ void Transport::firewall_mention(const Bytes& address) {
+#ifdef FIREWALL_MODE
+	if (_control_hashes.find(address) != _control_hashes.end()) return;
+	if (wl2_push(address)) {
+		NOTICE("WL#2 ADD - " + address.toHex().substr(0,8) + " (from the node)");
+	}
+#endif
+}
+
+/*static*/ uint32_t Transport::firewall_blocked_count() {
+	return _firewall_blocked;
 }
 
 /*static*/ void Transport::exit_handler() {

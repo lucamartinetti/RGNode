@@ -123,6 +123,31 @@ For every packet:
     Always PASS, seed Tier 1 addresses into WL#2
 ```
 
+## Addresses the node mentions itself
+
+The firewall learns what is relevant from LAN-side packets, and the node's
+own packets do not pass through it. So nothing the node does for itself is
+on a list: a packet from the backbone to one of the node's own destinations
+is blocked, and so is the announce of anyone the node itself wants to hear
+from.
+
+`Transport::firewall_mention(address)` adds an address to WL#2 as if a
+LAN-side packet had named it. It is for a feature of the node that the
+operator has turned on and whose addresses the operator has entered, and
+for nothing else:
+
+| Who calls it | Addresses | Why |
+|---|---|---|
+| Telemetry over LXMF ([TELEMETRY.md](TELEMETRY.md)), when it is on | the node's telemetry address | so that a request for telemetry, and a path request for the address, can come in from the backbone |
+| | the up to four requesters listed in the setup page | so that their announces come in: they carry the key a request is checked with and the path a reply takes |
+
+The addresses are culled like any other, so the caller mentions them again
+every 30 seconds. A requester's announce that comes in is passed on to the
+LAN side like any whitelisted announce: on LoRa that is some 200 bytes each
+time a requester announces, and it is what gives LoRa-only nodes behind this
+one their path to the requester. Control hashes are refused, as from
+packets.
+
 ## Keeping what is in use
 
 Each whitelist holds 200 addresses and is culled from the front. Every hit

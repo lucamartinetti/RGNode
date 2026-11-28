@@ -371,9 +371,9 @@ on average, so the request goes out about a second late.
 **Announces the node passes on** are left as they are. The stamp is part of
 the app data the announcing device signed.
 
-**The node's own announces** (its probe destination, and the interface
-discovery destination of §5) end in the extension once the node has that
-destination's stamp, made at value 25. The link cost in it is 0: none of the
+**The node's own announces** (its probe destination, the interface
+discovery destination of §5 and the telemetry address of §9) end in the
+extension once the node has that destination's stamp, made at value 25. The link cost in it is 0: none of the
 node's destinations checks a link request's stamp, so nobody need make one.
 
 **Making the stamp** takes 33.5 million hashes on average, minutes on an
@@ -387,8 +387,8 @@ ESP32-S3, so it is made once and kept:
   it is found, the node makes the last of those announces again, with the
   same app data and the stamp. An announce that answered a path request is
   not made again.
-- One search runs at a time, and the node keeps stamps for three
-  destinations. A fourth announces without one.
+- One search runs at a time, and the node keeps stamps for four
+  destinations. A fifth announces without one.
 - A found stamp is kept in NVS (namespace `rtnode`, key `ns` and the first
   12 hex digits of the destination hash). After a restart it is used again
   if it still meets the value for that destination; otherwise a new one is
