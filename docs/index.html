@@ -334,13 +334,18 @@
     <p><strong>Release track:</strong> All published firmware versions are labeled <strong>Beta</strong> and should be treated as lightly tested unless explicitly marked stable.</p>
     <p class="fork-note"><strong>Test build &mdash; not an RTNode release.</strong>
       This page is served from the fork
-      <a href="https://github.com/lucamartinetti/RTNode-HeltecV4/tree/telemetry" target="_blank" rel="noopener">lucamartinetti/RTNode-HeltecV4</a>.
-      The first version in the list, <code>v1.0.54-telemetry.1</code>, is RTNode <code>main</code> with Reticulum&nbsp;1.6
+      <a href="https://github.com/lucamartinetti/RTNode-HeltecV4/tree/firmware-update" target="_blank" rel="noopener">lucamartinetti/RTNode-HeltecV4</a>.
+      The first version in the list, <code>v1.0.54-update.1</code>, adds firmware updates over LXMF (branch
+      <code>firmware-update</code>; off until turned on in the setup page, with an updater and a release key).
+      <strong>It has not run on a board</strong>: its update code was tested on a host and on an emulated
+      ESP32-S3, and everything else in it is the telemetry build, with telemetry now sharing its LXMF address
+      with updates. For a bench board with USB at hand.
+      The second, <code>v1.0.54-telemetry.1</code>, is RTNode <code>main</code> with Reticulum&nbsp;1.6
       network stamps and telemetry over LXMF added (branch <code>telemetry</code>; telemetry is off until it is turned
       on in the setup page). It has run on two Heltec V4.2 since 2026-11-28, where telemetry answered every
       request in a first half hour; nothing else about it has been checked on a board.
-      The second, <code>v1.0.54-stamps.1</code>, has the network stamps alone (branch
-      <code>network-stamps</code>) and has been tested on a host only. Both are built for the Heltec V4
+      The third, <code>v1.0.54-stamps.1</code>, has the network stamps alone (branch
+      <code>network-stamps</code>) and has been tested on a host only. All three are built for the Heltec V4
       (V4.2 / V4.3) only.
       The other versions are RTNode's own releases; RTNode's flasher is at
       <a href="https://jrl290.github.io/RTNode-HeltecV4/" target="_blank" rel="noopener">jrl290.github.io/RTNode-HeltecV4</a>.</p>
@@ -388,7 +393,7 @@
       </div>
 
       <p id="flash-desc">
-        Writes only the application region (0x10000).
+        Writes the application (0x10000) and the record that says which app slot starts (0xe000).
         Bootloader, partition table, and all saved settings (LoRa config, identity, WiFi) are left untouched.
       </p>
 
@@ -590,7 +595,19 @@
   let detectedFw = null;
   let detectedR8 = false;
 
-  const UPDATE_DESC = 'Writes only the application region (0x10000). ' +
+  // The OTA data as the framework's boot_app0.bin has it: start the app in
+  // the first slot. A board updated over the air may be running from the
+  // second slot, and an app written to the first alone would never start.
+  const BOOT_SLOT_ADDR = 0xe000;
+  function bootSlotRecord() {
+    const record = new Uint8Array(8192).fill(0xff);
+    record.set([0x01, 0x00, 0x00, 0x00], 0);          // the first slot, chosen once
+    record.set([0x9a, 0x98, 0x43, 0x47], 28);         // that entry's checksum
+    record.set([0x00, 0x00, 0x00, 0x00], 4096);       // the second entry: none
+    return Array.from(record, b => String.fromCharCode(b)).join('');
+  }
+
+  const UPDATE_DESC = 'Writes the application (0x10000) and the record that says which app slot starts (0xe000). ' +
     'Bootloader, partition table, and all saved settings (LoRa config, identity, WiFi) are left untouched.';
   const FULL_DESC = '\u26A0\uFE0F Writes the full image from offset 0x0 and erases the entire flash first. ' +
     'Bootloader, partition table, app, and all saved settings will be wiped. ' +
@@ -749,7 +766,9 @@
       log('Flashing...');
       setProgress(0);
       await loader.writeFlash({
-        fileArray: [{ data: binData, address: addr }],
+        fileArray: currentIsUpdate
+          ? [{ data: bootSlotRecord(), address: BOOT_SLOT_ADDR }, { data: binData, address: addr }]
+          : [{ data: binData, address: addr }],
         flashSize: 'keep',
         flashMode: 'keep',
         flashFreq: 'keep',
