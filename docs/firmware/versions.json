@@ -1,10 +1,10 @@
 [
   {
-    "tag": "v1.0.54-update.1",
-    "name": "v1.0.54-update.1 \u2014 Test build: firmware updates over LXMF, with telemetry and the network stamps, on main (fork, not an RTNode release; V4 only; not yet run on a board)",
+    "tag": "v1.0.54-update.2",
+    "name": "v1.0.54-update.2 \u2014 Test build: firmware updates over LXMF (commands with tickets from the node), with telemetry and the network stamps, on main (fork, not an RTNode release; V4 only; not yet run on a board)",
     "stability": "test",
     "prerelease": true,
-    "published_at": "2026-11-29T12:00:00Z",
+    "published_at": "2026-11-29T21:30:00Z",
     "assets": [
       "rtnode_heltec_v4.bin",
       "rtnode_heltec_v4_merged.bin"

@@ -335,8 +335,10 @@
     <p class="fork-note"><strong>Test build &mdash; not an RTNode release.</strong>
       This page is served from the fork
       <a href="https://github.com/lucamartinetti/RTNode-HeltecV4/tree/firmware-update" target="_blank" rel="noopener">lucamartinetti/RTNode-HeltecV4</a>.
-      The first version in the list, <code>v1.0.54-update.1</code>, adds firmware updates over LXMF (branch
+      The first version in the list, <code>v1.0.54-update.2</code>, adds firmware updates over LXMF (branch
       <code>firmware-update</code>; off until turned on in the setup page, with an updater and a release key).
+      It replaces <code>v1.0.54-update.1</code>, whose commands carried the updater's time: commands now carry a
+      ticket from the node, and the two do not understand each other.
       <strong>It has not run on a board</strong>: its update code was tested on a host and on an emulated
       ESP32-S3, and everything else in it is the telemetry build, with telemetry now sharing its LXMF address
       with updates. For a bench board with USB at hand.
