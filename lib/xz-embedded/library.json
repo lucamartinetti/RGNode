@@ -1,0 +1,17 @@
+{
+  "name": "xz-embedded",
+  "version": "2024.12.30",
+  "description": "XZ Embedded v2024-12-30, the LZMA2 decoder (0BSD), unchanged, for the payload of RTNode's firmware updates; see RTNODE.md.",
+  "license": "0BSD",
+  "build": {
+    "srcDir": ".",
+    "srcFilter": [
+      "+<src/xz_crc32.c>",
+      "+<src/xz_dec_lzma2.c>",
+      "+<src/xz_dec_stream.c>"
+    ],
+    "flags": [
+      "-DXZ_DEC_PREALLOC"
+    ]
+  }
+}
