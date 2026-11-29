@@ -205,12 +205,20 @@ def parse_nodes(arguments):
 
 
 def exposition(nodes, stale_after=None, now=None):
-    """The nodes' values in the Prometheus text format. A node's own values are left out once its last answer is older than stale_after seconds."""
+    """The nodes' values in the Prometheus text format.
+
+    What a node reported carries the time its answer arrived, in milliseconds:
+    Prometheus then stores a reading once, at that time, however often it
+    scrapes, and never takes an old reading for a new one. A reading is given
+    out until the node leaves a request unanswered, or is older than
+    stale_after seconds. What the collector counts itself (rtnode_up, the
+    time of the last answer, requests and answers) carries no time: it is
+    current at every scrape."""
     now = time.time() if now is None else now
     families = {}
 
-    def add(name, kind, text, labels, value):
-        families.setdefault(name, (kind, text, []))[2].append((labels, value))
+    def add(name, kind, text, labels, value, at=None):
+        families.setdefault(name, (kind, text, []))[2].append((labels, value, at))
 
     helps = {name: (kind, text) for number, name, labels, kind, scale, text in TABLE}
     helps.update({name: ("gauge", text) for bit, name, text in STATE_BITS})
@@ -219,15 +227,16 @@ def exposition(nodes, stale_after=None, now=None):
 
     for node in nodes:
         label = 'node="%s"' % node.name
-        fresh = node.last_reply is not None and (stale_after is None or now - node.last_reply <= stale_after)
+        fresh = bool(node.up) and node.last_reply is not None and (stale_after is None or now - node.last_reply <= stale_after)
         if fresh:
+            at = int(round(node.last_reply * 1000))
             for (name, labels), value in node.metrics.items():
-                add(name, *helps[name], label + ("," + labels if labels else ""), value)
+                add(name, *helps[name], label + ("," + labels if labels else ""), value, at)
+            add("rtnode_telemetry_reply_duration_seconds", *helps["rtnode_telemetry_reply_duration_seconds"], label, node.duration, at)
         if node.up is not None:
             add("rtnode_up", *helps["rtnode_up"], label, 1 if node.up else 0)
         if node.last_reply is not None:
             add("rtnode_telemetry_last_reply_timestamp_seconds", *helps["rtnode_telemetry_last_reply_timestamp_seconds"], label, node.last_reply)
-            add("rtnode_telemetry_reply_duration_seconds", *helps["rtnode_telemetry_reply_duration_seconds"], label, node.duration)
         add("rtnode_telemetry_requests_total", *helps["rtnode_telemetry_requests_total"], label, node.requests)
         add("rtnode_telemetry_answers_total", *helps["rtnode_telemetry_answers_total"], label, node.answers)
 
@@ -236,8 +245,9 @@ def exposition(nodes, stale_after=None, now=None):
         kind, text, samples = families[name]
         lines.append("# HELP %s %s" % (name, text))
         lines.append("# TYPE %s %s" % (name, kind))
-        for labels, value in samples:
-            lines.append("%s{%s} %s" % (name, labels, ("%.6f" % value).rstrip("0").rstrip(".") if isinstance(value, float) else value))
+        for labels, value, at in samples:
+            lines.append("%s{%s} %s%s" % (name, labels, ("%.6f" % value).rstrip("0").rstrip(".") if isinstance(value, float) else value,
+                                          "" if at is None else " %d" % at))
     return "\n".join(lines) + "\n"
 
 
@@ -391,7 +401,8 @@ def main():
     parser.add_argument("--interval", type=float, default=1800, help="serve: seconds between rounds of requests (default 1800)")
     parser.add_argument("--listen", default="127.0.0.1:9469", help="serve: address and port of /metrics (default 127.0.0.1:9469)")
     parser.add_argument("--stale-after", type=float, default=None,
-                        help="serve: seconds after which a node's last values are no longer given out (default: three intervals)")
+                        help="serve: seconds after which a node's last reading is no longer given out, also while its next request "
+                             "is still open (default: one and a half intervals, 50 minutes at most)")
     parser.add_argument("--markdown", action="store_true", help="table: as the Markdown table in TELEMETRY.md")
     arguments = parser.parse_args()
 
@@ -419,7 +430,7 @@ def main():
         print(exposition(nodes), end="")
         return 0 if all(answered) else 1
 
-    stale_after = arguments.stale_after if arguments.stale_after is not None else 3 * arguments.interval
+    stale_after = arguments.stale_after if arguments.stale_after is not None else min(1.5 * arguments.interval, 3000)
     serve(collector, nodes, arguments.listen, arguments.interval, arguments.timeout, stale_after)
 
 

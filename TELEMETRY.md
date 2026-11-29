@@ -86,26 +86,48 @@ the node's code and the collector are also tested on a host against LXMF
    ```
 
    Every series carries the label `node`, the name given on the command
-   line. A node that stops answering keeps `rtnode_up` at 0; its last values
-   are given out for three intervals (`--stale-after`) and then left out.
+   line. What a node reported comes with the time its answer arrived, so
+   Prometheus stores a reading once, at that time, and never takes an old
+   reading for a new one. A node that leaves a request unanswered has
+   `rtnode_up` at 0 and its values left out until it answers again.
 
 ## In Prometheus and Grafana
 
 - **A scrape reaches no node.** It reads what the collector last heard. How
   often the nodes are asked is `--interval`, whatever the scrape interval.
-- **Scrape every two minutes or so all the same.** The values change once an
-  interval, but Prometheus takes a series it has not seen for five minutes
-  to be gone, and then every graph and every `rtnode_up` has gaps. Two
-  minutes is the slowest that gets through one failed scrape.
-- **Take rates over an hour or more.** A counter moves once per interval, so
-  `rate()` over a few minutes is zero most of the time and a spike now and
-  then. With nodes asked every half hour:
+- **A reading is one sample, at the time the node answered.** The collector
+  gives each of a node's values that time, so scraping more often adds
+  nothing to them: with nodes asked every half hour, a series has a sample
+  every half hour. For a plain `rtnode_battery_volts` Prometheus looks back
+  5 minutes only, so ask for the last reading within a little more than an
+  interval:
 
   ```
-  increase(rtnode_interface_rx_packets_total{side="lora"}[1h])     # LoRa packets heard in the last hour
-  rate(rtnode_interface_tx_bytes_total{side="wan"}[1h])            # bytes a second to the backbone
-  rtnode_lora_airtime_ratio                                        # the node's own figure for the last hour
+  last_over_time(rtnode_battery_volts[40m])                        # the current reading, with nodes asked every half hour
   ```
+
+  A node that missed a request then shows as a gap, not as a flat line.
+  Prometheus refuses samples about an hour old, with a warning in its log at
+  every scrape, so a reading is given out for 50 minutes at most
+  (`--stale-after`).
+- **Scrape every two minutes or so.** `rtnode_up`, the time of the last
+  answer and the request counters are the collector's own and carry no
+  time. Prometheus takes a series it has not seen for five minutes to be
+  gone, and two minutes is the slowest that gets through one failed scrape.
+  It is also how soon a new reading is in Prometheus.
+- **Take rates between two readings.** A counter has one sample an interval,
+  so take the rate between the last two, in a window a little longer than
+  two intervals. With nodes asked every half hour:
+
+  ```
+  irate(rtnode_interface_rx_packets_total{side="lora"}[70m]) * 3600   # LoRa packets an hour, between the last two answers
+  irate(rtnode_interface_tx_bytes_total{side="wan"}[70m])             # bytes a second to the backbone
+  last_over_time(rtnode_lora_airtime_ratio[40m])                      # the node's own figure for the last hour
+  ```
+
+  With two or three samples in the window, `rate()` and `increase()` guess
+  at what happened before the first and after the last, and the result
+  moves with where the samples fall.
 
 - **Is a node there, and is its path good?**
 
