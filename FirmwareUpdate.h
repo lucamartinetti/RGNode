@@ -64,6 +64,11 @@ static int8_t fwupdate_trial_unattended = -1;
 
 // Call once after RNS has started and Transport::identity() is available.
 inline void fwupdate_init() {
+#ifdef FWUPDATE_BUILD_NOTE
+    // A word a build can carry, to tell two builds of one source apart in
+    // the log (a test of an update needs two images that differ).
+    RNS::notice(std::string("[Update] Build note: ") + FWUPDATE_BUILD_NOTE);
+#endif
     if (!fwupdate_board.begin()) {
         RNS::verbose("[Update] No second app slot on this board: no firmware updates");
         return;
