@@ -14,13 +14,15 @@ running rnsd is used if there is one, else the interfaces in --rns-config.
 
 The collector keeps its identity in --storage (default
 ~/.rtnode-telemetry). Lose that directory and the collector has a new
-address, to be entered on every node again.
+address, to be entered on every node again. `serve` also keeps there when
+each node last answered, so that a restart does not forget it.
 
 TELEMETRY.md in the RTNode repository describes all of it.
 """
 
 import argparse
 import http.server
+import json
 import os
 import sys
 import threading
@@ -110,6 +112,14 @@ SENSOR_CUSTOM = 0xFF
 CUSTOM_LABEL = "rtnode"
 
 ANNOUNCE_INTERVAL = 2 * 60 * 60
+# How often a path is asked for again while a request waits for one. Reticulum
+# passes on a request for the same path once in 20 seconds.
+PATH_REQUEST_EVERY = 30
+# serve: the waits before asking again a node that left a request unanswered,
+# within a round. No shorter than a minute: a node answers a requester once a minute.
+RETRY_AFTER = (120, 300, 600)
+# serve: where in --storage the time of each node's last answer is kept.
+STATE_FILE = "last_answers.json"
 
 
 def table_lines():
@@ -202,6 +212,39 @@ def parse_nodes(arguments):
     if len({node.address for node in nodes}) != len(nodes) or len({node.name for node in nodes}) != len(nodes):
         raise SystemExit("a node is listed twice")
     return nodes
+
+
+def load_last_answers(path, nodes, log=None, now=None):
+    """Gives each Node the time of its last answer as save_last_answers() left it, by address. A missing or unreadable file changes nothing."""
+    now = time.time() if now is None else now
+    try:
+        with open(path) as file:
+            saved = json.load(file)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as e:
+        if log:
+            log("%s: not read: %s" % (path, e))
+        return
+    for node in nodes:
+        entry = saved.get(node.address.hex()) if isinstance(saved, dict) else None
+        at = entry.get("last_reply") if isinstance(entry, dict) else None
+        # A time ahead of the clock is not one this collector wrote.
+        if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 < at <= now + 60:
+            node.last_reply = float(at)
+
+
+def save_last_answers(path, nodes, log=None):
+    """Writes when each Node last answered, by address, for the collector to find after a restart."""
+    saved = {node.address.hex(): {"name": node.name, "last_reply": node.last_reply} for node in nodes if node.last_reply is not None}
+    try:
+        with open(path + ".tmp", "w") as file:
+            json.dump(saved, file, indent=1, sort_keys=True)
+            file.write("\n")
+        os.replace(path + ".tmp", path)
+    except OSError as e:
+        if log:
+            log("%s: not written: %s" % (path, e))
 
 
 def exposition(nodes, stale_after=None, now=None):
@@ -309,14 +352,19 @@ class Collector:
         LXMF, RNS = self.LXMF, self.RNS
         deadline = time.time() + timeout
 
-        # The node's key comes with its announce; ask for it if it has not been heard.
-        if RNS.Identity.recall(address) is None:
-            RNS.Transport.request_path(address)
-            while RNS.Identity.recall(address) is None:
-                if time.time() > deadline:
-                    self.log("%s: its announce did not come" % address.hex())
-                    return None
-                time.sleep(0.2)
+        # The node's key comes with its announce, and so does the path to it:
+        # ask for the announce when either is missing, before the request is
+        # handed to LXMF. LXMF sends its first copy with or without a path and
+        # gives up after a few; left to itself it spends them finding the path.
+        asked_at = 0
+        while RNS.Identity.recall(address) is None or not RNS.Transport.has_path(address):
+            if time.time() > deadline:
+                self.log("%s: %s" % (address.hex(), "its announce did not come" if RNS.Identity.recall(address) is None else "no path to it came"))
+                return None
+            if time.time() - asked_at >= PATH_REQUEST_EVERY:
+                RNS.Transport.request_path(address)
+                asked_at = time.time()
+            time.sleep(0.2)
 
         node = RNS.Destination(RNS.Identity.recall(address), RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
         fields = {FIELD_COMMANDS: [{COMMAND_TELEMETRY_REQUEST: [time.time(), False]}]}
@@ -361,7 +409,38 @@ class Collector:
         return True
 
 
-def serve(collector, nodes, listen, interval, timeout, stale_after):
+def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None, clock=time.time, sleep=time.sleep, count=None):
+    """Asks every node once an interval, for ever or `count` times.
+
+    A node that left its request unanswered is asked again in the same round,
+    after each of retry_after's waits in turn, as long as that leaves the
+    next round alone: a request lost to a path that was not there yet, or to
+    a node that had just started, then costs minutes and not a whole
+    interval. When a node answers, the time is written to state_path."""
+    def ask(node, request):
+        answered = collector.pull(node, timeout)
+        collector.log("%s: %s%s" % (node.name, "answered in %.1f s" % node.duration if answered else "no answer",
+                                    "" if request == 1 else " (request %d of this round)" % request))
+        if answered and state_path:
+            save_last_answers(state_path, nodes, collector.log)
+        return answered
+
+    done = 0
+    while count is None or done < count:
+        collector.announce_if_due()
+        started = clock()
+        unanswered = [node for node in nodes if not ask(node, 1)]
+        for retry, wait in enumerate(retry_after):
+            # Each node still open may take its whole timeout.
+            if not unanswered or clock() + wait + timeout * len(unanswered) > started + interval:
+                break
+            sleep(wait)
+            unanswered = [node for node in unanswered if not ask(node, retry + 2)]
+        sleep(max(1, started + interval - clock()))
+        done += 1
+
+
+def serve(collector, nodes, listen, interval, timeout, stale_after, retry_after=(), state_path=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path.split("?")[0] != "/metrics":
@@ -382,13 +461,9 @@ def serve(collector, nodes, listen, interval, timeout, stale_after):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     collector.log("serving http://%s:%d/metrics" % server.server_address[:2])
 
-    while True:
-        collector.announce_if_due()
-        round_started = time.time()
-        for node in nodes:
-            answered = collector.pull(node, timeout)
-            collector.log("%s: %s" % (node.name, "answered in %.1f s" % node.duration if answered else "no answer"))
-        time.sleep(max(1, interval - (time.time() - round_started)))
+    if state_path:
+        load_last_answers(state_path, nodes, collector.log)
+    rounds(collector, nodes, interval, timeout, retry_after, state_path)
 
 
 def main():
@@ -403,6 +478,9 @@ def main():
     parser.add_argument("--stale-after", type=float, default=None,
                         help="serve: seconds after which a node's last reading is no longer given out, also while its next request "
                              "is still open (default: one and a half intervals, 50 minutes at most)")
+    parser.add_argument("--retry-after", default=",".join("%d" % wait for wait in RETRY_AFTER), metavar="SECONDS[,SECONDS...]",
+                        help="serve: how long to wait before asking again a node that left a request unanswered, one wait a retry, "
+                             "within the round (default %(default)s; 'none' for no retries)")
     parser.add_argument("--markdown", action="store_true", help="table: as the Markdown table in TELEMETRY.md")
     arguments = parser.parse_args()
 
@@ -423,6 +501,12 @@ def main():
         parser.error("%s needs at least one NAME=ADDRESS" % arguments.command)
     if arguments.interval < 60:
         parser.error("--interval is at least 60: a node answers a requester once a minute")
+    try:
+        retry_after = [] if arguments.retry_after.strip().lower() in ("", "none") else [float(wait) for wait in arguments.retry_after.split(",")]
+    except ValueError:
+        parser.error("--retry-after is a list of seconds, or 'none'")
+    if any(wait < 60 for wait in retry_after):
+        parser.error("--retry-after: each wait is at least 60, a node answers a requester once a minute")
     collector.announce()
 
     if arguments.command == "pull":
@@ -431,7 +515,8 @@ def main():
         return 0 if all(answered) else 1
 
     stale_after = arguments.stale_after if arguments.stale_after is not None else min(1.5 * arguments.interval, 3000)
-    serve(collector, nodes, arguments.listen, arguments.interval, arguments.timeout, stale_after)
+    serve(collector, nodes, arguments.listen, arguments.interval, arguments.timeout, stale_after,
+          retry_after, os.path.join(arguments.storage, STATE_FILE))
 
 
 if __name__ == "__main__":

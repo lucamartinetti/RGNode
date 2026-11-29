@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Checks of the telemetry collector that need no radio and no Reticulum.
+
+    python3 tests/collector_checks.py
+
+What tools/rtnode_telemetry.py gives Prometheus (a reading with the time of
+its answer, nothing of a node that left a request unanswered), what it keeps
+across a restart (when each node last answered), and when it asks again a
+node that did not answer. The requests themselves are tested against the
+node's code in tests/host_node/run_telemetry.sh.
+"""
+import json
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import rtnode_telemetry as collector  # noqa: E402
+
+A, B, C = bytes([1]) * 16, bytes([2]) * 16, bytes([3]) * 16
+failed = []
+
+
+def check(name, condition, detail=""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", name, "" if condition or not detail else ": %s" % (detail,)))
+    if not condition:
+        failed.append(name)
+
+
+def answered_node(name, address, at):
+    node = collector.Node(name, address)
+    node.requests = node.answers = 1
+    node.up = True
+    node.last_reply = at
+    node.duration = 0.5
+    node.metrics = {("rtnode_battery_volts", ""): 3.6, ("rtnode_interface_rx_packets_total", 'side="lora"'): 7}
+    return node
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+        self.slept = []
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+class FakeCollector:
+    """Stands in for Collector: a node answers the requests of a round that `answers` lists for it."""
+
+    def __init__(self, clock, answers):
+        self.clock = clock
+        self.answers = answers
+        self.asked = []          # (seconds since the start, node)
+        self.in_round = {}
+        self.lines = []
+
+    def announce_if_due(self):
+        self.in_round = {}
+
+    def log(self, text):
+        self.lines.append(text)
+
+    def pull(self, node, timeout):
+        node.requests += 1
+        self.in_round[node.name] = self.in_round.get(node.name, 0) + 1
+        self.asked.append((round(self.clock.now - 1000), node.name))
+        if self.in_round[node.name] in self.answers.get(node.name, ()):
+            self.clock.now += 2
+            node.up, node.duration, node.last_reply = True, 2.0, self.clock.now
+            node.answers += 1
+            return True
+        self.clock.now += timeout
+        node.up = False
+        return False
+
+
+def exposition_checks():
+    node = answered_node("a", A, 1000.25)
+    text = collector.exposition([node], 2700, 1001.0)
+    check("a reading carries the time of its answer, in milliseconds",
+          'rtnode_battery_volts{node="a"} 3.6 1000250\n' in text
+          and 'rtnode_interface_rx_packets_total{node="a",side="lora"} 7 1000250\n' in text
+          and 'rtnode_telemetry_reply_duration_seconds{node="a"} 0.5 1000250\n' in text, text)
+    check("what the collector counts itself carries no time",
+          'rtnode_up{node="a"} 1\n' in text and 'rtnode_telemetry_requests_total{node="a"} 1\n' in text
+          and 'rtnode_telemetry_last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
+
+    node.up = False
+    text = collector.exposition([node], 2700, 1100.0)
+    check("a node that left a request unanswered has its reading left out at once",
+          "rtnode_battery_volts" not in text and "reply_duration" not in text
+          and 'rtnode_up{node="a"} 0\n' in text and 'last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
+
+    node.up = True
+    check("a reading is given out until it is stale_after old",
+          "rtnode_battery_volts" in collector.exposition([node], 2700, 1000.25 + 2700)
+          and "rtnode_battery_volts" not in collector.exposition([node], 2700, 1000.25 + 2701))
+
+    new = collector.Node("n", B)
+    text = collector.exposition([new], 2700, 1000.0)
+    check("a node not asked yet has its two counters and nothing else",
+          text.count('{node="n"}') == 2 and "rtnode_up" not in text, text)
+
+
+def restart_checks(work):
+    path = os.path.join(work, collector.STATE_FILE)
+    log = []
+    nodes = [collector.Node("a", A), collector.Node("b", B)]
+    collector.load_last_answers(path, nodes, log.append, now=5000)
+    check("no file: nothing known, nothing logged", nodes[0].last_reply is None and not log)
+
+    nodes[0].last_reply = 4000.5
+    collector.save_last_answers(path, nodes, log.append)
+    after = [collector.Node("renamed", A), collector.Node("b", B), collector.Node("c", C)]
+    collector.load_last_answers(path, after, log.append, now=5000)
+    check("a restarted collector knows when a node last answered, by its address",
+          after[0].last_reply == 4000.5 and after[1].last_reply is None and after[2].last_reply is None and not log, log)
+    text = collector.exposition(after, 2700, 5000)
+    check("after a restart: the time of the last answer, and no reading and no rtnode_up before a request is settled",
+          'rtnode_telemetry_last_reply_timestamp_seconds{node="renamed"} 4000.5\n' in text
+          and "rtnode_up" not in text and "reply_duration" not in text, text)
+
+    ahead = [collector.Node("a", A)]
+    collector.load_last_answers(path, ahead, log.append, now=3000)
+    check("a time ahead of the clock is not taken", ahead[0].last_reply is None)
+
+    with open(path, "w") as file:
+        file.write("{ not json")
+    broken = [collector.Node("a", A)]
+    collector.load_last_answers(path, broken, log.append, now=5000)
+    check("a file that cannot be read is said so and changes nothing", broken[0].last_reply is None and len(log) == 1, log)
+    for content in ("[1, 2]", '{"%s": 7}' % A.hex(), '{"%s": {"last_reply": true}}' % A.hex(), '{"%s": {"last_reply": "x"}}' % A.hex()):
+        with open(path, "w") as file:
+            file.write(content)
+        odd = [collector.Node("a", A)]
+        collector.load_last_answers(path, odd, None, now=5000)
+        check("odd content is not taken: %s" % content[:24], odd[0].last_reply is None)
+
+
+def retry_checks(work):
+    path = os.path.join(work, "rounds-" + collector.STATE_FILE)
+
+    def run(answers, names=("a", "b"), retry_after=(120, 300, 600), count=1):
+        clock = Clock()
+        fake = FakeCollector(clock, answers)
+        nodes = [collector.Node(name, address) for name, address in zip(names, (A, B, C))]
+        collector.rounds(fake, nodes, 1800, 120, retry_after, path, clock.time, clock.sleep, count)
+        return fake, nodes, clock
+
+    fake, nodes, clock = run({"a": {1}, "b": {1}})
+    check("every node answers: one request each, then the next round a whole interval after this one began",
+          fake.asked == [(0, "a"), (2, "b")] and round(clock.now - 1000) == 1800, (fake.asked, clock.now))
+    with open(path) as file:
+        saved = json.load(file)
+    check("the time of each answer is written down", saved[A.hex()]["last_reply"] == 1002 and saved[B.hex()]["last_reply"] == 1004, saved)
+
+    fake, nodes, clock = run({"a": {1}, "b": {2}})
+    check("a node that did not answer is asked again 2 minutes later, alone",
+          fake.asked == [(0, "a"), (2, "b"), (242, "b")] and nodes[1].up is True and nodes[1].requests == 2
+          and round(clock.now - 1000) == 1800, (fake.asked, clock.now))
+    check("the log says which request of the round it was",
+          fake.lines == ["a: answered in 2.0 s", "b: no answer", "b: answered in 2.0 s (request 2 of this round)"], fake.lines)
+
+    fake, nodes, clock = run({"a": {1}})
+    check("a silent node is asked 4 times in a round: at the start, then 2, 5 and 10 minutes after each failure",
+          fake.asked == [(0, "a"), (2, "b"), (242, "b"), (662, "b"), (1382, "b")]
+          and nodes[1].requests == 4 and round(clock.now - 1000) == 1800, (fake.asked, clock.now))
+
+    fake, nodes, clock = run({})
+    check("two silent nodes: the retry that would run into the next round is left out",
+          fake.asked == [(0, "a"), (120, "b"), (360, "a"), (480, "b"), (900, "a"), (1020, "b")]
+          and round(clock.now - 1000) == 1800, (fake.asked, clock.now))
+
+    fake, nodes, clock = run({}, retry_after=())
+    check("no waits given: no retries", fake.asked == [(0, "a"), (120, "b")] and round(clock.now - 1000) == 1800, fake.asked)
+
+    fake, nodes, clock = run({"a": {1}, "b": {1}}, count=2)
+    check("the second round begins one interval after the first",
+          fake.asked == [(0, "a"), (2, "b"), (1800, "a"), (1802, "b")], fake.asked)
+
+
+with tempfile.TemporaryDirectory() as work:
+    exposition_checks()
+    restart_checks(work)
+    retry_checks(work)
+print("%d failed" % len(failed) if failed else "all passed")
+sys.exit(1 if failed else 0)

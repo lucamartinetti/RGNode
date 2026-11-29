@@ -89,7 +89,19 @@ the node's code and the collector are also tested on a host against LXMF
    line. What a node reported comes with the time its answer arrived, so
    Prometheus stores a reading once, at that time, and never takes an old
    reading for a new one. A node that leaves a request unanswered has
-   `rtnode_up` at 0 and its values left out until it answers again.
+   `rtnode_up` at 0 and its values left out until it answers again. It is
+   asked again in the same round, 2, 5 and 10 minutes after each request it
+   left unanswered (`--retry-after`), as long as that fits before the next
+   round: a request lost to a path that was not there yet, or to a node
+   that had just started, costs minutes and not the interval. When each
+   node last answered is kept in `--storage` (`last_answers.json`), so a
+   restarted collector still gives it out.
+
+   Before a request the collector makes sure it has a path to the node, and
+   asks for one if not. LXMF would send its first copy without a path, look
+   for one only afterwards and give up after a few copies; on a network
+   whose transport node forgets unused paths within minutes that lost
+   requests to nodes that were there.
 
 ## In Prometheus and Grafana
 
@@ -137,6 +149,9 @@ the node's code and the collector are also tested on a host against LXMF
   sum by (node) (increase(rtnode_telemetry_answers_total[6h]))
     / sum by (node) (increase(rtnode_telemetry_requests_total[6h])) # share of requests answered
   ```
+
+  A retry is a request too, so a node that is silent for a round counts
+  four unanswered ones, not one.
 
 - **A fall of `rtnode_uptime_seconds`**, or a step in `rtnode_boots_total`,
   is a restart; `rtnode_reset_reason` then says what kind.
