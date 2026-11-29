@@ -1,0 +1,321 @@
+# Firmware updates over LXMF
+
+An RTNode on a roof can be asked how it is doing
+([TELEMETRY.md](TELEMETRY.md)). This is the other half: giving it a new
+firmware without going up there, over the same LXMF messages, relayed onto
+LoRa where a node has nothing else.
+
+**What is built so far** (2026-11-29) is everything that runs without a
+board, tested on a host:
+
+| Part | Where | State |
+|---|---|---|
+| Making and signing a bundle | `tools/rtnode_bundle.py` | built |
+| Reading a manifest, checking its signature; the messages | `FwBundle.h` | built, tested on a host |
+| What the node does with an update: storing, building, trial, going back | `FwReceiver.h` | built, tested on a host on a flash that is memory |
+| Taking the messages from LXMF and answering them | | not built |
+| The board's side: flash, boot slots, settings, the setup page | | not built |
+| The updater that sends a bundle to a node | | not built |
+
+So no firmware can be updated this way yet. Why it is made as it is, what
+other projects do, and the stages still to come are in
+[FIRMWARE_UPDATE_PLAN.md](FIRMWARE_UPDATE_PLAN.md). This page is the formats
+and the node's behaviour, as the code has them.
+
+## In short
+
+```
+workstation                 updater                         node
+  rtnode_bundle.py make       sends the bundle in             checks every 4 KB against the
+  (signs with a key that      one-packet LXMF messages  ──>   signed manifest, stores it, builds
+   is on no online machine)   and asks how far it is   <──    the new image in the unused app slot
+                              activate                  ──>   starts it on trial
+                              confirm                   ──>   keeps it; without that, it goes
+                                                              back to the old image by itself
+```
+
+- A node takes an update only when its manifest is **signed by a release key
+  the node was given**, names the node's board, has a **sequence number
+  higher** than any the node has confirmed, and, for a difference, starts
+  from **exactly the image the node runs**.
+- The running image is never written. The new one is built beside it and
+  started only when its SHA-256 is the one the manifest names.
+- The node keeps **no record of how far it is**. After a restart it reads the
+  manifest back, checks its signature again and compares what is stored with
+  the manifest's hashes.
+
+## A bundle
+
+One file takes a node from one image to another. `rtnode_bundle.py make`
+writes it:
+
+| Bytes | |
+|---|---|
+| 5 | `RTFW`, then `0x01` |
+| 2 | the manifest's length, big-endian |
+| | the manifest |
+| | the payload |
+
+A node's staging area starts the same way, with the payload's blocks from
+byte 8192 on.
+
+### The manifest
+
+A MessagePack list of three, all bytes: the **body**, the **id of the key**
+that signed it (the first 8 bytes of the SHA-256 of the public key), and the
+**signature**: Ed25519 over the text `RTNode firmware manifest 1` with a
+zero byte after it, followed by the SHA-256 of the body.
+
+The signature is checked over the body as bytes. Only a body whose signature
+is good is read as fields.
+
+The body is a MessagePack map from numbers to values. The fields are those
+RFC 9124 asks of a firmware manifest:
+
+| Key | Field | |
+|---|---|---|
+| 1 | format | 1. A node refuses any other |
+| 2 | sequence number | 1 to 4294967295. Only one higher than the node's is taken; to go back to an older firmware, sign it under a new number |
+| 3 | board | text, as the node names its board (`heltec_v4`, …) |
+| 4 | label | text for people, such as the version. Decides nothing |
+| 5 | image size | of the new image, in bytes |
+| 6 | image hash | its SHA-256 |
+| 7 | base size | only in a difference: the size of the image it starts from |
+| 8 | base hash | only in a difference: that image's SHA-256 |
+| 9 | payload format | 1: an xz stream holding a detools patch |
+| 10 | payload size | |
+| 11 | patch size | the payload decompressed |
+| 12 | block size | 4096 |
+| 13 | block hashes | 16 bytes for each block of the payload: the start of the block's SHA-256 |
+
+A key met twice makes the manifest bad. A key the node does not know is
+passed over, so that a later version can add fields; a change an older node
+must not misread takes a new format number. A manifest is at most 8185 bytes,
+which is 2 MB of payload.
+
+The **update id** is the first 4 bytes of the SHA-256 of the whole manifest.
+
+### The payload
+
+The images are app images as PlatformIO builds them, not the merged images
+the flashers write. The payload is a [detools](https://github.com/eerimoq/detools)
+patch (sequential, without a compression of its own) from the base image to
+the new one, compressed as one xz stream (LZMA2, a 64 KiB dictionary,
+CRC32). A whole image is the same thing from an empty base: one decoder for
+both. Nothing may follow the stream, and it must hold exactly the patch size
+the manifest names.
+
+Between RTNode releases a difference has been 1 to 10 % of the image
+(FIRMWARE_UPDATE_PLAN.md, "Sizes and airtime").
+
+### Making one
+
+```
+tools/rtnode_bundle.py keygen release.key          # once; asks for a passphrase
+tools/rtnode_bundle.py pubkey release.key          # the public key, for the nodes' setup pages
+tools/rtnode_bundle.py make --key release.key --board heltec_v4 --sequence 12 --label v1.0.55 \
+      --base v1.0.54/rtnode_heltec_v4.bin --new v1.0.55/rtnode_heltec_v4.bin -o v1.0.55-from-v1.0.54.rtfw
+tools/rtnode_bundle.py inspect v1.0.55-from-v1.0.54.rtfw
+tools/rtnode_bundle.py verify v1.0.55-from-v1.0.54.rtfw --pubkey <64 hex digits> --base v1.0.54/rtnode_heltec_v4.bin
+```
+
+- Without `--base` the bundle holds the whole image.
+- `make` applies its own bundle before it writes it, and `verify` does what a
+  node does: the signature, every block's hash, and, with `--base`, the image
+  that comes out.
+- A difference needs its base byte for byte: keep every released binary.
+- The release key signs what every node with its public key will run. Keep
+  it off any machine that is online. `RTNODE_KEY_PASSPHRASE` gives the
+  passphrase where nobody can type it.
+- Needs Python with `cryptography`, and `detools` to make or fully verify.
+
+## The messages
+
+Each is the custom data of an ordinary LXMF message whose custom type is
+`rtfw` (LXMF's fields `0xFB` and `0xFC`), small enough for one packet: one
+packet holds 275 bytes of custom data beside the type. Numbers are
+big-endian. The first byte is the kind.
+
+From the updater:
+
+| Kind | | Bytes after the kind |
+|---|---|---|
+| `0x01` | offer: a part of the manifest | update id (4), the manifest's length (2), where this part goes (2), up to 256 bytes |
+| `0x02` | data: a piece of a block | update id (4), block (2), piece (1), up to 256 bytes. With `0x80` added to the kind: answer with a status |
+| `0x03` | status request | none |
+| `0x04` | activate | update id (4), the trial's length in minutes (2; 0: the node's default) |
+| `0x05` | confirm | update id (4) |
+| `0x06` | cancel | update id (4) |
+| `0x07` | info request | none |
+
+From the node, only ever in answer:
+
+| Kind | | Bytes after the kind |
+|---|---|---|
+| `0x10` | status | state (1), reason (1), flags (1), sequence number running (4), update id in hand (4), progress (2), block in hand (2; `0xFFFF`: none), a bit for each piece of it held (2), battery in mV (2; 0: not measured) |
+| `0x11` | info | whether the hash is known yet (1), app slot running (1), size of the image running (4), the start of its SHA-256 (8), sequence number (4), the board's name with its length in front |
+
+A status is 20 bytes, so that the message it travels in is one LoRa frame.
+A block is 16 pieces of 256 bytes; the last block of a payload may be
+shorter, and so may its last piece.
+
+**Progress** means, by state: the manifest's bytes held (offered), the first
+block missing (receiving), sectors of the image written (building).
+
+| State | | Reason | |
+|---|---|---|---|
+| 0 | idle | 0 | none |
+| 1 | offered: parts of a manifest have come | 1 | not a manifest, or one that contradicts itself |
+| 2 | checking a manifest and what is stored | 2 | signed by a key the node was not given |
+| 3 | receiving | 3 | bad signature |
+| 4 | building the image | 4 | a format the node does not know |
+| 5 | ready: the image is there and is the one named | 5 | another board |
+| 6 | restarting | 6 | sequence number not higher |
+| 7 | on trial | 7 | not the base image the node runs |
+| 8 | failed | 8 | too large for the node |
+| | | 9 | a block did not match its hash and is wanted again |
+| | | 10 | the image could not be built, or is not the one named |
+| | | 11 | battery low |
+| | | 12 | not ready to be started |
+| | | 13 | not the update the node has |
+| | | 14 | the flash did not take a write |
+| | | 15 | busy: restarting or on trial |
+| | | 16 | out of memory |
+| | | 17 | the self-test failed |
+
+The reason is about the last thing asked. The state and the update id are
+about the update the node has in hand, which after a refused offer is the one
+it had before.
+
+Flags: `0x01` the last update started was given up for the old image; `0x02`
+the self-test passed (on trial); `0x04` charging.
+
+## What the node does
+
+*Code: `FwReceiver.h`. Everything that touches the board is behind its
+`Platform`, so the same code runs on a host.*
+
+### Where things are kept
+
+```
+running slot   [ the image running ............................ | not used ]
+unused slot    [ the old image; later the new one .. |  manifest  | block 0 | block 1 | ... ]
+                 built only once every block is there   8 KB        4 KB each: the staging area
+```
+
+The staging area is the end of the unused app slot. A block goes into it
+only after its 4096 bytes matched the manifest's hash for it, and is read
+back and compared once more after the write. In memory the node holds one
+block.
+
+### An offer
+
+The parts of a manifest come in order; a part after a gap is answered with
+how much is held, and not taken. With the last part the node checks, in this
+order, and writes nothing until all of it holds:
+
+1. the signature, under one of the node's two release keys;
+2. the manifest's hash starts with the offer's update id;
+3. the board;
+4. the sequence number is higher than the highest the node has confirmed;
+5. the image fits the slot before the staging area, the payload the staging
+   area;
+6. for a difference: the SHA-256 of the running image, over the base size,
+   is the base hash.
+
+Then the manifest is written to the staging area, and the blocks already
+there (from the same update, before a restart or a cancel) are found by
+their hashes.
+
+An offer of the update the node already has is answered with a status and
+changes nothing: that is how an updater that was restarted finds out where to
+continue. An offer of another update replaces the one in hand, once it has
+passed the checks; one that does not pass leaves the node with what it had.
+
+### Pieces
+
+A piece is taken when it belongs to the update in hand, to a block not yet
+stored, is not held already and has the length its place calls for.
+`wants()` says so before the message's signature is checked, so that a piece
+that comes twice costs no signature check. One block is in hand at a time: a
+piece of another block starts that block and drops the unfinished one.
+
+With a block's last piece the block is hashed. If it matches it is written
+and read back; if not it is dropped, and the next status says so.
+
+### Building
+
+With every block stored the node decompresses the payload and applies the
+patch, reading the base from the running image and writing the new image to
+the start of the unused slot, a sector for each pass of the main loop. Then
+it reads the image back and compares its SHA-256 with the manifest's. Only
+then is the update ready.
+
+### Starting, and the trial
+
+`activate` is taken for an update that is ready, on a battery that is not
+low (3.6 V, or charging, or not measured). The node writes down what it
+starts and for how long, sets the unused slot to start next, answers, and
+restarts a few seconds later.
+
+The new image runs **on trial**. It runs a self-test of the update code (a
+signed manifest read and a changed one refused, a small payload built into
+the image it is to give, a sector of the staging area written and read
+back) and works as usual. It takes no offers.
+
+- `confirm`, for the update that was started, with the self-test passed:
+  the image is kept, and its sequence number is the node's from now on.
+- No confirmation before the trial is over (6 hours unless the activation
+  said otherwise, 5 minutes to 24 hours): the node gives the image up and
+  restarts into the old one.
+- A restart of any kind during the trial: the bootloader takes the old
+  image.
+- `cancel` during the trial: the node goes back at once.
+
+After going back, the old image says so in its status (flag `0x01`), counts
+it, and finds the update still ready: starting it again needs no second
+transfer.
+
+### Commands are not taken twice
+
+An offer's first part, an activation, a confirmation and a cancellation
+carry the time of the LXMF message they came in. The node keeps the newest
+such time, across restarts, and takes none that is not newer. A recorded
+command sent again does nothing. (An updater whose clock was set back has to
+wait until it has caught up.) Data pieces and status requests carry no such
+rule: a piece that comes again changes nothing.
+
+### What outlives a restart
+
+In flash, as data: the staging area. In the node's settings: the highest
+sequence number confirmed, the newest command's time, what was started and
+in which slot, how often the node went back.
+
+At a start the node knows from these, and from which slot runs, whether it
+is on trial, was confirmed while the record of it was lost, or went back.
+
+## Tests
+
+No board is needed for any of these.
+
+- `tests/native/run.sh` builds and runs `test_fw_bundle.cpp` and
+  `test_fw_receiver.cpp` with the others, with the address and
+  undefined-behaviour sanitizers on. They need `libsodium`.
+  - The manifests and messages are `rtnode_bundle.py`'s and LXMF's own
+    (`fw_vectors.py make`); what the node's code writes is read back by LXMF
+    (`test_fw_bundle --emit | fw_vectors.py check`).
+  - Manifests wrong in one way each; a good one with each single bit
+    changed, cut at each length, and changed at random: never taken.
+  - The receiver on a flash that is memory, which behaves as NOR flash does
+    and can lose power in the middle of any write: a whole update to a
+    confirmed image; pieces lost, repeated, out of order and damaged; a
+    restart in the middle; **power lost at every single write of an
+    update**; blocks and images that go bad in flash; every refusal; trial,
+    confirmation, going back, and the records lost at each point; and tens
+    of thousands of messages, restarts and power cuts in random order, in
+    which the node must never start a slot that does not hold the image a
+    signed manifest names.
+- `tests/native/fw_real_images.sh OLD.bin NEW.bin ...` runs real app images
+  through the same code on a flash the size of a V4's: the difference and
+  the whole image, in 256-byte pieces, compared byte for byte with NEW.bin.
+  Six pairs of releases from v1.0.49 to v1.0.54 pass.
