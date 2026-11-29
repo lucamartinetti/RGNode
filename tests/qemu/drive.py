@@ -274,6 +274,27 @@ def firmware_starts(qemu, pio, work, report):
         board.log.close()
 
 
+def usb_flash(path, image, with_record):
+    """What a flasher's update mode writes: the app into the first slot, and, as flash.py and
+    the web flasher now do, the record that makes the first slot start."""
+    with open(path, "r+b") as flash:
+        if with_record:
+            import importlib.util
+            saved_argv, sys.argv = sys.argv, ["flash.py"]
+            try:
+                spec = importlib.util.spec_from_file_location("rtnode_flash", os.path.join(ROOT, "flash.py"))
+                flasher = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(flasher)
+            finally:
+                sys.argv = saved_argv
+            flash.seek(0xE000)
+            flash.write(flasher.boot_slot_record())
+        flash.seek(SLOT[0])
+        flash.write(b"\xff" * ((len(image) + 4095) // 4096 * 4096))
+        flash.seek(SLOT[0])
+        flash.write(image)
+
+
 def flash_image(path, build_dir, image):
     """A flash as a flasher leaves it: bootloader, partition table, blank OTA data, the app in slot 0."""
     boot_app0 = os.path.expanduser("~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin")
@@ -460,6 +481,25 @@ def run(qemu, pio, work, report):
         time.sleep(1.0)
         status = board.command(CONFIRM, whole_v2)
         report.check("whole-image-confirmed", boot is not None and boot["version"] == 2 and status.sequence == 5, str(status))
+
+        # ── A flasher's update, on a board that now runs from its second slot ──
+        # The app alone, written to the first slot, would never start. The
+        # flashers write the boot slot record beside it (flash.py's, here).
+        board.power_off()
+        saved = flash + ".updated"
+        shutil.copy(flash, saved)
+        usb_flash(flash, v1, with_record=False)
+        boot = board.power_on()
+        report.check("app-alone-does-not-start", boot is not None and boot["version"] == 2 and boot["slot"] == 1,
+                     "the app flashed to the first slot alone: the second slot still starts")
+        board.power_off()
+        shutil.copy(saved, flash)
+        usb_flash(flash, v1, with_record=True)
+        boot = board.power_on()
+        status = board.settled()
+        report.check("flashers-update-starts", boot is not None and boot["version"] == 1 and boot["slot"] == 0 and boot["trial"] == 0,
+                     "with the boot slot record beside it: %s" % boot)
+        report.check("sequence-kept", status.sequence == 5, "the node still knows the highest sequence number it confirmed: %s" % status)
     finally:
         board.power_off()
         board.log.close()

@@ -531,10 +531,12 @@ No board is needed for any of these.
   an image on trial given up after a power cycle (on a board whose OTA data
   held nothing yet), after a crash, and when its trial runs out; a confirmed
   image still there after a power cycle; going back with the manifest alone;
-  a whole image; what the board refuses. Then the whole firmware, started
-  once: without a radio, settings or a network it gets as far as its setup
-  portal, which says the update code's part in the start does no harm. 36
-  checks, about five minutes. The emulator does not show timing, the radio or
+  a whole image; what the board refuses; and a flasher's update on a board
+  that runs from its second slot, which starts with the boot slot record and
+  not without. Then the whole firmware, started once: without a radio,
+  settings or a network it gets as far as its setup portal, which says the
+  update code's part in the start does no harm. 39 checks, about five
+  minutes. The emulator does not show timing, the radio or
   WiFi.
 - `tests/fuzz/run.sh` fuzzes, with libFuzzer and the sanitizers, what reads
   bytes from the network before any signature is checked, a manifest's
