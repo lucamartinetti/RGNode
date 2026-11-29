@@ -87,6 +87,47 @@ struct Saved {
     uint8_t  fell_back;           // the last one was
 };
 
+// The record as a board stores it: always these bytes, so that a firmware
+// reads what the one before it wrote. A later version that needs more adds a
+// version of its own and still reads this one.
+static const size_t  SAVED_LENGTH  = 28;
+static const uint8_t SAVED_VERSION = 1;
+
+inline void pack_saved(const Saved& saved, uint8_t out[SAVED_LENGTH]) {
+    uint64_t time_bits;
+    memcpy(&time_bits, &saved.command_time, sizeof(time_bits));
+    out[0] = SAVED_VERSION;
+    for (int i = 0; i < 4; i++) { out[1 + i] = (uint8_t)(saved.floor >> (24 - 8 * i)); }
+    for (int i = 0; i < 8; i++) { out[5 + i] = (uint8_t)(time_bits >> (56 - 8 * i)); }
+    out[13] = saved.activated ? 1 : 0;
+    out[14] = saved.activated_slot;
+    for (int i = 0; i < 4; i++) { out[15 + i] = (uint8_t)(saved.activated_sequence >> (24 - 8 * i)); }
+    memcpy(out + 19, saved.activated_id, UPDATE_ID_LENGTH);
+    out[23] = (uint8_t)(saved.trial_minutes >> 8);
+    out[24] = (uint8_t)saved.trial_minutes;
+    out[25] = (uint8_t)(saved.fallbacks >> 8);
+    out[26] = (uint8_t)saved.fallbacks;
+    out[27] = saved.fell_back ? 1 : 0;
+}
+
+// False, and `saved` all zeros, for anything that is not such a record.
+inline bool unpack_saved(const uint8_t* in, size_t length, Saved& saved) {
+    memset(&saved, 0, sizeof(saved));
+    if (in == nullptr || length != SAVED_LENGTH || in[0] != SAVED_VERSION) { return false; }
+    uint64_t time_bits = 0;
+    for (int i = 0; i < 4; i++) { saved.floor = (saved.floor << 8) | in[1 + i]; }
+    for (int i = 0; i < 8; i++) { time_bits = (time_bits << 8) | in[5 + i]; }
+    memcpy(&saved.command_time, &time_bits, sizeof(time_bits));
+    saved.activated = in[13] ? 1 : 0;
+    saved.activated_slot = in[14];
+    for (int i = 0; i < 4; i++) { saved.activated_sequence = (saved.activated_sequence << 8) | in[15 + i]; }
+    memcpy(saved.activated_id, in + 19, UPDATE_ID_LENGTH);
+    saved.trial_minutes = (uint16_t)((in[23] << 8) | in[24]);
+    saved.fallbacks = (uint16_t)((in[25] << 8) | in[26]);
+    saved.fell_back = in[27] ? 1 : 0;
+    return true;
+}
+
 // ─── The board ──────────────────────────────────────────────────────────────
 // Offsets are from the start of the unused app slot, or of the running image.
 // Erasing is in whole 4 KB sectors; writing is to erased flash.
@@ -494,6 +535,7 @@ public:
     // The share of the payload stored, in ten-thousandths; 0 without an update.
     uint16_t stored_share() const {
         if (!_have_manifest || _manifest.blocks == 0) { return 0; }
+        if (_state == State::Ready) { return 10000; }
         uint32_t count = 0;
         for (uint32_t block = 0; block < _manifest.blocks; block++) { if (stored(block)) { count++; } }
         return (uint16_t)(count * 10000UL / _manifest.blocks);
@@ -506,7 +548,7 @@ public:
     bool self_test();
 
 private:
-    enum class Check : uint8_t { None, Verify, BaseHash, Store, Scan, ImageHash };
+    enum class Check : uint8_t { None, Verify, BaseHash, Store, Probe, Scan, ImageHash };
 
     static bool same_id(const uint8_t* a, const uint8_t* b) { return memcmp(a, b, UPDATE_ID_LENGTH) == 0; }
     bool stored(uint32_t block) const { return (_stored[block / 8] >> (block % 8)) & 1; }
@@ -577,6 +619,7 @@ private:
             case Check::Verify:    check_manifest(); break;
             case Check::BaseHash:  check_base(); break;
             case Check::Store:     store_manifest(); break;
+            case Check::Probe:     check_image(); break;
             case Check::Scan:      scan_blocks(); break;
             case Check::ImageHash: check_image(); break;
             default:               refuse(Reason::Storage); break;
@@ -617,7 +660,7 @@ private:
             if (_running_hash_known && _running_hash_size == manifest.base_size) { base_checked(_running_hash); }
             else { _check = Check::BaseHash; }
         } else {
-            _check = _from_offer ? Check::Store : Check::Scan;
+            _check = _from_offer ? Check::Store : Check::Probe;
         }
     }
 
@@ -639,8 +682,9 @@ private:
 
     void base_checked(const uint8_t hash[HASH_LENGTH]) {
         if (!FwBundle::same(hash, _manifest.base_hash, HASH_LENGTH)) { refuse(Reason::WrongBase); return; }
-        _check = _from_offer ? Check::Store : Check::Scan;
-        _scan_at = 0;
+        _check = _from_offer ? Check::Store : Check::Probe;
+        _hash_at = 0;
+        _hasher.reset();
     }
 
     // A manifest that came by offer and was found good goes into the staging
@@ -657,8 +701,9 @@ private:
             refuse(Reason::Storage);
             return;
         }
-        _check = Check::Scan;
-        _scan_at = 0;
+        _check = Check::Probe;
+        _hash_at = 0;
+        _hasher.reset();
     }
 
     // Which blocks are there already: those whose bytes match their hash.
@@ -679,13 +724,13 @@ private:
             _state = State::Receiving;
             return;
         }
-        // Everything is there. The image may have been built already.
-        _check = Check::ImageHash;
-        _hash_at = 0;
-        _hasher.reset();
-        _built = false;
+        // Everything is there, and the image is not (it was looked at first).
+        start_build();
     }
 
+    // The SHA-256 of what the start of the unused slot holds, against the
+    // manifest's: before anything is asked for (Check::Probe), and after a
+    // build (Check::ImageHash).
     void check_image() {
         uint32_t left = HASH_BYTES_PER_STEP;
         while (left > 0 && _hash_at < _manifest.image_size) {
@@ -698,17 +743,22 @@ private:
         if (_hash_at < _manifest.image_size) { return; }
         uint8_t hash[HASH_LENGTH];
         _hasher.finish(hash);
+        const bool probing = _check == Check::Probe;
         _check = Check::None;
         if (FwBundle::same(hash, _manifest.image_hash, HASH_LENGTH)) {
+            // Just built; or built before a restart; or there all along, as
+            // the image before last is: then no block of the payload is needed.
+            _from_offer = false;
             _state = State::Ready;
             _reason = Reason::None;
-        } else if (_built) {
+        } else if (probing) {
+            _check = Check::Scan;
+            _scan_at = 0;
+        } else {
             // Built from blocks that all matched, and still not the image:
             // not something another try would mend.
             _state = State::Failed;
             _reason = Reason::BuildFailed;
-        } else {
-            start_build();
         }
     }
 

@@ -25,6 +25,17 @@ def test_coordinate_inputs_offer_a_minus_key():
             )
 
 
+def test_update_fields_are_saved_under_the_names_they_are_shown_with():
+    source = PORTAL_SOURCE.read_text()
+    assert "name='upd_en'" in source and 'arg("upd_en")' in source, "the page and the save handler disagree on upd_en"
+    for field in ("upd_addr", "upd_key"):
+        assert f"name='{field}" in source, f"the page has no {field} fields"
+        assert f'String("{field}")' in source, f"the save handler does not read the {field} fields"
+    # A key is 64 hex digits, and people paste it with spaces or colons: the field takes them.
+    key_tag = re.search(r"<input id='upd_key(.*?)value='", source, re.DOTALL)
+    assert key_tag and "maxlength='96'" in key_tag.group(1), "a release key field is too short for a key with separators"
+
+
 def test_telemetry_fields_are_saved_under_the_names_they_are_shown_with():
     # A field the page shows under one name and the save handler reads under
     # another is saved as empty, with no error anywhere.

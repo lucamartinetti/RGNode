@@ -76,6 +76,8 @@ TABLE = [
     (39, "rgnode_lora_spreading_factor", "", "gauge", 1, "LoRa spreading factor."),
     (40, "rgnode_lora_coding_rate", "", "gauge", 1, "LoRa coding rate, the 5 to 8 of 4/5 to 4/8."),
     (41, "rgnode_lora_tx_power_dbm", "", "gauge", 1, "LoRa transmit power, as configured."),
+    (43, "rgnode_firmware_sequence", "", "gauge", 1, "Sequence number of the firmware update the node runs; 0 for a firmware flashed by hand."),
+    (44, "rgnode_update_state", "", "gauge", 1, "Where the node is with a firmware update: 0 idle, 3 receiving, 4 building, 5 ready, 7 on trial, 8 failed."),
     (45, "rgnode_battery_guard_sleeps_total", "", "counter", 1, "Times the battery guard put the node to sleep, since power was last cut."),
     (46, "rgnode_battery_guard_last_sleep_reason", "", "gauge", 1, "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts."),
     (47, "rgnode_battery_guard_last_sleep_volts", "", "gauge", 0.001, "Battery voltage when the battery guard last put the node to sleep."),

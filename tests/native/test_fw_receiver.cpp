@@ -622,6 +622,62 @@ static void test_flash_decay() {
     check(other.status().state == State::Receiving && other.status().progress == 0, "after a restart the bad block is asked for again");
 }
 
+// ── The image is there already ──────────────────────────────────────────────
+// The unused slot may hold the very image an update names: the firmware
+// before the last update, when the update is to go back to it. Then the
+// node needs the manifest and nothing else.
+static void test_image_already_there() {
+    Board board;
+    board.install(BASE);
+    board.expected_image = NEW;
+    std::copy(NEW.begin(), NEW.end(), board.unused().begin());
+    Node node(board);
+    Sender sender = delta();
+    sender.offer(node);
+    Status status = node.status();
+    check(status.state == State::Ready && status.reason == Reason::None && memcmp(status.update_id, sender.id, 4) == 0,
+          "an update whose image the unused slot already holds is ready with the offer alone");
+    check(node.receiver->stored_share() == 10000, "and counts as all there");
+    check(!node.receiver->wants(sender.piece(0, 0)), "no piece of it is wanted");
+    node.start();
+    node.settle();
+    check(node.status().state == State::Ready, "after a restart it is ready still");
+    check(node.receiver->on_command(sender.command(ACTIVATE), next_time()) && node.status().state == State::Restarting && !board.started_wrong_image,
+          "and it can be started");
+}
+
+// ── What a board keeps ──────────────────────────────────────────────────────
+static void test_saved_record() {
+    Saved saved;
+    memset(&saved, 0, sizeof(saved));
+    saved.floor = 0x01020304;
+    saved.command_time = 1764268800.25;
+    saved.activated = 1;
+    saved.activated_slot = 1;
+    saved.activated_sequence = 0x0A0B0C0D;
+    const uint8_t id[4] = { 0xAA, 0xBB, 0xCC, 0xDD };
+    memcpy(saved.activated_id, id, 4);
+    saved.trial_minutes = 360;
+    saved.fallbacks = 3;
+    saved.fell_back = 1;
+    uint8_t bytes[FwUpdate::SAVED_LENGTH];
+    FwUpdate::pack_saved(saved, bytes);
+    const uint8_t expected[FwUpdate::SAVED_LENGTH] = {
+        1, 0x01, 0x02, 0x03, 0x04, 0x41, 0xda, 0x4a, 0x26, 0xc0, 0x10, 0x00, 0x00, 1, 1, 0x0A, 0x0B, 0x0C, 0x0D,
+        0xAA, 0xBB, 0xCC, 0xDD, 0x01, 0x68, 0x00, 0x03, 1,
+    };
+    check(memcmp(bytes, expected, sizeof(expected)) == 0, "the saved record, byte for byte: a later firmware reads what an earlier one wrote");
+    Saved back;
+    check(FwUpdate::unpack_saved(bytes, sizeof(bytes), back), "a saved record is read back");
+    check(back.floor == saved.floor && back.command_time == saved.command_time && back.activated == 1 && back.activated_slot == 1 &&
+          back.activated_sequence == saved.activated_sequence && memcmp(back.activated_id, id, 4) == 0 &&
+          back.trial_minutes == 360 && back.fallbacks == 3 && back.fell_back == 1, "with every value");
+    bytes[0] = 2;
+    check(!FwUpdate::unpack_saved(bytes, sizeof(bytes), back) && back.floor == 0, "a record of another version is not read");
+    bytes[0] = 1;
+    check(!FwUpdate::unpack_saved(bytes, sizeof(bytes) - 1, back) && !FwUpdate::unpack_saved(nullptr, 0, back), "nor one of another length, nor none");
+}
+
 // ── What a node refuses ─────────────────────────────────────────────────────
 
 static void test_refusals() {
@@ -1055,6 +1111,8 @@ int main(int argc, char** argv) {
     test_restart_in_transfer();
     test_power_cuts();
     test_flash_decay();
+    test_image_already_there();
+    test_saved_record();
     test_refusals();
     test_refused_offer_keeps_update();
     test_activation();

@@ -1,0 +1,97 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  FirmwareUpdate.h — the node's firmware updates: its settings, and when it runs
+//
+//  When the operator has turned "Firmware updates" on in the captive-portal
+//  configuration and listed an updater and a release key, the node takes new
+//  firmware sent to its LXMF address (FirmwareUpdateResponder.h,
+//  FIRMWARE_UPDATE.md). This file is the firmware's side of that: it reads
+//  the settings, gives the update code the board (FwEsp32Board.h) and the
+//  battery, and calls it from the main loop.
+//
+//  A build has it with -DRTNODE_FWUPDATE=1 and the board's name for a
+//  manifest in -DFWUPDATE_BOARD. Off, or without an updater and a key, it
+//  costs one comparison per pass of loop() and sends nothing; but an image
+//  that is on trial always has its trial ended, whatever the settings say.
+// ─────────────────────────────────────────────────────────────────────────────
+#ifndef FIRMWARE_UPDATE_H
+#define FIRMWARE_UPDATE_H
+
+#if defined(FIREWALL_MODE) && defined(RTNODE_FWUPDATE) && RTNODE_FWUPDATE && defined(ESP32)
+
+#include <Arduino.h>
+#include <Transport.h>
+#include <Log.h>
+#include <string.h>
+
+#include "FirewallMode.h"
+#include "Telemetry.h"
+#include "FwEsp32Board.h"
+#include "FirmwareUpdateResponder.h"
+
+#ifndef FWUPDATE_BOARD
+#error "a build with RTNODE_FWUPDATE names its board in FWUPDATE_BOARD, as a bundle's manifest does"
+#endif
+
+static_assert(FIREWALL_UPDATE_UPDATERS == fw_update::UPDATERS, "the settings hold as many updaters as the responder takes");
+static_assert(FIREWALL_UPDATE_KEYS == FwUpdate::RELEASE_KEYS, "the settings hold as many release keys as the receiver takes");
+static_assert(FIREWALL_UPDATE_KEY_LEN == FwBundle::PUBLIC_KEY_LENGTH, "a release key is an Ed25519 public key");
+
+// Externally-defined state (see Config.h / Power.h)
+extern bool    battery_ready;
+extern float   battery_voltage;
+extern uint8_t battery_state;
+
+static uint16_t fwupdate_battery_mv() {
+    return battery_ready ? (uint16_t)(battery_voltage * 1000.0f + 0.5f) : 0;
+}
+static bool fwupdate_charging() {
+    return battery_state == BATTERY_STATE_CHARGING || battery_state == BATTERY_STATE_CHARGED;
+}
+
+static FwEsp32Board fwupdate_board(FWUPDATE_BOARD, fwupdate_battery_mv, fwupdate_charging);
+// An image on trial that the update code could not be started for: it is
+// given up when the default trial is over.
+static bool fwupdate_trial_unattended = false;
+
+// Call once after RNS has started and Transport::identity() is available.
+inline void fwupdate_init() {
+    if (!fwupdate_board.begin()) {
+        RNS::verbose("[Update] No second app slot on this board: no firmware updates");
+        return;
+    }
+    const bool on_trial = fwupdate_board.on_trial();
+    if (!firewall_state.update_enabled && !on_trial) {
+        RNS::verbose("[Update] Firmware updates disabled (configure in portal to enable)");
+        return;
+    }
+
+    fw_update::Settings settings = {};
+    char name_buf[40];
+    settings.name = lxmf_display_name(name_buf, sizeof(name_buf));
+    settings.announce_interval_s = (uint32_t)firewall_state.telemetry_announce_hours * 60UL * 60UL;
+    if (firewall_state.update_enabled) {
+        settings.updater_count = FIREWALL_UPDATE_UPDATERS;
+        memcpy(settings.updaters, firewall_state.update_updaters, sizeof(settings.updaters));
+        memcpy(settings.keys, firewall_state.update_keys, sizeof(settings.keys));
+    }
+    if (!fw_update::begin(settings, fwupdate_board)) {
+        fwupdate_trial_unattended = on_trial;
+        if (on_trial) { RNS::warning("[Update] On trial, and the update code did not start: going back when the trial's time is over"); }
+    }
+}
+
+// Periodic loop hook — call from the main loop().
+inline void fwupdate_loop() {
+    if (fw_update::started()) { fw_update::loop(); return; }
+    if (fwupdate_trial_unattended && millis() / 1000UL >= (uint32_t)FwUpdate::TRIAL_MINUTES_DEFAULT * 60UL) {
+        fwupdate_board.fall_back();
+    }
+}
+
+#else
+
+inline void fwupdate_init() {}
+inline void fwupdate_loop() {}
+
+#endif
+#endif // FIRMWARE_UPDATE_H

@@ -72,7 +72,8 @@ namespace No {
         LoraCodingRate         = 40,
         LoraTxPowerDbm         = 41,
         FirmwareVersion        = 42,  // major * 256 + minor
-        // 43 and 44: firmware updates (FIRMWARE_UPDATE.md)
+        FirmwareSequence       = 43,
+        UpdateState            = 44,
         GuardSleeps            = 45,  // since power was last cut
         GuardLastSleepReason   = 46,  // power_guard::Reason
         GuardLastSleepMv       = 47,
@@ -131,6 +132,8 @@ static const Metric TABLE[] = {
     { No::LoraSpreadingFactor,    "rgnode_lora_spreading_factor",          "",              Type::Gauge,   1,      "LoRa spreading factor." },
     { No::LoraCodingRate,         "rgnode_lora_coding_rate",               "",              Type::Gauge,   1,      "LoRa coding rate, the 5 to 8 of 4/5 to 4/8." },
     { No::LoraTxPowerDbm,         "rgnode_lora_tx_power_dbm",              "",              Type::Gauge,   1,      "LoRa transmit power, as configured." },
+    { No::FirmwareSequence,       "rgnode_firmware_sequence",              "",              Type::Gauge,   1,      "Sequence number of the firmware update the node runs; 0 for a firmware flashed by hand." },
+    { No::UpdateState,            "rgnode_update_state",                   "",              Type::Gauge,   1,      "Where the node is with a firmware update: 0 idle, 3 receiving, 4 building, 5 ready, 7 on trial, 8 failed." },
     { No::GuardSleeps,            "rgnode_battery_guard_sleeps_total",     "",              Type::Counter, 1,      "Times the battery guard put the node to sleep, since power was last cut." },
     { No::GuardLastSleepReason,   "rgnode_battery_guard_last_sleep_reason", "",             Type::Gauge,   1,      "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts." },
     { No::GuardLastSleepMv,       "rgnode_battery_guard_last_sleep_volts", "",              Type::Gauge,   0.001,  "Battery voltage when the battery guard last put the node to sleep." },
