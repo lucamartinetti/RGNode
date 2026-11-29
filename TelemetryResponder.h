@@ -1,11 +1,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  TelemetryResponder.h — answers telemetry requests sent to the node by LXMF
 //
-//  The node has an LXMF address (an lxmf.delivery destination on its own
-//  identity). A requester the operator has listed sends it an LXMF message
-//  holding Sideband's telemetry request command, in one packet; the node
-//  acknowledges the packet and sends back one LXMF message holding its
-//  telemetry (TELEMETRY.md; the formats are in RETICULUM_BEHAVIOUR.md §9).
+//  The node has an LXMF address (LxmfEndpoint.h). A requester the operator
+//  has listed sends it an LXMF message holding Sideband's telemetry request
+//  command, in one packet; the node acknowledges the packet and sends back
+//  one LXMF message holding its telemetry (TELEMETRY.md; the formats are in
+//  RETICULUM_BEHAVIOUR.md §9).
 //
 //  Nobody else gets an answer, and the node sends nothing it was not asked
 //  for except the announce of its address. What a request costs the node is
@@ -31,6 +31,7 @@
 #include <string>
 
 #include "LxmfLite.h"
+#include "LxmfEndpoint.h"
 #include "Metrics.h"
 
 namespace telemetry {
@@ -50,12 +51,7 @@ static const uint8_t  REPEAT_PROOFS         = 4;
 // it, is asked for; and how often the node asks, per requester.
 static const double   REQUESTER_WAIT_S      = 20;
 static const double   PATH_REQUEST_INTERVAL_S = 30;
-// The addresses the firewall is to let through are mentioned this often
-// (Transport::firewall_mention).
-static const double   MENTION_INTERVAL_S    = 30;
-// The first announce waits for the radio and the backbone to come up.
-static const double   FIRST_ANNOUNCE_S      = 30;
-static const uint32_t DEFAULT_ANNOUNCE_INTERVAL_S = 2UL * 60UL * 60UL;
+static const uint32_t DEFAULT_ANNOUNCE_INTERVAL_S = lxmf_endpoint::DEFAULT_ANNOUNCE_INTERVAL_S;
 
 struct Settings {
     const char* name;                    // the address's display name, in its announce
@@ -91,11 +87,6 @@ enum class Step : uint8_t {
 };
 
 struct State {
-    RNS::Destination destination = {RNS::Type::NONE};
-    RNS::Bytes       announce_data;
-    uint32_t         announce_interval_s = DEFAULT_ANNOUNCE_INTERVAL_S;
-    double           next_announce = 0;
-    double           next_mention = 0;
     Collect          collect = nullptr;
     Requester        requesters[REQUESTERS];
     uint8_t          requester_count = 0;
@@ -142,9 +133,11 @@ inline void keep_floors(Floors* store) { floors = store; }
 
 inline bool     started()  { return state != nullptr; }
 inline uint32_t replies()  { return started() ? state->replies : 0; }
-inline uint32_t rejected() { return started() ? state->rejected : 0; }
+// Messages that got no reply: those a requester sent, and those that were
+// nobody's here to answer.
+inline uint32_t rejected() { return started() ? state->rejected + lxmf_endpoint::unclaimed() : 0; }
 // The node's LXMF address; empty until begin().
-inline RNS::Bytes address() { return started() ? state->destination.hash() : RNS::Bytes(); }
+inline RNS::Bytes address() { return started() ? lxmf_endpoint::address() : RNS::Bytes(); }
 
 static void done() {
     state->step = Step::Idle;
@@ -160,7 +153,7 @@ static void done() {
 // Every message that gets no reply is counted; one in sixteen is logged.
 static void reject(const char* why) {
     if (state->rejected++ % 16 == 0) {
-        RNS::notice(std::string("[Telemetry] Not answered: ") + why + " (" + std::to_string(state->rejected) + " messages not answered so far)");
+        RNS::notice(std::string("[Telemetry] Not answered: ") + why + " (" + std::to_string(state->rejected) + " requests not answered so far)");
     }
 }
 
@@ -175,27 +168,27 @@ static void ask_for(Requester& requester) {
 }
 
 // ─── A message arrives ──────────────────────────────────────────────────────
-// Called by Transport with the packet's content, decrypted. Only cheap
-// checks here; the signature waits for the next pass of loop().
-static void on_packet(const RNS::Bytes& content, const RNS::Packet& packet) {
-    if (!started()) { return; }
-    if (state->step != Step::Idle) { reject("busy with another request"); return; }
-
-    LxmfLite::Message message;
-    if (!LxmfLite::read_message(content.data(), content.size(), message)) { reject("not an LXMF message"); return; }
+// Called by LxmfEndpoint with an LXMF message that came to the node's
+// address. A telemetry request from a listed requester is this file's to
+// deal with; anything else is not. Only cheap checks here; the signature
+// waits for the next pass of loop().
+static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& content, const RNS::Packet& packet) {
+    (void)content;
+    if (!started()) { return false; }
 
     int8_t found = -1;
     for (uint8_t i = 0; i < state->requester_count; i++) {
         if (memcmp(state->requesters[i].address.data(), message.source, LxmfLite::HASH_LENGTH) == 0) { found = (int8_t)i; }
     }
-    if (found < 0) { reject("not from a listed requester"); return; }
+    if (found < 0) { return false; }
     Requester& requester = state->requesters[found];
 
-    if (!LxmfLite::has_telemetry_request(message.fields, message.fields_length)) { reject("no telemetry request in it"); return; }
+    if (!LxmfLite::has_telemetry_request(message.fields, message.fields_length)) { return false; }
+    if (state->step != Step::Idle) { reject("busy with another request"); return true; }
 
     // The message's id: the hash of the two addresses and the list.
     RNS::Bytes hashed;
-    hashed.append(state->destination.hash());
+    hashed.append(lxmf_endpoint::address());
     hashed.append(message.source, LxmfLite::HASH_LENGTH);
     hashed.append(message.list_head, message.list_head_length);
     hashed.append(message.elements, message.elements_length);
@@ -204,15 +197,15 @@ static void on_packet(const RNS::Bytes& content, const RNS::Packet& packet) {
     const double now = RNS::Utilities::OS::time();
     if (requester.answered && id == requester.answered_id) {
         // LXMF sent it again: its acknowledgement was lost, or is on its way.
-        if (requester.repeat_proofs >= REPEAT_PROOFS) { reject("a request already answered, sent again too often"); return; }
+        if (requester.repeat_proofs >= REPEAT_PROOFS) { reject("a request already answered, sent again too often"); return true; }
         requester.repeat_proofs++;
         state->repeat = true;
         state->packet = packet;
         state->step = Step::Prove;
-        return;
+        return true;
     }
-    if ((requester.answered || requester.floor_known) && message.timestamp <= requester.newest_request) { reject("older than the last request answered"); return; }
-    if (requester.answered && now - requester.answered_at < REPLY_INTERVAL_S) { reject("too soon after the last reply"); return; }
+    if ((requester.answered || requester.floor_known) && message.timestamp <= requester.newest_request) { reject("older than the last request answered"); return true; }
+    if (requester.answered && now - requester.answered_at < REPLY_INTERVAL_S) { reject("too soon after the last reply"); return true; }
 
     state->requester = (uint8_t)found;
     state->repeat = false;
@@ -225,6 +218,7 @@ static void on_packet(const RNS::Bytes& content, const RNS::Packet& packet) {
     state->waiting = false;
     state->verify_ms = state->prove_ms = state->build_ms = 0;
     state->step = Step::Verify;
+    return true;
 }
 
 // ─── The steps of answering, one to a pass ──────────────────────────────────
@@ -322,7 +316,7 @@ static void build() {
     }
 
     // Signed over the two addresses, the list, and the id they hash to.
-    const RNS::Bytes& own = state->destination.hash();
+    const RNS::Bytes own = lxmf_endpoint::address();
     RNS::Bytes hashed;
     hashed.append(requester.address);
     hashed.append(own);
@@ -363,9 +357,10 @@ static void send() {
 
 // ─── Public API ─────────────────────────────────────────────────────────────
 
-// Sets up the node's LXMF address. Call once Reticulum has started. False
-// when there is no identity yet or no requester is listed: with nobody to
-// answer, the node has no address and announces nothing.
+// Starts answering telemetry requests at the node's LXMF address, which it
+// sets up if nothing else has. Call once Reticulum has started. False when
+// there is no identity yet or no requester is listed: with nobody to answer,
+// telemetry needs no address and announces nothing.
 inline bool begin(const Settings& settings, Collect collect) {
     if (started()) { return true; }
     if (!RNS::Transport::identity()) { return false; }
@@ -380,6 +375,7 @@ inline bool begin(const Settings& settings, Collect collect) {
         return false;
     }
 
+    if (!lxmf_endpoint::begin(settings.name, settings.announce_interval_s)) { return false; }
     state = new State();
     for (uint8_t i = 0; i < settings.requester_count && i < REQUESTERS; i++) {
         if (memcmp(settings.requesters[i], UNSET, LxmfLite::HASH_LENGTH) == 0) { continue; }
@@ -390,33 +386,25 @@ inline bool begin(const Settings& settings, Collect collect) {
             requester.newest_request = kept;
             requester.floor_known = true;
         }
+        // On a node with a backbone: the requesters' announces come in over
+        // it, and carry their keys and the paths back.
+        lxmf_endpoint::mention(requester.address);
+    }
+    state->collect = collect;
+    if (!lxmf_endpoint::add_handler(on_message)) {
+        delete state;
+        state = nullptr;
+        return false;
     }
 
-    state->destination = RNS::Destination(RNS::Transport::identity(), RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "lxmf", "delivery");
-    state->destination.accepts_links(false);
-    state->destination.set_packet_callback(on_packet);
-
-    const char* name = settings.name ? settings.name : "";
-    uint8_t announce_data[80];
-    size_t name_length = strlen(name);
-    if (name_length > 64) { name_length = 64; }
-    const size_t announce_length = LxmfLite::write_announce_data(announce_data, sizeof(announce_data), name, name_length);
-    state->announce_data = RNS::Bytes(announce_data, announce_length);
-    state->destination.set_default_app_data(state->announce_data);
-
-    state->collect = collect;
-    state->announce_interval_s = settings.announce_interval_s ? settings.announce_interval_s : DEFAULT_ANNOUNCE_INTERVAL_S;
-    const double now = RNS::Utilities::OS::time();
-    state->next_announce = now + FIRST_ANNOUNCE_S;
-    state->next_mention = now;
-
-    RNS::notice("[Telemetry] Answering telemetry requests at " + state->destination.hash().toHex() + " from "
+    RNS::notice("[Telemetry] Answering telemetry requests at " + lxmf_endpoint::address().toHex() + " from "
                 + std::to_string(state->requester_count) + " listed requester(s)");
     return true;
 }
 
 // Call from the main loop. Does one small thing: a step of the request in
-// hand, or an announce that is due, or the firewall mentions.
+// hand, or what the node's LXMF address needs (an announce that is due, the
+// firewall mentions).
 inline void loop() {
     if (!started()) { return; }
 
@@ -440,21 +428,7 @@ inline void loop() {
         return;
     }
 
-    const double now = RNS::Utilities::OS::time();
-    if (now >= state->next_mention) {
-        state->next_mention = now + MENTION_INTERVAL_S;
-        // On a node with a backbone: requests for this address come in, and
-        // so do the requesters' announces, which carry their keys and paths.
-        RNS::Transport::firewall_mention(state->destination.hash());
-        for (uint8_t i = 0; i < state->requester_count; i++) {
-            RNS::Transport::firewall_mention(state->requesters[i].address);
-        }
-    }
-    if (now >= state->next_announce) {
-        state->next_announce = now + state->announce_interval_s;
-        RNS::verbose("[Telemetry] Announcing " + state->destination.hash().toHex().substr(0, 8));
-        state->destination.announce(state->announce_data);
-    }
+    lxmf_endpoint::loop();
 }
 
 } // namespace telemetry
