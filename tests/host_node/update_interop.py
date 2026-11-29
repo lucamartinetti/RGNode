@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Firmware updates over LXMF between RTNode's code and Python LXMF, on a host.
+
+    phone --- host_node --- server --- updater, stranger
+        LAN side       backbone
+
+and, for a node that has LoRa only:
+
+    host_node B --- air --- host_node A --- server --- updater
+              LAN side of both       backbone
+
+host_node is RTNode's transport and its firmware update code built for the
+host (host_node.cpp, FirmwareUpdateResponder.h), on a board whose flash is
+two files; when the node "restarts", this test starts it again, and it runs
+the slot a bootloader would. The updater is tools/rtnode_update.py, on Python
+Reticulum and LXMF (update_agent.py), sending bundles tools/rtnode_bundle.py
+made; the stranger is another one, which the node does not list. The server
+is a Python transport node that requires stamps; the phone and the air are
+plain Python instances (stamp_agent.py).
+
+Each line of the output is one thing the node should or should not have
+done. run_update.sh builds the node and calls this.
+
+    update_interop.py --node HOST_NODE [--python PY] [--only gateway,lora-only]
+
+HOST_NODE must be built with -DFWUPDATE_TRIAL_MINUTES_MIN=1, so that a trial
+can run out within the test. --python needs rns 1.6.1 and lxmf 1.3.1, or
+later, with `cryptography` and `detools`.
+"""
+import argparse
+import hashlib
+import importlib.util
+import itertools
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+from stamp_interop import Agent, config, tcp_client, tcp_server
+from telemetry_interop import Report
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_spec = importlib.util.spec_from_file_location("rtnode_bundle", os.path.join(HERE, "..", "..", "tools", "rtnode_bundle.py"))
+bundle_tool = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bundle_tool)
+
+SLOT = 256 * 1024              # host_node's app slots (HostBoard in host_node.cpp)
+STAGING = 64 * 1024
+BOARD = "host_node"
+IDLE, OFFERED, CHECKING, RECEIVING, BUILDING, READY, RESTARTING, TRIAL, FAILED = range(9)
+FLAG_FELL_BACK, FLAG_SELF_TEST = 0x01, 0x02
+ACTIVATE = 0x04
+
+
+def often(interfaces):
+    """The interfaces, taking a destination's announces as often as they come. Python Reticulum
+    as a transport node allows a destination one announce an hour, with five over; past that an
+    announce no longer brings back a path that was dropped when the node's link closed. A node
+    here restarts every minute or so, and announces each time."""
+    return interfaces.replace("    enabled = yes\n", "    enabled = yes\n    announce_rate_target = 1\n    announce_rate_grace = 100\n")
+
+
+def generate(seed, length):
+    out = bytearray()
+    state = seed
+    while len(out) < length:
+        state ^= (state << 13) & 0xFFFFFFFF
+        state ^= state >> 17
+        state ^= (state << 5) & 0xFFFFFFFF
+        out += struct.pack("<I", state)
+    return bytes(out[:length])
+
+
+def changed(image, seed):
+    """An image a release later: a part put in, a part replaced, some added."""
+    new = bytearray(image)
+    new[3000:3000] = generate(seed, 200)
+    new[20000:23000] = generate(seed + 1, 3000)
+    new += generate(seed + 2, 5000)
+    return bytes(new)
+
+
+class Updater(Agent):
+    """An update_agent.py process."""
+
+    ids = itertools.count(1)
+
+    def __init__(self, python, name, config_text, work, storage):
+        super().__init__(python, name, config_text, work, ("--storage", storage), script="update_agent.py")
+
+    def call(self, cmd, timeout=60, **params):
+        call_id = next(Updater.ids)
+        self.process.stdin.write(json.dumps(dict(params, cmd=cmd, id=call_id, timeout=timeout)) + "\n")
+        self.process.stdin.flush()
+        answer = self.wait(cmd, timeout + 120, id=call_id)
+        if answer is None:
+            raise RuntimeError("%s did not answer %s" % (self.name, cmd))
+        return answer
+
+
+class Node:
+    """A host_node process, and the files that are its flash."""
+
+    def __init__(self, binary, work, name, lan_port, wan_port, updaters, public_key, image):
+        self.name = name
+        self.slots = os.path.join(work, name + "-slots")
+        os.makedirs(self.slots)
+        os.makedirs(os.path.join(work, name + "-kept"))
+        self.arguments = [binary, "--lan", "127.0.0.1:%d" % lan_port, "--keep", os.path.join(work, name + "-kept"),
+                          "--update", ",".join(updaters), "--release-key", public_key, "--slots", self.slots, "--board", BOARD]
+        if wan_port:
+            self.arguments += ["--wan", "127.0.0.1:%d" % wan_port]
+        with open(os.path.join(self.slots, "slot0"), "wb") as slot:
+            slot.write(image + b"\xff" * (SLOT - len(image)))
+        self.image_size(0, len(image))
+        self.log_path = os.path.join(work, name + ".log")
+        self.process = None
+        self.starts = 0
+        self.start()
+
+    def image_size(self, slot, size):
+        with open(os.path.join(self.slots, "size%d" % slot), "w") as f:
+            f.write("%d\n" % size)
+
+    def start(self):
+        self.log = open(self.log_path, "a")
+        self.starts += 1
+        self.log.write("--- start %d ---\n" % self.starts)
+        self.log.flush()
+        self.process = subprocess.Popen(self.arguments, stdout=self.log, stderr=subprocess.STDOUT)
+
+    def stop(self):
+        if self.process:
+            if self.process.poll() is None:
+                self.process.terminate()
+            self.process.wait()
+            self.process = None
+            self.log.close()
+
+    def restart(self):
+        self.stop()
+        self.start()
+
+    def ended(self, seconds):
+        """Whether the node ended by itself within `seconds`: a restart, or going back."""
+        try:
+            self.process.wait(timeout=seconds)
+            return True
+        except subprocess.TimeoutExpired:
+            return False
+
+    def lines(self):
+        with open(self.log_path) as log:
+            text = log.read()
+        return text.split("--- start %d ---\n" % self.starts)[-1].splitlines()
+
+    def said(self, start, seconds=30):
+        """The first line of this start that begins with `start`."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            for line in self.lines():
+                if line.startswith(start):
+                    return line
+            time.sleep(0.3)
+        raise RuntimeError("%s did not say %r; see %s" % (self.name, start, self.log_path))
+
+    def address(self):
+        return self.said("HOSTNODE update ").split()[2]
+
+    def slot(self, index):
+        with open(os.path.join(self.slots, "slot%d" % index), "rb") as f:
+            return f.read()
+
+    def boot(self):
+        with open(os.path.join(self.slots, "boot")) as f:
+            return [int(value) for value in f.read().split()]
+
+
+def make_bundles(work, images):
+    """A release key, and a bundle from each image to the next. Returns the public key and the bundles' paths."""
+    key = bundle_tool.new_private_key()
+    paths = []
+    for index in range(1, len(images)):
+        bundle = bundle_tool.make_bundle(key, BOARD, 4 + index, images[index], base=images[index - 1], label="test-%d" % index)
+        path = os.path.join(work, "bundle-%d.rtfw" % index)
+        with open(path, "wb") as f:
+            f.write(bundle.to_bytes())
+        paths.append(path)
+    whole = bundle_tool.make_bundle(key, "another_board", 99, images[1], label="for another board")
+    other = os.path.join(work, "bundle-other-board.rtfw")
+    with open(other, "wb") as f:
+        f.write(whole.to_bytes())
+    return bundle_tool.public_bytes(key).hex(), paths, other
+
+
+def update_id(path):
+    with open(path, "rb") as f:
+        return bundle_tool.Bundle.from_bytes(f.read()).update_id.hex()
+
+
+def restarted(node, report, name, seconds=30):
+    """The node ends by itself (a restart), and is started again."""
+    ended = node.ended(seconds)
+    report.check(name, ended, "the node ended by itself" if ended else "the node did not restart")
+    node.restart()
+    return ended
+
+
+def gateway(binary, python, work, port, report):
+    """A node with a backbone, updated from the backbone side."""
+    lan_port, wan_port, far_port = port, port + 1, port + 2
+    images = [generate(1, 60000)]
+    images.append(changed(images[0], 10))
+    images.append(changed(images[1], 20))
+    public_key, bundles, other_board = make_bundles(work, images)
+    agents = []
+    node = None
+    try:
+        server = Agent(python, "server", config(True, often(tcp_server("backbone", wan_port, "gateway") + tcp_server("far", far_port)), True), work)
+        agents.append(server)
+        phone = Agent(python, "phone", config(False, tcp_server("lan", lan_port)), work)
+        agents.append(phone)
+        if not server.wait("ready", 30) or not phone.wait("ready", 30):
+            raise RuntimeError("the server or the phone did not start")
+        updater = Updater(python, "updater", config(False, tcp_client("far", far_port)), work, os.path.join(work, "updater-storage"))
+        agents.append(updater)
+        stranger = Updater(python, "stranger", config(False, tcp_client("far", far_port)), work, os.path.join(work, "stranger-storage"))
+        agents.append(stranger)
+        updater_ready = updater.wait("ready", 60)
+        stranger_ready = stranger.wait("ready", 60)
+        if not updater_ready or not stranger_ready:
+            raise RuntimeError("an updater did not start")
+
+        node = Node(binary, work, "node", lan_port, wan_port, [updater_ready["address"]], public_key, images[0])
+        address = node.address()
+
+        # The first answer waits for the node's announce to reach the updater,
+        # and that for the announce's stamp.
+        info = updater.call("info", 300, address=address)
+        report.check("info", info["ok"] and info["board"] == BOARD and info["slot"] == 0 and info["image_size"] == len(images[0])
+                     and info["hash_known"] and info["image_hash"] == hashlib.sha256(images[0]).digest()[:8].hex() and info["sequence"] == 0,
+                     json.dumps({k: info.get(k) for k in ("board", "slot", "image_size", "image_hash", "sequence", "error")}))
+        if not info["ok"]:
+            return
+
+        # Nobody but the listed updater is answered, whatever it sends.
+        answer = stranger.call("raw", 10, address=address, kind="new", data="03")
+        report.check("only-the-listed", answer["ok"] and not answer["replied"], "a stranger's status request: answered %s" % answer.get("replied"))
+        answer = stranger.call("raw", 10, address=address, kind="forged", data="03", **{"as": updater_ready["address"]})
+        report.check("forged", answer["ok"] and not answer["replied"], "a status request under the updater's address, signed by a stranger: answered %s" % answer.get("replied"))
+
+        # A bundle for another board is refused.
+        answer = updater.call("send", 60, address=address, bundle=other_board)
+        report.check("another-board", not answer["ok"] and "another board" in answer.get("error", ""), answer.get("error", "taken"))
+
+        # A transfer stopped after its first block, the node restarted, and
+        # the rest sent with pieces lost on the way.
+        answer = updater.call("send", 120, address=address, bundle=bundles[0], stop_after=1)
+        report.check("stopped-half-way", answer["ok"] and answer["stopped"], "%s messages" % answer.get("messages"))
+        node.restart()
+        address = node.address()
+        status = updater.call("status", 120, address=address)
+        report.check("after-a-restart", status["ok"] and status["state"] == RECEIVING and status["progress"] >= 1
+                     and status["update_id"] == update_id(bundles[0]), status.get("text", status.get("error")))
+        answer = updater.call("send", 180, address=address, bundle=bundles[0], lose=0.2)
+        report.check("sent", answer["ok"] and answer.get("state") == READY, "%s messages, %s lost on the way: %s"
+                     % (answer.get("messages"), answer.get("lost"), answer.get("text", answer.get("error"))))
+        report.check("image-built", node.slot(1)[:len(images[1])] == images[1], "the unused slot holds the new image")
+        report.check("running-untouched", node.slot(0)[:len(images[0])] == images[0])
+        if not answer["ok"]:
+            return
+
+        # Started, on trial, confirmed.
+        node.image_size(1, len(images[1]))
+        status = updater.call("activate", 60, address=address, bundle=bundles[0], trial=3)
+        report.check("activated", status["ok"] and status["state"] == RESTARTING, status.get("text", status.get("error")))
+        restarted(node, report, "restarts")
+        report.check("new-slot", node.said("HOSTNODE update ").split()[3:] == ["slot", "1", "trial", "1"], node.said("HOSTNODE update "))
+        status = updater.call("await_trial", 300, address=address, bundle=bundles[0])
+        report.check("on-trial", status["ok"] and status["state"] == TRIAL and status["flags"] & FLAG_SELF_TEST and status["sequence"] == 5,
+                     status.get("text", status.get("error")))
+        status = updater.call("confirm", 60, address=address, bundle=bundles[0])
+        report.check("confirmed", status["ok"] and status["state"] == IDLE and status["sequence"] == 5, status.get("text", status.get("error")))
+        report.check("boot-record", node.boot() == [1, 0, 1, 0], "running, on trial, next, next on trial: %s" % node.boot())
+
+        # A recorded activation, sent again, starts nothing.
+        answer = updater.call("raw", 8, address=address, kind="new", data="04" + update_id(bundles[0]) + "0003")
+        again = updater.call("raw", 8, address=address, kind="again")
+        report.check("played-back", again["ok"] and not again["replied"] and not node.ended(1),
+                     "an activation sent again: answered %s; the node kept running" % again.get("replied"))
+
+        # The old bundle no longer fits: not the image the node runs, and not newer.
+        answer = updater.call("send", 60, address=address, bundle=bundles[0])
+        report.check("old-update", not answer["ok"], answer.get("error", "taken"))
+
+        # The next update. Its image restarts before anybody confirms it:
+        # the node goes back, says so, and still has the update ready.
+        answer = updater.call("send", 180, address=address, bundle=bundles[1])
+        report.check("second-sent", answer["ok"] and answer.get("state") == READY, answer.get("text", answer.get("error")))
+        node.image_size(0, len(images[2]))
+        status = updater.call("activate", 60, address=address, bundle=bundles[1], trial=3)
+        restarted(node, report, "second-restarts")
+        status = updater.call("await_trial", 300, address=address, bundle=bundles[1])
+        report.check("second-on-trial", status["ok"] and status["state"] == TRIAL, status.get("text", status.get("error")))
+        node.image_size(1, len(images[1]))
+        node.restart()                           # a crash on trial
+        address = node.address()
+        report.check("crash-on-trial", node.boot()[:2] == [1, 0], "the old slot runs again: %s" % node.boot())
+        status = updater.call("status", 300, address=address)
+        report.check("says-it-went-back", status["ok"] and status["flags"] & FLAG_FELL_BACK and status["sequence"] == 5
+                     and status["state"] == READY, status.get("text", status.get("error")))
+
+        # Started again, and this time nobody confirms: when the trial is
+        # over the node goes back by itself.
+        node.image_size(0, len(images[2]))
+        status = updater.call("activate", 60, address=address, bundle=bundles[1], trial=1)
+        restarted(node, report, "third-restarts")
+        status = updater.call("await_trial", 300, address=address, bundle=bundles[1])
+        report.check("third-on-trial", status["ok"] and status["state"] == TRIAL, status.get("text", status.get("error")))
+        ended = node.ended(100)
+        report.check("trial-runs-out", ended and node.lines()[-1].startswith("HOSTNODE fallback"),
+                     "a minute on trial without a confirmation: %s" % (node.lines()[-1] if ended else "the node kept running"))
+        node.image_size(1, len(images[1]))
+        node.restart()
+        address = node.address()
+        status = updater.call("status", 300, address=address)
+        report.check("went-back-again", status["ok"] and status["flags"] & FLAG_FELL_BACK and status["sequence"] == 5,
+                     status.get("text", status.get("error")))
+
+        # And once more, confirmed.
+        node.image_size(0, len(images[2]))
+        status = updater.call("activate", 60, address=address, bundle=bundles[1], trial=3)
+        restarted(node, report, "fourth-restarts")
+        status = updater.call("await_trial", 300, address=address, bundle=bundles[1])
+        status = updater.call("confirm", 60, address=address, bundle=bundles[1])
+        report.check("second-confirmed", status["ok"] and status["sequence"] == 6 and not status["flags"] & FLAG_FELL_BACK,
+                     status.get("text", status.get("error")))
+        report.check("second-image", node.slot(0)[:len(images[2])] == images[2] and node.boot()[:2] == [0, 0])
+    finally:
+        if node:
+            node.stop()
+        for agent in agents:
+            agent.stop()
+
+
+def lora_only(binary, python, work, port, report):
+    """A node with LoRa only, updated through a node with a backbone."""
+    lan_a, lan_b, wan_port, far_port = port, port + 1, port + 2, port + 3
+    images = [generate(2, 40000)]
+    images.append(changed(images[0], 30))
+    public_key, bundles, _ = make_bundles(work, images)
+    agents = []
+    nodes = []
+    try:
+        server = Agent(python, "server", config(True, often(tcp_server("backbone", wan_port, "gateway") + tcp_server("far", far_port)), True), work)
+        agents.append(server)
+        # The air: a transport node both boards' LAN sides are on.
+        air = Agent(python, "air", config(True, often(tcp_server("a", lan_a) + tcp_server("b", lan_b))), work)
+        agents.append(air)
+        if not server.wait("ready", 30) or not air.wait("ready", 30):
+            raise RuntimeError("the server or the air did not start")
+        updater = Updater(python, "updater", config(False, tcp_client("far", far_port)), work, os.path.join(work, "updater-storage"))
+        agents.append(updater)
+        updater_ready = updater.wait("ready", 60)
+        if not updater_ready:
+            raise RuntimeError("the updater did not start")
+
+        gateway_node = Node(binary, work, "node-a", lan_a, wan_port, [updater_ready["address"]], public_key, images[0])
+        nodes.append(gateway_node)
+        node = Node(binary, work, "node-b", lan_b, None, [updater_ready["address"]], public_key, images[0])
+        nodes.append(node)
+        address = node.address()
+
+        info = updater.call("info", 400, address=address)
+        report.check("info", info["ok"] and info["image_hash"] == hashlib.sha256(images[0]).digest()[:8].hex(),
+                     json.dumps({k: info.get(k) for k in ("board", "slot", "image_size", "sequence", "error")}))
+        if not info["ok"]:
+            return
+        answer = updater.call("send", 240, address=address, bundle=bundles[0], lose=0.1)
+        report.check("sent", answer["ok"] and answer.get("state") == READY, "%s messages, %s lost on the way: %s"
+                     % (answer.get("messages"), answer.get("lost"), answer.get("text", answer.get("error"))))
+        report.check("image-built", node.slot(1)[:len(images[1])] == images[1])
+        if not answer["ok"]:
+            return
+        node.image_size(1, len(images[1]))
+        status = updater.call("activate", 60, address=address, bundle=bundles[0], trial=3)
+        report.check("activated", status["ok"] and status["state"] == RESTARTING, status.get("text", status.get("error")))
+        restarted(node, report, "restarts")
+        status = updater.call("await_trial", 400, address=address, bundle=bundles[0])
+        report.check("on-trial", status["ok"] and status["state"] == TRIAL and status["flags"] & FLAG_SELF_TEST,
+                     status.get("text", status.get("error")))
+        status = updater.call("confirm", 120, address=address, bundle=bundles[0])
+        report.check("confirmed", status["ok"] and status["state"] == IDLE and status["sequence"] == 5, status.get("text", status.get("error")))
+    finally:
+        for started in nodes:
+            started.stop()
+        for agent in agents:
+            agent.stop()
+
+
+RUNS = [
+    ("gateway", "a node with a backbone, updated from the backbone", gateway),
+    ("lora-only", "a node with LoRa only, updated through a node with a backbone", lora_only),
+]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--node", required=True, help="host_node, built with -DFWUPDATE_TRIAL_MINUTES_MIN=1")
+    parser.add_argument("--python", default=sys.executable, help="a Python with rns 1.6.1, lxmf 1.3.1, cryptography and detools")
+    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only (default: both)")
+    parser.add_argument("--base-port", type=int, default=4610)
+    args = parser.parse_args()
+
+    only = [name.strip() for name in args.only.split(",")] if args.only else None
+    work_root = tempfile.mkdtemp(prefix="rtnode-update-")
+    print("logs in %s" % work_root, flush=True)
+
+    report = Report()
+    port = args.base_port
+    for key, title, run in RUNS:
+        if only and key not in only:
+            continue
+        work = os.path.join(work_root, key)
+        os.makedirs(work)
+        port += 10
+        print("\n%s" % title, flush=True)
+        try:
+            run(args.node, args.python, work, port, report)
+        except RuntimeError as error:
+            report.check("could-run", False, str(error))
+
+    print("\n%d checks, %d not as they should be" % (report.checks, report.wrong))
+    sys.exit(1 if report.wrong or not report.checks else 0)
+
+
+if __name__ == "__main__":
+    main()

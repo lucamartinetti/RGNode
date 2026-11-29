@@ -1,9 +1,11 @@
 # Firmware updates over LXMF: prior art, design and plan
 
-**Status:** a plan, written 2026-11-29. Stage 1 is built and tested on a
-host ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) has the formats and what the
-node does, as the code has them); nothing runs on a board yet. Section 12
-lists the decisions, one made and six still open.
+**Status:** a plan, written 2026-11-29. Stage 1, and of stage 2 the node's
+LXMF side and the updater, are built and tested on a host
+([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) has the formats and what the node
+does, as the code has them). The board's side of stage 2 is not built and
+nothing has run on a board: stage 0 is still to be done. Section 12 lists
+the decisions, one made and six still open.
 
 **Scope:** updating the firmware of an RTNode that cannot be reached by hand
 (a roof, a mast), over the path telemetry already uses

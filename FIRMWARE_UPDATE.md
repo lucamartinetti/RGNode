@@ -13,11 +13,13 @@ board, tested on a host:
 | Making and signing a bundle | `tools/rtnode_bundle.py` | built |
 | Reading a manifest, checking its signature; the messages | `FwBundle.h` | built, tested on a host |
 | What the node does with an update: storing, building, trial, going back | `FwReceiver.h` | built, tested on a host on a flash that is memory |
-| Taking the messages from LXMF and answering them | | not built |
+| Taking the messages from LXMF and answering them | `FirmwareUpdateResponder.h`, `LxmfEndpoint.h` | built, tested on a host against Python LXMF |
+| The updater that sends a bundle to a node | `tools/rtnode_update.py` | built, tested against the node's code on a host |
 | The board's side: flash, boot slots, settings, the setup page | | not built |
-| The updater that sends a bundle to a node | | not built |
 
-So no firmware can be updated this way yet. Why it is made as it is, what
+So no firmware can be updated this way yet: the code that reads and writes a
+board's flash and switches its boot slot is still to come, and nothing has
+run on a board. Why it is made as it is, what
 other projects do, and the stages still to come are in
 [FIRMWARE_UPDATE_PLAN.md](FIRMWARE_UPDATE_PLAN.md). This page is the formats
 and the node's behaviour, as the code has them.
@@ -294,6 +296,88 @@ in which slot, how often the node went back.
 At a start the node knows from these, and from which slot runs, whether it
 is on trial, was confirmed while the record of it was lost, or went back.
 
+## Taking the messages
+
+*Code: `FirmwareUpdateResponder.h`; `LxmfEndpoint.h` for the node's LXMF
+address, which telemetry uses too.*
+
+A message is the update code's when it comes from one of the up to two
+listed updaters and its custom type is `rtfw`. Nobody else is answered.
+
+- A data piece the node has no use for (held already, of a block stored, of
+  another update) goes no further, unless it asks for a status. Everything
+  else waits in a queue of 8 for its signature check. What does not fit is
+  dropped, and asked for again by the updater after the block's status.
+- One message is in hand at a time, and each pass of the main loop does one
+  step of it, so that no pass holds more than one signature or key
+  agreement: the signature is checked and the message acted on; the packet
+  of an offer or a command is acknowledged (a data piece's is not); the
+  status is written and signed; it is encrypted and sent.
+- If the updater's announce has not been heard, the node asks for it and
+  keeps the message for up to 20 seconds. A status is never sent without a
+  path to the updater.
+- **An answer goes only to a message newer than the last one answered**, by
+  the time in the message. A recorded message sent again changes nothing and
+  costs no airtime. (The node keeps that time in memory: after a restart it
+  answers one.)
+- A node whose image is on trial starts the update code whatever its
+  settings say, because the trial has to end.
+
+## The updater
+
+```
+tools/rtnode_update.py address                          # once: this updater's LXMF address, for the nodes' setup pages
+tools/rtnode_update.py info <node>                      # board, slot, image, sequence number
+tools/rtnode_update.py send v1.0.55-from-v1.0.54.rtfw <node> --sf 8 --bw 250 --airtime 5
+tools/rtnode_update.py activate v1.0.55-from-v1.0.54.rtfw <node>
+```
+
+`<node>` is the node's LXMF address. The updater keeps its identity in
+`~/.rtnode-update` (`--storage`), and nothing else: the node says how far it
+is, so every command can be interrupted and run again.
+
+- **`send`** offers the manifest, then sends the first block the node misses,
+  the last piece asking for a status, and goes by that status: the missing
+  pieces again, or the next block. It ends when the node has built the image
+  and found it to be the one the manifest names, or with the node's reason
+  for refusing.
+- **Pace.** `--gap` is the wait between two messages (0.05 s by default,
+  for a backbone). Over LoRa give `--sf`, `--bw` and `--airtime`, a
+  percentage: the tool works out how long a full message is on air on an
+  RNode with those settings and waits accordingly. That is the airtime of the
+  last hop; the gateway that relays onto LoRa is the transmitter it keeps to.
+- **No answer.** After 15 seconds, or three gaps, the updater asks for a
+  status; then again after 30 seconds, 1, 2, 5, 10 and 30 minutes, and every
+  30 minutes for `--patience` (6 hours by default).
+- **`activate`** has the node start the image, waits for the new image to
+  answer, checks that its self-test passed, and confirms it. With
+  `--no-confirm` it leaves it on trial; `confirm` and `cancel` are the other
+  two endings. `--trial` sets the trial's length in minutes.
+
+## A node that restarts is found again by its announce
+
+An update restarts the node once, and a trial that fails restarts it twice.
+Each time the node announces its LXMF address half a minute after it starts,
+and those who had a path to it need that announce.
+
+Python Reticulum 1.6.1, as a transport node, allows a destination **one
+announce an hour**, with five over. Past that an announce is no longer passed
+on, and it does not bring back a path the transport node dropped when the
+node's link to it closed: packets for the node are then dropped there, while
+the sender still believes in its path. (Seen in `update_interop.py`, which
+restarts a node six times in five minutes; `announce_rate_target` and
+`announce_rate_grace` on the transport node's interface raise the allowance.)
+
+- A node that hangs off a transport node by LoRa keeps its path there, since
+  the radio interface does not go away when the node restarts.
+- The updater asks for the node's path again whenever a message goes
+  unanswered. A path request is answered with an announce that the rate does
+  not apply to.
+- More than five restarts within the hour, through a Python transport node
+  the node is linked to by TCP, can leave it unreachable until its announces
+  are an hour apart again. Do not start an image a sixth time in a row; find
+  out why it goes back.
+
 ## Tests
 
 No board is needed for any of these.
@@ -319,3 +403,12 @@ No board is needed for any of these.
   through the same code on a flash the size of a V4's: the difference and
   the whole image, in 256-byte pieces, compared byte for byte with NEW.bin.
   Six pairs of releases from v1.0.49 to v1.0.54 pass.
+- `tests/host_node/run_update.sh` builds the node's transport and update
+  code for the host, on a board whose flash is two files, and runs
+  `tools/rtnode_update.py` against it over Python Reticulum and LXMF
+  (`update_interop.py`), through a transport node that requires stamps: a
+  transfer with pieces lost and the node restarted half way; start, trial and
+  confirmation; a stranger and a forged sender; a recorded activation played
+  back; an image that restarts on trial, and one nobody confirms, each going
+  back to the old image; and a node with LoRa only, updated through a node
+  with a backbone. About ten minutes.

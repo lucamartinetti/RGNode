@@ -44,16 +44,25 @@ flags="-std=gnu++17 -O2 -w -DHAS_RNS -DRNS_USE_FS -DFIREWALL_MODE $*"
 if [ "$tree" = "$checkout" ]; then
     flags="$flags -DHOST_NODE_TELEMETRY"
 fi
+# Firmware updates too, with the two libraries they decode a payload with and
+# libsodium for its signature.
+update_sources=""
+update_libs=""
+if [ "$tree" = "$checkout" ] && [ -f "$tree/FirmwareUpdateResponder.h" ]; then
+    flags="$flags -DHOST_NODE_UPDATE"
+    update_sources="$tree/lib/detools/rtnode/detools_rtnode.c $tree/lib/xz-embedded/src/xz_crc32.c $tree/lib/xz-embedded/src/xz_dec_lzma2.c $tree/lib/xz-embedded/src/xz_dec_stream.c"
+    update_libs="-lsodium"
+fi
 includes="-include $here/arduino_shim.h -I$tree/lib/microReticulum/src $crypto_includes -I$deps/ArduinoJson/src"
 
 objects=""
 jobs=""
 for source in "$tree"/lib/microReticulum/src/*.cpp "$tree"/lib/microReticulum/src/*/*.cpp \
-              "$tree"/lib/microReticulum/src/Utilities/tlsf.c $crypto_sources "$here"/host_node.cpp; do
+              "$tree"/lib/microReticulum/src/Utilities/tlsf.c $crypto_sources "$here"/host_node.cpp $update_sources; do
     object=$out/obj/$(echo "$source" | sed 's#[/.]#_#g').o
     objects="$objects $object"
     case "$source" in
-        *.c) cc -O2 -w -c "$source" -o "$object" & ;;
+        *.c) cc -O2 -w -DXZ_DEC_PREALLOC -c "$source" -o "$object" & ;;
         *)   c++ $flags $includes -c "$source" -o "$object" & ;;
     esac
     jobs="$jobs $!"
@@ -64,4 +73,4 @@ if [ $status -ne 0 ]; then
     echo "build.sh: compiling failed" >&2
     exit 1
 fi
-c++ -o "$out/host_node" $objects $crypto_libs
+c++ -o "$out/host_node" $objects $crypto_libs $update_libs

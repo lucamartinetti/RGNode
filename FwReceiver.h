@@ -52,7 +52,11 @@ static const uint32_t BLOCKS_MAX            = 512;    // 2 MB of payload
 #define FWUPDATE_TRIAL_MINUTES 360
 #endif
 static const uint16_t TRIAL_MINUTES_DEFAULT = FWUPDATE_TRIAL_MINUTES;
-static const uint16_t TRIAL_MINUTES_MIN     = 5;
+// The shortest trial an activation can ask for. A test sets it lower.
+#ifndef FWUPDATE_TRIAL_MINUTES_MIN
+#define FWUPDATE_TRIAL_MINUTES_MIN 5
+#endif
+static const uint16_t TRIAL_MINUTES_MIN     = FWUPDATE_TRIAL_MINUTES_MIN;
 static const uint16_t TRIAL_MINUTES_MAX     = 24 * 60;
 // Below this, and not charging, a node does not start a new image.
 #ifndef FWUPDATE_MIN_BATTERY_MV
