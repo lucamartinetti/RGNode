@@ -1,7 +1,7 @@
 # Firmware updates over LXMF: prior art, design and plan
 
 **Status:** a plan, written 2026-11-29. Nothing is built. Section 12 lists
-the decisions still open.
+the decisions, one made and six still open.
 
 **Scope:** updating the firmware of an RTNode that cannot be reached by hand
 (a roof, a mast), over the path telemetry already uses
@@ -276,6 +276,89 @@ updater                                              node
 - A piece that arrives twice, or for a block already stored, changes nothing.
 - The node never transmits for an update except in answer to the updater.
 
+### One packet, byte by byte
+
+Checked with LXMF 1.3.1 itself: the most custom data that still travels as one
+packet is 275 bytes. A data message uses 264 of them.
+
+| Part of a data message | Bytes |
+|---|---|
+| Reticulum header | 19 (35 on a hop where it also carries a transport node's address) |
+| Reticulum's encryption: one-time public key, IV, HMAC | 80 |
+| The updater's LXMF address | 16 |
+| The updater's signature over the message | 64 |
+| LXMF's list: the time, an empty title, an empty content, the two field numbers, the type `rtfw` | 28 |
+| Piece header: kind with the "report" flag, update id (4), block (2), piece (1) | 8 |
+| **Update data** | **256** |
+| Padding to the cipher's block | 12 |
+| **On the last LoRa hop** | **483**, in two LoRa frames (255 and 230 bytes with RNode's header byte) |
+
+So 256 of the 483 bytes on air are update. The rest is what makes each piece
+a message that only the node can read and that only a listed updater can have
+sent.
+
+A **status** is 20 bytes of custom data: state, reason, flags, the sequence
+number running, the update id, the first block missing, the block in hand and
+the map of its 16 pieces, the battery voltage. With everything around it that
+is 243 bytes even with a transport node's address in the header: one LoRa
+frame, about 360 ms. A **command** is smaller still. The acknowledgement of a
+command is Reticulum's proof, 83 bytes.
+
+### What the node does with a data piece
+
+Cheapest checks first; anything that fails is counted and dropped.
+
+1. The packet is decrypted, as every packet to one of the node's addresses
+   is. The sender's address is inside.
+2. It is one well-formed LXMF message whose custom type is `rtfw`.
+3. Its sender is one of the listed updaters.
+4. The update id is that of the manifest in hand, the block is one not yet
+   stored, the piece is one not yet held. A piece that comes twice stops
+   here, before any signature check.
+5. The message's signature is the updater's. This is the expensive step (tens
+   of milliseconds), and it is needed: without it anyone could send one false
+   piece per block under the updater's address and stall the update.
+6. The 256 bytes go into the block in hand, a 4 KB buffer in memory. One
+   block is in hand at a time; a piece for another block starts that block
+   and drops the unfinished one.
+7. With the last piece of a block: SHA-256 of the 4 KB, compared with the
+   manifest's entry for that block. If it matches, the block's flash sector
+   is erased, written and read back. If not, the block is dropped and the
+   next status says so.
+8. If the piece carried "report", a status is sent.
+
+### Pace and loss
+
+- The updater sends one block, 16 pieces, then waits for the status. It
+  moves to the next block only when the status says the block is stored.
+- Between pieces it waits as long as the airtime share asks: 704 ms on air at
+  5 % is one piece every 14 seconds, so a block every 3 minutes 45 seconds.
+  Through a backbone there is no such wait, and the node's signature check
+  sets the pace.
+- **A lost piece** shows in the status as a hole in the block's map. Only the
+  missing pieces are sent again, the last of them with "report". At one piece
+  lost in ten, that is one or two pieces and one more status per block: about
+  15 % more airtime.
+- **A lost status, or a lost last piece**: the updater hears nothing, and
+  asks with `status?` after a wait. It asks again after 30 seconds, then 1,
+  2, 5, 10 and 30 minutes, and then every 30 minutes for as long as the
+  update is wanted.
+- The node never repeats anything by itself. All waiting and repeating is
+  the updater's, where it can be changed.
+
+### When something stops
+
+| What | What is lost | How it goes on |
+|---|---|---|
+| The node restarts | The block in hand: 15 pieces at most | At start the node reads the manifest back from flash, checks its signature again and compares each stored block with its hash. It sends nothing. The updater's next `status?` is answered with the first block missing, and the updater continues there |
+| The gateway restarts, or the path is gone for hours | The pieces sent meanwhile | The updater gets no status and falls back to asking every 30 minutes. When an answer comes it continues |
+| The updater is stopped, for a minute or a week | Nothing | Started again with the same bundle it sends the offer; the node knows the manifest and answers with where it is |
+| The power fails while a block is written | That block | Its hash does not match at the next start, so it counts as missing |
+| The power fails while the image is built | Nothing | All blocks are still there; the build starts again |
+
+A half-received update stays on the node until it is completed, cancelled, or
+replaced by another offer.
+
 ## 7. The bundle
 
 One file per (release, board, base release), made on a workstation.
@@ -487,7 +570,7 @@ Ethernet or Bluetooth code.
 
 | | Question | Recommendation |
 |---|---|---|
-| 1 | One-packet LXMF messages now, or build link and large-transfer support in the node first? | One-packet messages now (section 6): twice the airtime, far less new code on the node, nothing lost when a link drops |
+| 1 | One-packet LXMF messages now, or build link and large-transfer support in the node first? | **Decided 2026-11-29: one-packet messages** (section 6): twice the airtime, far less new code on the node, nothing lost when a link drops |
 | 2 | Where does the signing key live? | Made and kept on a workstation, encrypted, with a second key made at the same time and stored offline; public keys entered in the setup page, not compiled in, so the firmware carries nobody's key and every operator signs for their own nodes |
 | 3 | Manifest in MessagePack with RFC 9124's fields, or a full SUIT manifest (CBOR, COSE)? | MessagePack: SUIT's format is still a draft, would be more code on the node than the rest of the updater, and nothing here would read it |
 | 4 | Trial length and what confirms | 6 hours; confirmed by the updater after a two-way exchange with the new firmware |
