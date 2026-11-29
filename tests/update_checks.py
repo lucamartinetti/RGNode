@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Checks of the firmware update tools that need no radio and no Reticulum.
+
+    python3 tests/update_checks.py
+
+What tools/rtnode_bundle.py makes and refuses (a bundle changed in any part
+is not good), its release key file, and the parts of tools/rtnode_update.py
+that stand alone: a status and an info read from bytes, the time a message
+is on air on LoRa, an address as people write it, and the updater's way
+through a transfer, against a node that is a few lines of Python here. The
+tools against the node's own code are tests/host_node/run_update.sh.
+
+Needs the `cryptography` and `detools` packages.
+"""
+import hashlib
+import os
+import struct
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import rtnode_bundle as bundles  # noqa: E402
+import rtnode_update as update  # noqa: E402
+
+failed = []
+
+
+def check(name, condition, detail=""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", name, "" if condition or not detail else ": %s" % (detail,)))
+    if not condition:
+        failed.append(name)
+
+
+def refused(action):
+    try:
+        action()
+    except (bundles.BundleError, update.UpdateError) as error:
+        return str(error)
+    return None
+
+
+def images():
+    base = bytes((i * 7 + (i >> 5)) & 0xFF for i in range(30000))
+    new = bytearray(base)
+    new[2000:2000] = os.urandom(300)
+    new[9000:12000] = os.urandom(3000)
+    new += os.urandom(9000)
+    return base, bytes(new)
+
+
+def bundle_checks(work):
+    key = bundles.private_key_from_seed(bytes(range(32)))
+    public = bundles.public_bytes(key)
+    base, new = images()
+    delta = bundles.make_bundle(key, "heltec_v4", 12, new, base=base, label="v1.0.55")
+    whole = bundles.make_bundle(key, "heltec_v4", 13, new)
+    check("a difference is smaller than the whole", len(delta.payload) < len(whole.payload) < len(new),
+          "%d, %d, %d" % (len(delta.payload), len(whole.payload), len(new)))
+    check("a bundle its key made is good", refused(lambda: bundles.check_bundle(delta, public, base=base, new=new)) is None)
+    check("a whole image is good from nothing", refused(lambda: bundles.check_bundle(whole, public, base=b"", new=new)) is None)
+    again = bundles.Bundle.from_bytes(delta.to_bytes())
+    check("a bundle is read back from its file as it was written", again.manifest == delta.manifest and again.payload == delta.payload
+          and again.update_id == hashlib.sha256(delta.manifest).digest()[:4])
+    check("the same images and number give the same bundle", bundles.make_bundle(key, "heltec_v4", 12, new, base=base, label="v1.0.55").to_bytes() == delta.to_bytes())
+
+    other = bundles.public_bytes(bundles.private_key_from_seed(bytes(range(1, 33))))
+    check("another key does not vouch for it", "signed by key" in (refused(lambda: bundles.check_bundle(delta, other)) or ""))
+    check("another base is not its base", "base image" in (refused(lambda: bundles.check_bundle(delta, public, base=new)) or ""))
+    check("another image is not its image", refused(lambda: bundles.check_bundle(delta, public, base=base, new=base)) is not None)
+
+    # Any byte of the file changed: not a good bundle. (Every 37th byte is tried, and the first 400.)
+    data = bytearray(delta.to_bytes())
+    unnoticed = []
+    for at in list(range(0, min(400, len(data)))) + list(range(400, len(data), 37)):
+        data[at] ^= 0x04
+        try:
+            bundles.check_bundle(bundles.Bundle.from_bytes(bytes(data)), public, base=base)
+            unnoticed.append(at)
+        except (bundles.BundleError, UnicodeDecodeError):
+            pass
+        data[at] ^= 0x04
+    check("a bundle with a bit changed anywhere is refused", not unnoticed, "unnoticed at %s" % unnoticed[:10])
+    check("a file cut short is refused", refused(lambda: bundles.Bundle.from_bytes(delta.to_bytes()[:200])) is not None)
+    check("a file that is no bundle is refused", refused(lambda: bundles.Bundle.from_bytes(b"not a bundle at all")) is not None)
+
+    check("sequence number 0 is not made", refused(lambda: bundles.make_bundle(key, "heltec_v4", 0, new)) is not None)
+    check("a board name too long is not made", refused(lambda: bundles.make_bundle(key, "b" * 25, 1, new)) is not None)
+    check("an empty image is not made", refused(lambda: bundles.make_bundle(key, "heltec_v4", 1, b"")) is not None)
+
+    # The release key's file.
+    path = os.path.join(work, "release.key")
+    bundles.save_private_key(key, path, b"a passphrase")
+    check("the key file is for its owner alone", os.stat(path).st_mode & 0o077 == 0)
+    check("the key comes back with its passphrase", bundles.public_bytes(bundles.load_private_key(path, b"a passphrase")) == public)
+    check("not with another", refused(lambda: bundles.load_private_key(path, b"another")) is not None)
+    check("not without one", "passphrase" in (refused(lambda: bundles.load_private_key(path, None)) or ""))
+    check("a key file is not overwritten", isinstance(_raises(lambda: bundles.save_private_key(key, path, None)), FileExistsError))
+    check("the key's id is the start of its public key's hash", bundles.key_id(public) == hashlib.sha256(public).digest()[:8] == delta.key_id)
+
+    # The command line, end to end.
+    for name, content in (("old.bin", base), ("new.bin", new)):
+        with open(os.path.join(work, name), "wb") as f:
+            f.write(content)
+    plain = os.path.join(work, "plain.key")
+    out = os.path.join(work, "update.rtfw")
+    quiet = _quietly(lambda: bundles.main(["keygen", plain, "--no-passphrase"]))
+    made = _quietly(lambda: bundles.main(["make", "--key", plain, "--board", "heltec_v4", "--sequence", "3", "--label", "test",
+                                          "--base", os.path.join(work, "old.bin"), "--new", os.path.join(work, "new.bin"), "-o", out]))
+    public_hex = bundles.public_bytes(bundles.load_private_key(plain)).hex()
+    verified = _quietly(lambda: bundles.main(["verify", out, "--pubkey", public_hex, "--base", os.path.join(work, "old.bin")]))
+    wrong = _quietly(lambda: bundles.main(["verify", out, "--pubkey", public.hex()]))
+    check("keygen, make, verify on the command line", (quiet, made, verified) == (0, 0, 0) and wrong == 1, "%s" % ((quiet, made, verified, wrong),))
+    return delta, base, new
+
+
+def _raises(action):
+    try:
+        action()
+    except Exception as error:   # noqa: BLE001 - the kind is what is asked for
+        return error
+    return None
+
+
+def _quietly(action):
+    saved = sys.stdout, sys.stderr
+    sys.stdout = sys.stderr = open(os.devnull, "w")
+    try:
+        return action()
+    finally:
+        sys.stdout.close()
+        sys.stdout, sys.stderr = saved
+
+
+def message_checks():
+    status = update.Status(bytes([0x10, 3, 9, 0x05]) + struct.pack(">I4sHHHH", 7, b"\xaa\xbb\xcc\xdd", 4, 4, 0x00FF, 3987))
+    check("a status read from its 20 bytes", (status.state, status.reason, status.flags, status.sequence, status.update_id, status.progress,
+                                             status.block, status.pieces, status.battery_mv)
+          == (update.RECEIVING, 9, 5, 7, b"\xaa\xbb\xcc\xdd", 4, 4, 0x00FF, 3987))
+    text = str(status)
+    check("and said in words", "receiving" in text and "4 blocks stored" in text and "fell back" in text and "3.99 V" in text and "charging" in text, text)
+    info = update.Info(bytes([0x11, 1, 1]) + struct.pack(">I", 1612464) + bytes(range(8)) + struct.pack(">I", 7) + bytes([9]) + b"heltec_v4")
+    check("an info read from its bytes", (info.hash_known, info.slot, info.image_size, info.image_hash, info.sequence, info.board)
+          == (True, 1, 1612464, bytes(range(8)), 7, "heltec_v4"))
+    check("every state and reason the firmware has is named", len(update.STATES) == 9 and len(update.REASONS) == 18)
+
+    address = bytes(range(16))
+    for written in (address.hex(), "<%s>" % address.hex(), address.hex(":"), address.hex().upper()):
+        check("an address written as %s" % written[:12], update.read_address(written) == address)
+    check("not an address", refused(lambda: update.read_address("0011")) is not None)
+
+    # A full message is 483 bytes: two LoRa frames. At SF8, 250 kHz, 4/5 that is 704 ms.
+    on_air = update.lora_airtime(483, 8, 250000, 5)
+    check("a full message's time on air at SF8 and 250 kHz", abs(on_air - 0.704) < 0.002, "%.4f s" % on_air)
+    check("one frame is less than two", update.lora_airtime(200, 8, 250000) < update.lora_airtime(255, 8, 250000) < on_air)
+    check("a slower setting takes longer", update.lora_airtime(483, 10, 125000) > 6 * on_air)
+
+
+class Node:
+    """As much of a node as the updater's way through a transfer needs: it keeps what it is
+    sent and answers with a status. Some pieces are lost on the way to it."""
+
+    def __init__(self, bundle, lose=()):
+        self.bundle = bundle
+        self.lose = set(lose)          # (block, piece) pairs lost the first time they are sent
+        self.manifest = bytearray()
+        self.blocks = {}               # block -> {piece: bytes}
+        self.stored = set()
+        self.state = update.IDLE
+        self.statuses = []
+        self.pieces_seen = 0
+
+    def status(self):
+        first_missing = next((b for b in range(self.bundle.blocks) if b not in self.stored), self.bundle.blocks)
+        in_hand = max(self.blocks) if self.blocks else update.NO_BLOCK
+        pieces = sum(1 << i for i in self.blocks.get(in_hand, {})) if self.blocks else 0
+        progress = len(self.manifest) if self.state == update.OFFERED else first_missing
+        own = self.bundle.update_id if self.state != update.IDLE else bytes(4)
+        return update.Status(bytes([update.STATUS, self.state, 0, 0]) + struct.pack(">I4sHHHH", 0, own, progress, in_hand, pieces, 0))
+
+    def take(self, data):
+        """An update message's custom data. Returns whether a status is due."""
+        kind = data[0] & 0x7F
+        if kind == update.OFFER:
+            total, offset = struct.unpack(">HH", data[5:9])
+            if offset == len(self.manifest):
+                self.manifest += data[9:]
+                self.state = update.OFFERED
+            if len(self.manifest) == total:
+                assert bytes(self.manifest) == self.bundle.manifest
+                self.state = update.RECEIVING
+                return True
+            return False
+        if kind == update.DATA:
+            block, piece = struct.unpack(">HB", data[5:8])
+            self.pieces_seen += 1
+            if (block, piece) in self.lose:
+                self.lose.discard((block, piece))
+            elif block not in self.stored:
+                self.blocks = {block: self.blocks.get(block, {})}
+                self.blocks[block][piece] = data[8:]
+                length = min(update.BLOCK_SIZE, len(self.bundle.payload) - block * update.BLOCK_SIZE)
+                if len(self.blocks[block]) == (length + update.PIECE_SIZE - 1) // update.PIECE_SIZE:
+                    whole = b"".join(self.blocks[block][i] for i in sorted(self.blocks[block]))
+                    assert whole == self.bundle.payload[block * update.BLOCK_SIZE:(block + 1) * update.BLOCK_SIZE]
+                    self.stored.add(block)
+                    self.blocks = {}
+                    if len(self.stored) == self.bundle.blocks:
+                        self.state = update.READY
+            return bool(data[0] & update.REPORT)
+        return kind == update.STATUS_REQUEST
+
+
+def updater_for(node):
+    """An Updater that has no Reticulum under it: what it sends goes to `node`."""
+    updater = update.Updater.__new__(update.Updater)
+    updater.gap = 0
+    updater.answer_wait = 0.01
+    updater.ask_again_after = (0.01,)
+    updater.patience = 5
+    updater.sent = 0
+    updater.path_asked = {}
+    updater.log = lambda text: None
+    pending = []
+    updater._node = lambda address, timeout: "node"
+    updater.refresh_path = lambda address: None
+
+    def send(_, data):
+        updater.sent += 1
+        if node.take(data):
+            pending.append(node.status())
+    updater.send = send
+    updater.wait_answer = lambda address, since, seconds, kind=update.Status: pending.pop(0) if pending else None
+    return updater
+
+
+def transfer_checks(delta):
+    pieces = (len(delta.payload) + update.PIECE_SIZE - 1) // update.PIECE_SIZE
+    offers = (len(delta.manifest) + update.PIECE_SIZE - 1) // update.PIECE_SIZE
+
+    node = Node(delta)
+    updater = updater_for(node)
+    status = updater.send_bundle(b"n" * 16, delta)
+    check("a transfer ends with the node ready", status.state == update.READY and len(node.stored) == delta.blocks)
+    check("and takes a piece a message, an offer and one status request", updater.sent == pieces + offers + 1 and node.pieces_seen == pieces,
+          "%d messages for %d pieces and %d parts of the manifest" % (updater.sent, pieces, offers))
+
+    lost = [(0, 3), (0, 15), (1, 0), (delta.blocks - 1, 0)]
+    node = Node(delta, lose=lost)
+    updater = updater_for(node)
+    status = updater.send_bundle(b"n" * 16, delta)
+    check("pieces lost on the way are sent again, and only those", status.state == update.READY and node.pieces_seen == pieces + len(lost),
+          "%d pieces sent for %d" % (node.pieces_seen, pieces))
+
+    # A node that has part of it already: the updater goes on from there.
+    node = Node(delta)
+    node.manifest = bytearray(delta.manifest)
+    node.state = update.RECEIVING
+    node.stored = {0, 1}
+    updater = updater_for(node)
+    status = updater.send_bundle(b"n" * 16, delta)
+    stored_pieces = 2 * update.PIECES_PER_BLOCK
+    check("a transfer taken up again sends only what is missing", status.state == update.READY and node.pieces_seen == pieces - stored_pieces,
+          "%d pieces sent, %d were there" % (node.pieces_seen, stored_pieces))
+
+    # A node that says no.
+    node = Node(delta)
+    node.status = lambda: update.Status(bytes([update.STATUS, update.FAILED, 6, 0]) + struct.pack(">I4sHHHH", 20, bytes(4), 0, 0xFFFF, 0, 0))
+    node.take = lambda data: True
+    updater = updater_for(node)
+    said = refused(lambda: updater.send_bundle(b"n" * 16, delta))
+    check("a node's refusal ends the transfer with its reason", said is not None and "sequence number not higher" in said, said or "no error")
+
+
+with tempfile.TemporaryDirectory() as work:
+    delta, base, new = bundle_checks(work)
+message_checks()
+transfer_checks(delta)
+print("%d not as they should be" % len(failed) if failed else "all as they should be")
+sys.exit(1 if failed else 0)

@@ -3137,8 +3137,10 @@ void loop() {
   if (reticulum) {
     advertise_loop();
     telemetry_loop();
-    fwupdate_loop();
   }
+  // Firmware updates (FIRMWARE_UPDATE.md). Also without Reticulum: an image
+  // on trial has its trial ended either way.
+  fwupdate_loop();
 #ifdef RGNODE_BLE
   if (reticulum) {
     res::Timed res_ble(res::BLE);

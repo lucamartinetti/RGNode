@@ -1,11 +1,16 @@
 # Firmware updates over LXMF: prior art, design and plan
 
-**Status:** a plan, written 2026-11-29. Stage 1, and of stage 2 the node's
-LXMF side and the updater, are built and tested on a host
-([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) has the formats and what the node
-does, as the code has them). The board's side of stage 2 is not built and
-nothing has run on a board: stage 0 is still to be done. Section 12 lists
-the decisions, one made and six still open.
+**Status:** a plan, written 2026-11-29. Stages 1 and 2 are built
+([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) has how to use it, the formats and
+what the node does, as the code has them), tested on a host and, for the
+board's side, on an emulated ESP32-S3 with the real bootloader, where the
+questions of stage 0 came out as hoped. **Nothing has run on a board**: what
+only a board can show is listed there, and stage 3 has not begun. Where the
+code differs from this plan, the code and that page are right: a staging
+area of 1 MB on a smaller slot, two telemetry values and not four, and the
+image looked for in the unused slot before any block is asked for. Section
+12 lists the decisions, one made and six still open (the code follows the
+recommendation in each).
 
 **Scope:** updating the firmware of an RTNode that cannot be reached by hand
 (a roof, a mast), over the path telemetry already uses

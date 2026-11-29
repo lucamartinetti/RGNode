@@ -8,10 +8,10 @@
 //  the settings, gives the update code the board (FwEsp32Board.h) and the
 //  battery, and calls it from the main loop.
 //
-//  A build has it with -DRTNODE_FWUPDATE=1 and the board's name for a
-//  manifest in -DFWUPDATE_BOARD. Off, or without an updater and a key, it
-//  costs one comparison per pass of loop() and sends nothing; but an image
-//  that is on trial always has its trial ended, whatever the settings say.
+//  A build has it with -DRTNODE_FWUPDATE=1. Off, or without an updater and a
+//  key, it costs one comparison per pass of loop() and sends nothing; but an
+//  image that is on trial always has its trial ended, whatever the settings
+//  say.
 // ─────────────────────────────────────────────────────────────────────────────
 #ifndef FIRMWARE_UPDATE_H
 #define FIRMWARE_UPDATE_H
@@ -28,8 +28,16 @@
 #include "FwEsp32Board.h"
 #include "FirmwareUpdateResponder.h"
 
+// The board, as a bundle's manifest names it. An image is for one of these
+// and no other: the V4 R8 build is not the V4 build, though a V4 runs it.
 #ifndef FWUPDATE_BOARD
-#error "a build with RTNODE_FWUPDATE names its board in FWUPDATE_BOARD, as a bundle's manifest does"
+    #if defined(HELTEC_V4_R8) && HELTEC_V4_R8
+        #define FWUPDATE_BOARD "heltec_v4_r8"
+    #elif BOARD_MODEL == BOARD_HELTEC32_V4
+        #define FWUPDATE_BOARD "heltec_v4"
+    #else
+        #error "a build with RTNODE_FWUPDATE needs a name for its board here, as a bundle's manifest carries it"
+    #endif
 #endif
 
 static_assert(FIREWALL_UPDATE_UPDATERS == fw_update::UPDATERS, "the settings hold as many updaters as the responder takes");
@@ -49,9 +57,10 @@ static bool fwupdate_charging() {
 }
 
 static FwEsp32Board fwupdate_board(FWUPDATE_BOARD, fwupdate_battery_mv, fwupdate_charging);
-// An image on trial that the update code could not be started for: it is
-// given up when the default trial is over.
-static bool fwupdate_trial_unattended = false;
+// Whether the image running is on trial with nobody to end its trial: the
+// update code not started for it, because Reticulum did not start or nothing
+// could be set up. -1: not looked at yet.
+static int8_t fwupdate_trial_unattended = -1;
 
 // Call once after RNS has started and Transport::identity() is available.
 inline void fwupdate_init() {
@@ -74,16 +83,20 @@ inline void fwupdate_init() {
         memcpy(settings.updaters, firewall_state.update_updaters, sizeof(settings.updaters));
         memcpy(settings.keys, firewall_state.update_keys, sizeof(settings.keys));
     }
-    if (!fw_update::begin(settings, fwupdate_board)) {
-        fwupdate_trial_unattended = on_trial;
-        if (on_trial) { RNS::warning("[Update] On trial, and the update code did not start: going back when the trial's time is over"); }
+    if (!fw_update::begin(settings, fwupdate_board) && on_trial) {
+        RNS::warning("[Update] On trial, and the update code did not start: going back when the trial's time is over");
     }
 }
 
-// Periodic loop hook — call from the main loop().
+// Periodic loop hook — call from the main loop(), whether Reticulum has
+// started or not: an image on trial in which it did not start has nobody to
+// confirm it, and is given up when the default trial is over.
 inline void fwupdate_loop() {
     if (fw_update::started()) { fw_update::loop(); return; }
-    if (fwupdate_trial_unattended && millis() / 1000UL >= (uint32_t)FwUpdate::TRIAL_MINUTES_DEFAULT * 60UL) {
+    if (fwupdate_trial_unattended < 0) {
+        fwupdate_trial_unattended = (fwupdate_board.begin() && fwupdate_board.on_trial()) ? 1 : 0;
+    }
+    if (fwupdate_trial_unattended == 1 && millis() / 1000UL >= (uint32_t)FwUpdate::TRIAL_MINUTES_DEFAULT * 60UL) {
         fwupdate_board.fall_back();
     }
 }

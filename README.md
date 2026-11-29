@@ -48,6 +48,7 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
 - **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rgnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
+- **Firmware updates over LXMF (optional, V4; not yet run on a board)** — a signed update sent to the node in small pieces, also over LoRa, started on trial and given up for the old firmware unless it is confirmed ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md))
 
 ## Hardware
 
@@ -278,6 +279,15 @@ Optional: let a collector ask this node how it is doing (battery, uptime, airtim
 | **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rgnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
 | **Announce the telemetry address every** | 1 to 24 hours (default 2) |
 | **Telemetry Address** | Shown, not set: this node's LXMF address, to give to the collector. Available after the first normal boot |
+
+#### 📦 Firmware updates (LXMF) (V4)
+Optional: let an updater send this node a new firmware over the Reticulum network itself, also to a node that has LoRa and nothing else. The node takes only firmware signed by a release key listed here, runs it on trial, and goes back to the firmware before by itself unless the updater confirms it. **Disabled by default; not yet run on a board.** [FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) describes it, with the tools that make an update and send it.
+
+| Field | Description |
+|-------|-------------|
+| **Firmware updates** | Enable/Disable. Enabled, with an updater and a key listed, the node takes updates at its LXMF address (the Telemetry Address above) |
+| **Updater 1–2** | The LXMF addresses that may send an update, 32 hex digits each (`tools/rtnode_update.py address` prints an updater's). The node answers nobody else |
+| **Release key 1–2** | The public keys an update's manifest may be signed with, 64 hex digits each (`tools/rtnode_bundle.py pubkey` prints one). The second is for a spare key |
 
 After saving, the device reboots with the new configuration applied.
 

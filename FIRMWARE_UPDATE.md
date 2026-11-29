@@ -5,24 +5,82 @@ An RTNode on a roof can be asked how it is doing
 firmware without going up there, over the same LXMF messages, relayed onto
 LoRa where a node has nothing else.
 
-**What is built so far** (2026-11-29) is everything that runs without a
-board, tested on a host:
+**All of it is built, and none of it has run on a board** (2026-11-29). The
+Heltec V4 and V4 R8 builds have it, off until it is turned on in the setup
+page. What it was tested on:
 
-| Part | Where | State |
+| Part | Where | Tested |
 |---|---|---|
-| Making and signing a bundle | `tools/rtnode_bundle.py` | built |
-| Reading a manifest, checking its signature; the messages | `FwBundle.h` | built, tested on a host |
-| What the node does with an update: storing, building, trial, going back | `FwReceiver.h` | built, tested on a host on a flash that is memory |
-| Taking the messages from LXMF and answering them | `FirmwareUpdateResponder.h`, `LxmfEndpoint.h` | built, tested on a host against Python LXMF |
-| The updater that sends a bundle to a node | `tools/rtnode_update.py` | built, tested against the node's code on a host |
-| The board's side: flash, boot slots, settings, the setup page | | not built |
+| Making and signing a bundle | `tools/rtnode_bundle.py` | on a host |
+| Reading a manifest, checking its signature; the messages | `FwBundle.h` | on a host; fuzzed |
+| What the node does with an update: storing, building, trial, going back | `FwReceiver.h` | on a host on a flash that is memory; on an emulated ESP32-S3 |
+| Taking the messages from LXMF and answering them | `FirmwareUpdateResponder.h`, `LxmfEndpoint.h` | on a host, against Python LXMF |
+| The updater that sends a bundle to a node | `tools/rtnode_update.py` | against the node's code on a host |
+| The board: flash, boot slots, the bootloader's way back, saved values | `FwEsp32Board.h` | on an emulated ESP32-S3 with the real bootloader |
+| Settings, the setup page, start and main loop | `FirmwareUpdate.h`, `FirewallMode.h`, `FirewallConfig.h` | built; the firmware starts in the emulator. **Not run** |
 
-So no firmware can be updated this way yet: the code that reads and writes a
-board's flash and switches its boot slot is still to come, and nothing has
-run on a board. Why it is made as it is, what
-other projects do, and the stages still to come are in
-[FIRMWARE_UPDATE_PLAN.md](FIRMWARE_UPDATE_PLAN.md). This page is the formats
-and the node's behaviour, as the code has them.
+"Tests" at the end says what each of these runs, and "On a board for the
+first time" what only a board can show. Why it is made as it is, what other
+projects do, and the stages are in
+[FIRMWARE_UPDATE_PLAN.md](FIRMWARE_UPDATE_PLAN.md). This page is how to use
+it, the formats, and the node's behaviour, as the code has them.
+
+## Setting it up
+
+1. **A release key.** On a workstation, once:
+
+   ```
+   tools/rtnode_bundle.py keygen release.key
+   ```
+
+   It asks for a passphrase and prints the public key. Whoever holds this
+   file decides what your nodes run: keep it off any machine that is online,
+   and make a second key the same way to keep somewhere else, for the day the
+   first is lost.
+
+2. **The updater's address.** On the machine that will send updates (Python
+   with `rns` and `lxmf`, and a Reticulum that reaches the nodes):
+
+   ```
+   tools/rtnode_update.py address
+   ```
+
+   The updater keeps the identity behind it in `~/.rtnode-update`.
+
+3. **Each node**, with the board in hand: flash a firmware that has firmware
+   updates (the V4 and V4 R8 builds), and in the configuration portal, under
+   "Firmware updates (LXMF)", set it to Enabled, put the updater's address in
+   Updater 1 and the release key's public key in Release key 1 (the spare in
+   Release key 2). The node's own address is the Telemetry Address on the
+   same page. Save.
+
+4. **A new firmware.** Build it, keep its app image
+   (`rtnode_heltec_v4.bin`), and make a bundle from the image the nodes run:
+
+   ```
+   tools/rtnode_bundle.py make --key release.key --board heltec_v4 --sequence 1 --label v1.0.55 \
+         --base v1.0.54/rtnode_heltec_v4.bin --new v1.0.55/rtnode_heltec_v4.bin -o v1.0.55.rtfw
+   ```
+
+   The board is `heltec_v4` for the V4 build (a V4.2 or V4.3 runs it) and
+   `heltec_v4_r8` for the R8 build. The sequence number is higher with every
+   bundle.
+
+5. **Send it, then start it.** Copy the bundle to the updater's machine:
+
+   ```
+   tools/rtnode_update.py info <node>                              # what it runs now
+   tools/rtnode_update.py send v1.0.55.rtfw <node> --sf 8 --bw 250 --airtime 5
+   tools/rtnode_update.py activate v1.0.55.rtfw <node>
+   ```
+
+   `send` can be stopped and run again at any time. `activate` restarts the
+   node into the new firmware, waits for it to answer, and confirms it; if it
+   never answers, the node is back on the old firmware when its trial is
+   over, six hours later by default.
+
+The firmware with this is 143 KB larger (1,756 KB on a V4), most of it the
+signature library.
 
 ## In short
 
@@ -225,9 +283,13 @@ order, and writes nothing until all of it holds:
 6. for a difference: the SHA-256 of the running image, over the base size,
    is the base hash.
 
-Then the manifest is written to the staging area, and the blocks already
-there (from the same update, before a restart or a cancel) are found by
-their hashes.
+Then the manifest is written to the staging area. Before it asks for
+anything, the node looks at what the start of the unused slot holds: if that
+is already the image the manifest names, the update is ready with the
+manifest alone. It is, when the update goes back to the firmware before the
+last one, which that slot still holds: going back costs three packets and no
+payload. Otherwise the blocks already there (from the same update, before a
+restart or a cancel) are found by their hashes.
 
 An offer of the update the node already has is answered with a status and
 changes nothing: that is how an updater that was restarted finds out where to
@@ -289,12 +351,40 @@ rule: a piece that comes again changes nothing.
 
 ### What outlives a restart
 
-In flash, as data: the staging area. In the node's settings: the highest
-sequence number confirmed, the newest command's time, what was started and
-in which slot, how often the node went back.
+In flash, as data: the staging area. In NVS (namespace `fwupdate`), as 28
+bytes whose layout is fixed, so that a firmware reads what the one before it
+wrote: the highest sequence number confirmed, the newest command's time, what
+was started and in which slot, how often the node went back.
 
 At a start the node knows from these, and from which slot runs, whether it
 is on trial, was confirmed while the record of it was lost, or went back.
+
+### On an ESP32
+
+*Code: `FwEsp32Board.h`, `FirmwareUpdate.h`.*
+
+- The unused slot is the one ESP-IDF would update next; it is read, erased
+  and written through the partition API. The staging area is its last 2 MB
+  where the slot is 6 MB or more (a V4's is 6.4 MB), its last 1 MB in a
+  smaller one. `esp_ota_set_boot_partition` checks the built image once more
+  (structure, checksum, hash) before the slot is set to start.
+- The bootloader the Arduino core ships starts a newly set slot "pending
+  verification" and returns to the other slot if the image restarts before
+  it is marked valid. The core marks it valid by itself unless
+  `verifyRollbackLater()` says to wait, which this firmware does; the mark is
+  set by a confirmation.
+- An image on trial has its trial ended whatever the settings say: with
+  updates turned off, or no updater listed, nobody can confirm it and it is
+  given up when the default trial is over.
+- Building an image takes a 64 KiB dictionary and about 30 KB more for the
+  decompressor, for the minute it lasts. On a board with PSRAM the core puts
+  allocations of that size there.
+- Telemetry carries the sequence number of the firmware running
+  (`rtnode_firmware_sequence`) and the update state (`rtnode_update_state`).
+- **Flashing over USB afterwards.** A node that was updated may be running
+  from its second app slot. The flashers' update mode (`flash.py`, the web
+  flasher) therefore writes, beside the app in the first slot, the record
+  that makes the first slot start; settings are kept.
 
 ## Taking the messages
 
@@ -378,6 +468,26 @@ restarts a node six times in five minutes; `announce_rate_target` and
   are an hour apart again. Do not start an image a sixth time in a row; find
   out why it goes back.
 
+## On a board for the first time
+
+Nothing here has run on a board. What the emulator and the host tests cannot
+show, and what to look at on a bench board with USB at hand before any node
+that is hard to reach gets this:
+
+| Not shown without a board | What to look at |
+|---|---|
+| The bootloader's way back on the real chip | Start an update and pull the power during the trial: the old firmware must run again, and `rtnode_update.py status` must say that the last update fell back |
+| Flash erases while the radio, WiFi and Bluetooth run: a sector erase stops the processor for tens of milliseconds | During `send` and while the image is built (a minute or so): does the node still route, does a phone on Bluetooth stay connected, does the reset counter stay where it was |
+| Memory under the firmware's real load | `rtnode_heap_min_free_bytes` before and after an update |
+| How long a signature check takes on the board, and so how fast pieces can come over a backbone | The time `send` takes over WiFi; pieces that did not fit the queue are sent again, so it only costs time |
+| Loss on a real LoRa hop, and the airtime the transfer takes | `send` with `--airtime`, against `rtnode_lora_airtime_seconds_total` of the gateway |
+| The battery level below which a flash write is no longer safe | Not known; an image is not started below 3.6 V unless charging |
+
+A first run, on one board: flash the build over USB; set updater and key;
+`info`; make a bundle from that build to a second build of the same source
+with another version number; `send` it through the backbone; `activate`; and
+then the same again with `activate --no-confirm` and the power pulled.
+
 ## Tests
 
 No board is needed for any of these.
@@ -412,3 +522,24 @@ No board is needed for any of these.
   back; an image that restarts on trial, and one nobody confirms, each going
   back to the old image; and a node with LoRa only, updated through a node
   with a backbone. About ten minutes.
+- `tests/qemu/run.sh` runs the update code on **an emulated ESP32-S3**
+  (Espressif's QEMU) with the real bootloader, the V4's partition table and
+  flash mode and 2 MB of PSRAM: a small program with `FwReceiver.h` and
+  `FwEsp32Board.h` as the firmware has them, driven over the UART, updated to
+  a second version of itself and back. Power cut (the emulator killed) four
+  times while receiving and four times in the middle of building the image;
+  an image on trial given up after a power cycle (on a board whose OTA data
+  held nothing yet), after a crash, and when its trial runs out; a confirmed
+  image still there after a power cycle; going back with the manifest alone;
+  a whole image; what the board refuses. Then the whole firmware, started
+  once: without a radio, settings or a network it gets as far as its setup
+  portal, which says the update code's part in the start does no harm. 36
+  checks, about five minutes. The emulator does not show timing, the radio or
+  WiFi.
+- `tests/fuzz/run.sh` fuzzes, with libFuzzer and the sanitizers, what reads
+  bytes from the network before any signature is checked, a manifest's
+  fields under a good signature, and a payload in the image builder.
+- `tests/update_checks.py` checks the two tools without Reticulum: bundles
+  made, read back and changed in any byte; the release key's file; a status
+  and an info read from bytes; the time a message is on air; and the
+  updater's way through a transfer with pieces lost.
