@@ -543,7 +543,10 @@ No board is needed for any of these.
   WiFi.
 - `tests/fuzz/run.sh` fuzzes, with libFuzzer and the sanitizers, what reads
   bytes from the network before any signature is checked, a manifest's
-  fields under a good signature, and a payload in the image builder.
+  fields under a good signature, and a payload in the image builder. A run
+  of fifteen minutes each on 2026-11-29 (190 million, 18 million and 5.5
+  million inputs) found no fault. That is a short run, not the day the plan
+  asks for.
 - `tests/update_checks.py` checks the two tools without Reticulum: bundles
   made, read back and changed in any byte; the release key's file; a status
   and an info read from bytes; the time a message is on air; and the
