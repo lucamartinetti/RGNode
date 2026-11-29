@@ -68,6 +68,7 @@ PATH_REQUEST_EVERY = 15         # seconds between requests for a node's announce
 ANSWER_WAIT = 15                # seconds to wait for an answer before asking again
 ASK_AGAIN_AFTER = (30, 60, 120, 300, 600, 1800)   # then every 1800
 BACKBONE_GAP = 0.05             # seconds between messages where airtime is no matter
+SLOWEST_BACKBONE_GAP = 1.0      # how far the updater slows down by itself when pieces get lost
 
 
 class UpdateError(Exception):
@@ -211,6 +212,14 @@ class Updater:
             time.sleep(0.2)
         return RNS.Destination(RNS.Identity.recall(address), RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
 
+    def slow_down(self, progress):
+        """Pieces of a block just sent did not arrive. Where the gap is not set by airtime, the
+        likeliest reason is a node that checks signatures more slowly than the pieces come (its
+        queue holds eight): twice the gap, up to a second."""
+        if self.gap < SLOWEST_BACKBONE_GAP:
+            self.gap = min(SLOWEST_BACKBONE_GAP, max(self.gap * 2, BACKBONE_GAP))
+            progress("pieces were lost on the way; slower now, one message every %.2f s" % self.gap)
+
     def refresh_path(self, address):
         if time.time() - self.path_asked.get(address, 0) >= PATH_REQUEST_EVERY:
             self.path_asked[address] = time.time()
@@ -311,6 +320,7 @@ class Updater:
         status = self.status(address)
         offers = 0
         waited = 0
+        sent_block = None      # the block sent last: asked for again, some of it was lost
         while True:
             ours = status.update_id == bundle.update_id
             if status.state in (TRIAL, RESTARTING):
@@ -338,6 +348,9 @@ class Updater:
             waited = 0
             # Receiving: the pieces the node misses of the first block it misses.
             block = status.progress
+            if block == sent_block:
+                self.slow_down(progress)
+            sent_block = block
             if block >= blocks:
                 status = self.status(address)
                 continue

@@ -64,6 +64,10 @@ class TestUpdater(rtnode_update.Updater):
     lose = 0.0
     lost = 0
 
+    def slow_down(self, progress):
+        # The pieces lost here are lost on purpose, not by a node that cannot keep up.
+        pass
+
     def send(self, node, data):
         if data[0] & 0x7F == rtnode_update.DATA and random.random() < self.lose:
             self.sent += 1

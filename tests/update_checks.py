@@ -223,6 +223,11 @@ def updater_for(node):
     pending = []
     updater._node = lambda address, timeout: "node"
     updater.refresh_path = lambda address: None
+    updater.slowed = 0
+
+    def slow_down(progress):
+        updater.slowed += 1
+    updater.slow_down = slow_down
 
     def send(_, data):
         updater.sent += 1
@@ -240,7 +245,7 @@ def transfer_checks(delta):
     node = Node(delta)
     updater = updater_for(node)
     status = updater.send_bundle(b"n" * 16, delta)
-    check("a transfer ends with the node ready", status.state == update.READY and len(node.stored) == delta.blocks)
+    check("a transfer ends with the node ready", status.state == update.READY and len(node.stored) == delta.blocks and updater.slowed == 0)
     check("and takes a piece a message, an offer and one status request", updater.sent == pieces + offers + 1 and node.pieces_seen == pieces,
           "%d messages for %d pieces and %d parts of the manifest" % (updater.sent, pieces, offers))
 
@@ -250,6 +255,17 @@ def transfer_checks(delta):
     status = updater.send_bundle(b"n" * 16, delta)
     check("pieces lost on the way are sent again, and only those", status.state == update.READY and node.pieces_seen == pieces + len(lost),
           "%d pieces sent for %d" % (node.pieces_seen, pieces))
+    check("and the updater slows down for each block it had to send again", updater.slowed == 3, "%d times" % updater.slowed)
+
+    plain = update.Updater.__new__(update.Updater)
+    plain.gap = update.BACKBONE_GAP
+    said = []
+    for _ in range(8):
+        update.Updater.slow_down(plain, said.append)
+    check("slowing down doubles the gap, up to a second", plain.gap == update.SLOWEST_BACKBONE_GAP and len(said) == 5, "%s, said %d times" % (plain.gap, len(said)))
+    plain.gap = 14.0
+    update.Updater.slow_down(plain, said.append)
+    check("a gap set by airtime is left alone", plain.gap == 14.0)
 
     # A node that has part of it already: the updater goes on from there.
     node = Node(delta)

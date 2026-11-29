@@ -436,6 +436,9 @@ is, so every command can be interrupted and run again.
   percentage: the tool works out how long a full message is on air on an
   RNode with those settings and waits accordingly. That is the airtime of the
   last hop; the gateway that relays onto LoRa is the transmitter it keeps to.
+  Without `--airtime`, when pieces of a block did not arrive the updater
+  doubles the gap, up to a second: a node that checks signatures more slowly
+  than the pieces come holds eight in its queue and drops the rest.
 - **No answer.** After 15 seconds, or three gaps, the updater asks for a
   status; then again after 30 seconds, 1, 2, 5, 10 and 30 minutes, and every
   30 minutes for `--patience` (6 hours by default).
