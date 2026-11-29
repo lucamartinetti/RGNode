@@ -227,13 +227,15 @@ static void test_commands() {
     check(read_command(status_request, 1, command) && command.kind == STATUS_REQUEST, "a status request");
     const uint8_t info_request[] = { INFO_REQUEST };
     check(read_command(info_request, 1, command) && command.kind == INFO_REQUEST, "an info request");
-    const uint8_t activate[] = { ACTIVATE, 1, 2, 3, 4, 0x01, 0x68 };
+    const uint8_t activate[] = { ACTIVATE, 1, 2, 3, 4, 0x01, 0x68, 0xDE, 0xAD, 0xBE, 0xEF };
     check(read_command(activate, sizeof(activate), command) && command.kind == ACTIVATE &&
-          command.trial_minutes == 360 && command.update_id[3] == 4, "an activation");
+          command.trial_minutes == 360 && command.update_id[3] == 4 && command.ticket == 0xDEADBEEF, "an activation");
     check(!read_command(activate, sizeof(activate) - 1, command), "an activation cut short");
-    const uint8_t confirm[] = { CONFIRM, 1, 2, 3, 4 };
-    check(read_command(confirm, sizeof(confirm), command) && command.kind == CONFIRM && command.update_id[0] == 1, "a confirmation");
-    const uint8_t cancel[] = { CANCEL, 1, 2, 3, 4, 5 };
+    check(!read_command(activate, sizeof(activate) - TICKET_LENGTH, command), "an activation without a ticket");
+    const uint8_t confirm[] = { CONFIRM, 1, 2, 3, 4, 0, 0, 1, 2 };
+    check(read_command(confirm, sizeof(confirm), command) && command.kind == CONFIRM && command.update_id[0] == 1 && command.ticket == 0x102,
+          "a confirmation");
+    const uint8_t cancel[] = { CANCEL, 1, 2, 3, 4, 9, 9, 9, 9, 5 };
     check(!read_command(cancel, sizeof(cancel), command), "a cancellation a byte too long");
     check(read_command(cancel, sizeof(cancel) - 1, command) && command.kind == CANCEL, "a cancellation");
     const uint8_t long_request[] = { STATUS_REQUEST, 0 };
@@ -254,15 +256,14 @@ static void test_status_and_info() {
     status.sequence = 0x01020304;
     memcpy(status.update_id, FWV_DELTA_UPDATE_ID, UPDATE_ID_LENGTH);
     status.progress = 0x0506;
-    status.block = 0x0708;
     status.pieces = 0x8001;
-    status.battery_mv = 3987;
+    status.ticket = 0x0A0B0C0D;
     uint8_t out[STATUS_LENGTH];
     write_status(status, out);
     const uint8_t expected[STATUS_LENGTH] = {
         0x10, 3, 9, 0x05, 1, 2, 3, 4,
         FWV_DELTA_UPDATE_ID[0], FWV_DELTA_UPDATE_ID[1], FWV_DELTA_UPDATE_ID[2], FWV_DELTA_UPDATE_ID[3],
-        5, 6, 7, 8, 0x80, 0x01, 0x0F, 0x93,
+        5, 6, 0x80, 0x01, 0x0A, 0x0B, 0x0C, 0x0D,
     };
     check(memcmp(out, expected, STATUS_LENGTH) == 0, "a status, byte for byte");
 

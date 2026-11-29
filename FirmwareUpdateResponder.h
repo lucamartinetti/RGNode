@@ -45,6 +45,11 @@ static const uint8_t UPDATERS = 2;     // addresses that may send an update
 // backbone they come faster than they are checked, and what does not fit is
 // simply asked for again.
 static const uint8_t QUEUE    = 8;
+// Answers to one updater: a few at once, then two a second. A recorded
+// message sent again and again gets no more than that; an updater asks for
+// one status a block.
+static const double  REPLY_BURST        = 8;
+static const double  REPLIES_PER_SECOND = 2;
 
 struct Settings {
     const char* name;                    // the address's display name, if this sets the address up
@@ -56,8 +61,8 @@ struct Settings {
 
 struct Updater {
     lxmf_endpoint::Peer peer;
-    double newest_answered = 0;          // the time in the newest message answered
-    bool   answered = false;
+    double replies_left = REPLY_BURST;   // answers it may have now
+    double replies_counted_at = 0;
 };
 
 struct Waiting {
@@ -97,6 +102,7 @@ struct State {
     uint32_t taken = 0;                  // messages acted on
     uint32_t dropped = 0;                // messages of an updater's that were not
     uint32_t replies = 0;
+    uint32_t held_back = 0;              // answers not sent: too many too fast
 };
 
 static State* state = nullptr;
@@ -214,7 +220,7 @@ static void verify() {
     if (kind == FwBundle::OFFER) {
         FwBundle::Offer offer;
         if (!FwBundle::read_offer(data, length, offer)) { drop("an offer that is not well formed"); done(); return; }
-        answer = state->receiver.on_offer(offer, message.timestamp);
+        answer = state->receiver.on_offer(offer);
         state->prove = true;
     }
     else if (kind == FwBundle::DATA) {
@@ -225,22 +231,25 @@ static void verify() {
     else {
         FwBundle::Command command;
         if (!FwBundle::read_command(data, length, command)) { drop("not a command"); done(); return; }
-        answer = state->receiver.on_command(command, message.timestamp);
+        answer = state->receiver.on_command(command);
         state->prove = true;
         if (command.kind == FwBundle::INFO_REQUEST) { state->reply_info = true; }
     }
     state->reply_status = answer;
 
-    // An answer goes only to a message newer than the last one answered: a
-    // recorded message sent again changes nothing and costs no airtime. The
-    // node keeps that time in memory, so after a restart it answers one.
+    // Which commands count is the tickets' business (FwReceiver.h); the
+    // message's time plays no part. What answers cost is held down here.
     if (state->reply_status || state->reply_info) {
-        if (updater.answered && message.timestamp <= updater.newest_answered) {
+        const double now = RNS::Utilities::OS::time();
+        updater.replies_left += (now - updater.replies_counted_at) * REPLIES_PER_SECOND;
+        if (updater.replies_left > REPLY_BURST) { updater.replies_left = REPLY_BURST; }
+        updater.replies_counted_at = now;
+        if (updater.replies_left < 1) {
             state->reply_status = false;
             state->reply_info = false;
+            state->held_back++;
         } else {
-            updater.answered = true;
-            updater.newest_answered = message.timestamp;
+            updater.replies_left -= 1;
         }
     }
     state->step = state->prove ? Step::Prove : (state->reply_status || state->reply_info) ? Step::Reply : Step::Idle;

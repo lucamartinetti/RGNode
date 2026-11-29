@@ -174,6 +174,7 @@ struct Board : FwUpdate::Platform {
     bool save(const Saved& in) override { if (dead || !save_works) { return false; } saved = in; return true; }
     uint16_t battery_mv() override { return battery; }
     bool charging() override { return charging_now; }
+    uint32_t random32() override { return next_random(); }
 
     // What the bootloader does at a start: the slot chosen, or, when the image
     // on trial restarts without having been confirmed, the other one.
@@ -194,8 +195,6 @@ struct Board : FwUpdate::Platform {
 };
 
 static uint8_t KEYS[FwUpdate::RELEASE_KEYS][PUBLIC_KEY_LENGTH];
-static double clock_now = 1000.0;                // the updater's clock, in its messages
-static double next_time() { return clock_now += 1.0; }
 
 struct Node {
     Board& board;
@@ -215,6 +214,11 @@ struct Node {
         run(State::Building);
     }
     Status status() { Status s; receiver->status(s); return s; }
+    // The ticket in the node's status now: what an updater's next command carries.
+    uint32_t ticket() { return status().ticket; }
+    bool command(Command c) { c.ticket = ticket(); return receiver->on_command(c); }
+    bool command_with(Command c, uint32_t ticket) { c.ticket = ticket; return receiver->on_command(c); }
+    bool offer_part(Offer o) { o.ticket = ticket(); return receiver->on_offer(o); }
 };
 
 // An updater's side of it, as the node is to be driven.
@@ -232,8 +236,10 @@ struct Sender {
     }
     uint32_t blocks() const { return blocks_of((uint32_t)payload_length); }
 
-    bool offer(Node& node, bool settle = true) {
+    // With `recorded`, every part carries that ticket: an offer recorded earlier, sent again.
+    bool offer(Node& node, bool settle = true, const uint32_t* recorded = nullptr) {
         bool answered = false;
+        const uint32_t ticket = recorded != nullptr ? *recorded : node.ticket();
         for (size_t at = 0; at < manifest_length; at += PIECE_SIZE) {
             Offer o;
             memcpy(o.update_id, id, UPDATE_ID_LENGTH);
@@ -241,7 +247,8 @@ struct Sender {
             o.offset = (uint16_t)at;
             o.bytes = manifest + at;
             o.length = std::min(PIECE_SIZE, manifest_length - at);
-            answered = node.receiver->on_offer(o, next_time());
+            o.ticket = ticket;
+            answered = node.receiver->on_offer(o);
         }
         if (settle) { node.run(State::Checking); }
         return answered;
@@ -308,28 +315,28 @@ static void test_whole_update() {
     first.offset = 0;
     first.bytes = sender.manifest;
     first.length = 100;
-    check(!node.receiver->on_offer(first, next_time()), "a part of an offer that is not the last is not answered");
+    check(!node.offer_part(first), "a part of an offer that is not the last is not answered");
     Status status = node.status();
     check(status.state == State::Offered && status.progress == 100 && memcmp(status.update_id, sender.id, 4) == 0, "an offer in parts: how much is held");
-    check(!node.receiver->on_offer(first, next_time()), "a part come again is not answered");
+    check(!node.offer_part(first), "a part come again is not answered");
     Offer gap = first;
     gap.offset = 200;
     gap.bytes = sender.manifest + 200;
     gap.length = sender.manifest_length - 200;
-    check(node.receiver->on_offer(gap, next_time()) && node.status().progress == 100, "a part after a gap is answered and not taken");
+    check(node.offer_part(gap) && node.status().progress == 100, "a part after a gap is answered and not taken");
     Offer rest = first;
     rest.offset = 100;
     rest.bytes = sender.manifest + 100;
     rest.length = sender.manifest_length - 100;
-    check(node.receiver->on_offer(rest, next_time()), "the last part is answered");
+    check(node.offer_part(rest), "the last part is answered");
     check(node.status().state == State::Checking, "then the manifest is checked");
-    check(node.receiver->on_offer(first, next_time()) && node.status().state == State::Checking, "offered again meanwhile: still checking");
+    check(node.offer_part(first) && node.status().state == State::Checking, "offered again meanwhile: still checking");
     const long writes_before = board.writes;
     node.receiver->loop(node.now);
     check(board.writes == writes_before, "nothing is written before the base image is checked");
     node.run(State::Checking);
     status = node.status();
-    check(status.state == State::Receiving && status.reason == Reason::None && status.progress == 0 && status.block == NO_BLOCK, "then the node waits for blocks");
+    check(status.state == State::Receiving && status.reason == Reason::None && status.progress == 0 && status.pieces == 0, "then the node waits for blocks");
 
     // Pieces.
     Data d = sender.piece(0, 3);
@@ -337,7 +344,7 @@ static void test_whole_update() {
     check(!node.receiver->on_data(d), "a piece without the report flag is not answered");
     check(!node.receiver->wants(d), "a piece held is not wanted again");
     status = node.status();
-    check(status.block == 0 && status.pieces == 0x0008, "the block in hand and its pieces");
+    check(status.progress == 0 && status.pieces == 0x0008, "the pieces held of the first block missing");
     Data wrong = d;
     wrong.update_id[0] ^= 1;
     check(!node.receiver->wants(wrong), "a piece of another update is not wanted");
@@ -356,7 +363,7 @@ static void test_whole_update() {
 
     sender.send_block(node, 0);
     status = node.status();
-    check(status.progress == 1 && status.block == NO_BLOCK && status.pieces == 0, "a whole block is stored");
+    check(status.progress == 1 && status.pieces == 0, "a whole block is stored");
     check(!node.receiver->wants(sender.piece(0, 0)), "a piece of a stored block is not wanted");
     check(node.receiver->stored_share() == 10000 / 3, "a third of the payload is stored");
     sender.send_all(node);
@@ -368,7 +375,7 @@ static void test_whole_update() {
     check(holds(board.unused(), NEW), "and is the new image, byte for byte");
 
     // Starting it.
-    check(node.receiver->on_command(sender.command(ACTIVATE, 30), next_time()), "an activation is answered");
+    check(node.command(sender.command(ACTIVATE, 30)), "an activation is answered");
     check(node.status().state == State::Restarting && board.restarts == 0, "the node says it restarts, and has not yet");
     check(!board.started_wrong_image, "the slot started holds the image the manifest names");
     node.receiver->loop(node.now + 4);
@@ -383,11 +390,11 @@ static void test_whole_update() {
     node.receiver->loop(node.now);
     status = node.status();
     check((status.flags & FLAG_SELF_TEST) && status.sequence == 7 && memcmp(status.update_id, sender.id, 4) == 0, "its self-test passed; it says what it is");
-    check(node.receiver->on_offer(Offer{{0}, 10, 0, sender.manifest, 10}, next_time()) && node.status().reason == Reason::Busy, "on trial it takes no offer");
+    check(node.offer_part(Offer{{0}, 10, 0, 0, sender.manifest, 10}) && node.status().reason == Reason::Busy, "on trial it takes no offer");
     Command other = sender.command(CONFIRM);
     other.update_id[0] ^= 1;
-    check(node.receiver->on_command(other, next_time()) && board.confirms == 0, "a confirmation of another update is not one");
-    check(node.receiver->on_command(sender.command(CONFIRM), next_time()), "a confirmation is answered");
+    check(node.command(other) && board.confirms == 0, "a confirmation of another update is not one");
+    check(node.command(sender.command(CONFIRM)), "a confirmation is answered");
     check(board.confirms == 1 && !board.trial, "the image is kept");
     status = node.status();
     check(status.state == State::Idle && status.sequence == 7 && !(status.flags & FLAG_FELL_BACK), "the node is idle on the new sequence number");
@@ -408,7 +415,7 @@ static void test_whole_update() {
     second.send_all(node);
     node.run(State::Building);
     check(node.status().state == State::Ready && holds(board.unused(), SMALL), "and built");
-    check(node.receiver->on_command(second.command(ACTIVATE), next_time()) && board.saved.trial_minutes == FwUpdate::TRIAL_MINUTES_DEFAULT, "a trial of the default length");
+    check(node.command(second.command(ACTIVATE)) && board.saved.trial_minutes == FwUpdate::TRIAL_MINUTES_DEFAULT, "a trial of the default length");
     check(!board.started_wrong_image, "again the right image");
 }
 
@@ -430,7 +437,7 @@ static void test_lossy_transfer() {
         // way, in any order, with pieces of other blocks and repeats between.
         std::vector<uint8_t> missing;
         for (uint8_t i = 0; i < sender.pieces(block); i++) {
-            if (status.block != block || !(status.pieces & (1U << i))) { missing.push_back(i); }
+            if (!(status.pieces & (1U << i))) { missing.push_back(i); }
         }
         for (size_t i = missing.size(); i > 1; i--) { std::swap(missing[i - 1], missing[next_random() % i]); }
         for (uint8_t index : missing) {
@@ -464,7 +471,7 @@ static void test_damaged_piece() {
         node.receiver->on_data(d);
     }
     Status status = node.status();
-    check(status.state == State::Receiving && status.reason == Reason::BlockMismatch && status.progress == 0 && status.block == NO_BLOCK,
+    check(status.state == State::Receiving && status.reason == Reason::BlockMismatch && status.progress == 0 && status.pieces == 0,
           "a block with a damaged piece is not stored, and the status says so");
     const uint32_t at = SLOT_SIZE - STAGING_SIZE + MANIFEST_AREA;
     check(board.unused()[at] == 0xFF, "nothing of it was written");
@@ -511,7 +518,7 @@ static void test_payload_is_exact() {
         sender.send_all(node);
         node.run(State::Building);
         check(node.status().state == State::Failed && node.status().reason == Reason::BuildFailed, std::string(c.what) + ": the image is not built");
-        node.receiver->on_command(sender.command(ACTIVATE), next_time());
+        node.command(sender.command(ACTIVATE));
         check(board.restarts == 0 && !board.saved.activated, std::string(c.what) + ": and nothing is started");
     }
 }
@@ -534,7 +541,7 @@ static void test_restart_in_transfer() {
     check(!node.receiver->wants(sender.piece(1, 9)), "and takes no pieces meanwhile");
     node.run(State::Checking);
     Status status = node.status();
-    check(status.state == State::Receiving && status.progress == 1 && status.block == NO_BLOCK && memcmp(status.update_id, sender.id, 4) == 0,
+    check(status.state == State::Receiving && status.progress == 1 && status.pieces == 0 && memcmp(status.update_id, sender.id, 4) == 0,
           "the stored block is there, the pieces in memory are not");
     check(sender.offer(node) && node.status().progress == 1, "the same offer again changes nothing");
     sender.send_all(node);
@@ -615,7 +622,7 @@ static void test_flash_decay() {
     sender.send_block(other, 2);
     other.run(State::Building);
     check(other.status().state == State::Failed && other.status().reason == Reason::BuildFailed, "a payload gone bad does not build");
-    check(other.receiver->on_command(sender.command(ACTIVATE), next_time()) && other.status().reason == Reason::NotReady && second.restarts == 0,
+    check(other.command(sender.command(ACTIVATE)) && other.status().reason == Reason::NotReady && second.restarts == 0,
           "and is not started");
     other.start();
     other.settle();
@@ -642,7 +649,7 @@ static void test_image_already_there() {
     node.start();
     node.settle();
     check(node.status().state == State::Ready, "after a restart it is ready still");
-    check(node.receiver->on_command(sender.command(ACTIVATE), next_time()) && node.status().state == State::Restarting && !board.started_wrong_image,
+    check(node.command(sender.command(ACTIVATE)) && node.status().state == State::Restarting && !board.started_wrong_image,
           "and it can be started");
 }
 
@@ -651,7 +658,6 @@ static void test_saved_record() {
     Saved saved;
     memset(&saved, 0, sizeof(saved));
     saved.floor = 0x01020304;
-    saved.command_time = 1764268800.25;
     saved.activated = 1;
     saved.activated_slot = 1;
     saved.activated_sequence = 0x0A0B0C0D;
@@ -663,18 +669,18 @@ static void test_saved_record() {
     uint8_t bytes[FwUpdate::SAVED_LENGTH];
     FwUpdate::pack_saved(saved, bytes);
     const uint8_t expected[FwUpdate::SAVED_LENGTH] = {
-        1, 0x01, 0x02, 0x03, 0x04, 0x41, 0xda, 0x4a, 0x26, 0xc0, 0x10, 0x00, 0x00, 1, 1, 0x0A, 0x0B, 0x0C, 0x0D,
+        2, 0x01, 0x02, 0x03, 0x04, 1, 1, 0x0A, 0x0B, 0x0C, 0x0D,
         0xAA, 0xBB, 0xCC, 0xDD, 0x01, 0x68, 0x00, 0x03, 1,
     };
     check(memcmp(bytes, expected, sizeof(expected)) == 0, "the saved record, byte for byte: a later firmware reads what an earlier one wrote");
     Saved back;
     check(FwUpdate::unpack_saved(bytes, sizeof(bytes), back), "a saved record is read back");
-    check(back.floor == saved.floor && back.command_time == saved.command_time && back.activated == 1 && back.activated_slot == 1 &&
+    check(back.floor == saved.floor && back.activated == 1 && back.activated_slot == 1 &&
           back.activated_sequence == saved.activated_sequence && memcmp(back.activated_id, id, 4) == 0 &&
           back.trial_minutes == 360 && back.fallbacks == 3 && back.fell_back == 1, "with every value");
-    bytes[0] = 2;
-    check(!FwUpdate::unpack_saved(bytes, sizeof(bytes), back) && back.floor == 0, "a record of another version is not read");
     bytes[0] = 1;
+    check(!FwUpdate::unpack_saved(bytes, sizeof(bytes), back) && back.floor == 0, "a record of another version is not read");
+    bytes[0] = 2;
     check(!FwUpdate::unpack_saved(bytes, sizeof(bytes) - 1, back) && !FwUpdate::unpack_saved(nullptr, 0, back), "nor one of another length, nor none");
 }
 
@@ -748,25 +754,31 @@ static void test_refusals() {
         unknown.offset = 256;
         unknown.bytes = sender.manifest;
         unknown.length = 44;
-        check(node.receiver->on_offer(unknown, next_time()) && node.status().reason == Reason::UnknownUpdate, "the middle of an offer never begun");
+        check(node.offer_part(unknown) && node.status().reason == Reason::UnknownUpdate, "the middle of an offer never begun");
     }
     {
         // A recorded offer sent again later is not taken.
         Board board;
         board.install(BASE);
         Node node(board);
-        const double before = clock_now;
+        const uint32_t recorded = node.ticket();
         sender.offer(node);
         check(node.status().state == State::Receiving, "an offer");
-        check(node.receiver->on_command(sender.command(CANCEL), next_time()) && node.status().state == State::Idle, "cancelled");
-        const double after = clock_now;
-        clock_now = before;
-        check(!sender.offer(node) && node.status().state == State::Idle, "the recorded offer, played back, is ignored");
-        clock_now = after;
+        check(node.command(sender.command(CANCEL)) && node.status().state == State::Idle, "cancelled");
+        Offer first;
+        memcpy(first.update_id, sender.id, UPDATE_ID_LENGTH);
+        first.total = (uint16_t)sender.manifest_length;
+        first.offset = 0;
+        first.ticket = recorded;
+        first.bytes = sender.manifest;
+        first.length = PIECE_SIZE;
+        check(node.receiver->on_offer(first) && node.status().state == State::Idle && node.status().reason == Reason::OldTicket,
+              "the recorded offer, played back, is not taken, and the answer says why");
+        sender.offer(node, true, &recorded);
+        check(node.status().state == State::Idle, "nor all of it");
         node.start();
-        clock_now = before;
-        check(!sender.offer(node) && node.status().state == State::Idle, "also after a restart");
-        clock_now = after;
+        sender.offer(node, true, &recorded);
+        check(node.status().state == State::Idle, "also after a restart");
         check(sender.offer(node) && node.status().state == State::Receiving, "a new offer of the same update is taken");
     }
     {
@@ -780,7 +792,7 @@ static void test_refusals() {
         lying.send_all(node);
         node.run(State::Building);
         check(node.status().state == State::Failed && node.status().reason == Reason::BuildFailed, "an image that is not the one the manifest names is not ready");
-        node.receiver->on_command(lying.command(ACTIVATE), next_time());
+        node.command(lying.command(ACTIVATE));
         check(board.restarts == 0 && !board.saved.activated, "and cannot be started");
         node.start();
         node.settle();
@@ -826,33 +838,32 @@ static void test_activation() {
         board.install(BASE);
         Node node(board);
         sender.offer(node);
-        check(node.receiver->on_command(sender.command(ACTIVATE), next_time()) && node.status().reason == Reason::NotReady, "an update not yet ready is not started");
+        check(node.command(sender.command(ACTIVATE)) && node.status().reason == Reason::NotReady, "an update not yet ready is not started");
         Command other = sender.command(ACTIVATE);
         other.update_id[3] ^= 1;
-        check(node.receiver->on_command(other, next_time()) && node.status().reason == Reason::UnknownUpdate, "nor one the node does not have");
+        check(node.command(other) && node.status().reason == Reason::UnknownUpdate, "nor one the node does not have");
         check(board.restarts == 0 && !board.saved.activated && node.status().state == State::Receiving, "and the transfer goes on");
     }
     {
         Board board;
         Node node = ready_node(board, sender);
         board.battery = 3400;
-        check(node.receiver->on_command(sender.command(ACTIVATE), next_time()) && node.status().reason == Reason::BatteryLow && node.status().state == State::Ready,
+        check(node.command(sender.command(ACTIVATE)) && node.status().reason == Reason::BatteryLow && node.status().state == State::Ready,
               "on a low battery the image is not started");
-        check(node.status().battery_mv == 3400, "the status carries the battery's voltage");
         board.charging_now = true;
-        const double recorded = next_time();
-        check(node.receiver->on_command(sender.command(ACTIVATE, 2), recorded) && node.status().state == State::Restarting, "charging, it is");
+        check(node.command(sender.command(ACTIVATE, 2)) && node.status().state == State::Restarting, "charging, it is");
         check(board.saved.trial_minutes == FwUpdate::TRIAL_MINUTES_MIN, "a trial is never shorter than the shortest");
         check((node.status().flags & FLAG_CHARGING) != 0, "the status says the node is charging");
-        check(node.receiver->on_command(sender.command(ACTIVATE), next_time()) && node.status().reason == Reason::Busy, "a second activation while it restarts");
+        check(node.command(sender.command(ACTIVATE)) && node.status().reason == Reason::Busy, "a second activation while it restarts");
     }
     {
         Board board;
         Node node = ready_node(board, sender);
-        const double recorded = next_time();
+        const uint32_t recorded = node.ticket();
         Command cancel = sender.command(CANCEL);
-        check(node.receiver->on_command(cancel, next_time()) && node.status().state == State::Idle, "an update that is ready, cancelled");
-        check(!node.receiver->on_command(sender.command(ACTIVATE), recorded), "an activation recorded before, played back, is ignored");
+        check(node.command(cancel) && node.status().state == State::Idle, "an update that is ready, cancelled");
+        check(node.command_with(sender.command(ACTIVATE), recorded) && node.status().reason == Reason::OldTicket && node.status().state == State::Idle,
+              "an activation with the ticket the cancellation used is not taken");
         node.start();
         node.settle();
         check(node.status().state == State::Idle, "a cancelled update is not back after a restart");
@@ -861,15 +872,15 @@ static void test_activation() {
         // The blocks are still in flash: the offer alone brings the update back.
         node.run(State::Building);
         check(node.status().state == State::Ready, "offered again, a cancelled update is ready from the blocks still stored");
-        check(!node.receiver->on_command(sender.command(ACTIVATE, 60000), recorded), "the old activation is still ignored");
-        check(node.receiver->on_command(sender.command(ACTIVATE, 60000), next_time()) && board.saved.trial_minutes == FwUpdate::TRIAL_MINUTES_MAX,
+        check(node.command_with(sender.command(ACTIVATE, 60000), recorded) && node.status().state == State::Ready, "the old ticket is still not taken");
+        check(node.command(sender.command(ACTIVATE, 60000)) && board.saved.trial_minutes == FwUpdate::TRIAL_MINUTES_MAX,
               "a trial is never longer than the longest");
     }
     {
         Board board;
         Node node = ready_node(board, sender);
         board.save_works = false;
-        check(node.receiver->on_command(sender.command(ACTIVATE), next_time()) && node.status().reason == Reason::Storage && node.status().state == State::Ready,
+        check(node.command(sender.command(ACTIVATE)) && node.status().reason == Reason::Storage && node.status().state == State::Ready,
               "without a record of it, nothing is started");
         check(board.next_slot == board.running, "the boot slot is unchanged");
     }
@@ -881,7 +892,7 @@ static void test_trial_ends() {
     {
         Board board;
         Node node = ready_node(board, sender);
-        node.receiver->on_command(sender.command(ACTIVATE, 10), next_time());
+        node.command(sender.command(ACTIVATE, 10));
         node.receiver->loop(node.now + 5);
         board.reboot((uint32_t)NEW.size());
         node.now = 50;                                  // a new start: the node's clock begins again
@@ -897,19 +908,19 @@ static void test_trial_ends() {
         check((status.flags & FLAG_FELL_BACK) && status.sequence == 0 && node.receiver->fallbacks() == 1, "the node says its last update fell back");
         node.settle();
         check(node.status().state == State::Ready, "the update is still ready: a second try needs no second transfer");
-        check(node.receiver->on_command(sender.command(ACTIVATE), next_time()) && !board.started_wrong_image, "and can be started again");
+        check(node.command(sender.command(ACTIVATE)) && !board.started_wrong_image, "and can be started again");
         node.receiver->loop(node.now + 5);
         board.reboot((uint32_t)NEW.size());
         node.start();
         node.receiver->loop(node.now);
-        check(node.receiver->on_command(sender.command(CONFIRM), next_time()) && node.status().sequence == 7, "this time it is confirmed");
+        check(node.command(sender.command(CONFIRM)) && node.status().sequence == 7, "this time it is confirmed");
         check(!(node.status().flags & FLAG_FELL_BACK) && node.receiver->fallbacks() == 1, "the flag is gone, the count stays");
     }
     // The new image restarts before it is confirmed (a crash, a watchdog).
     {
         Board board;
         Node node = ready_node(board, sender);
-        node.receiver->on_command(sender.command(ACTIVATE), next_time());
+        node.command(sender.command(ACTIVATE));
         node.receiver->loop(node.now + 5);
         board.reboot((uint32_t)NEW.size());
         node.start();
@@ -922,11 +933,11 @@ static void test_trial_ends() {
     {
         Board board;
         Node node = ready_node(board, sender);
-        node.receiver->on_command(sender.command(ACTIVATE), next_time());
+        node.command(sender.command(ACTIVATE));
         node.receiver->loop(node.now + 5);
         board.reboot((uint32_t)NEW.size());
         node.start();
-        check(node.receiver->on_command(sender.command(CANCEL), next_time()) && board.fall_backs == 0, "a cancellation on trial is answered first");
+        check(node.command(sender.command(CANCEL)) && board.fall_backs == 0, "a cancellation on trial is answered first");
         node.receiver->loop(node.now + 5);
         check(board.fall_backs == 1, "then the node goes back");
     }
@@ -934,13 +945,13 @@ static void test_trial_ends() {
     {
         Board board;
         Node node = ready_node(board, sender);
-        node.receiver->on_command(sender.command(ACTIVATE), next_time());
+        node.command(sender.command(ACTIVATE));
         node.receiver->loop(node.now + 5);
         board.reboot((uint32_t)NEW.size());
         node.start();
         node.receiver->loop(node.now);
         board.save_works = false;
-        node.receiver->on_command(sender.command(CONFIRM), next_time());
+        node.command(sender.command(CONFIRM));
         check(board.confirms == 1 && board.saved.activated, "confirmed, and the record not written");
         board.save_works = true;
         board.reboot((uint32_t)NEW.size());
@@ -951,14 +962,14 @@ static void test_trial_ends() {
     {
         Board board;
         Node node = ready_node(board, sender);
-        node.receiver->on_command(sender.command(ACTIVATE), next_time());
+        node.command(sender.command(ACTIVATE));
         node.receiver->loop(node.now + 5);
         board.reboot((uint32_t)NEW.size());
         board.flash_broken = true;
         node.start();
         node.receiver->loop(node.now);
         check(!(node.status().flags & FLAG_SELF_TEST), "a node whose flash does not take writes fails its self-test");
-        check(node.receiver->on_command(sender.command(CONFIRM), next_time()) && node.status().reason == Reason::SelfTest && board.confirms == 0,
+        check(node.command(sender.command(CONFIRM)) && node.status().reason == Reason::SelfTest && board.confirms == 0,
               "and is not confirmed, so that it goes back");
     }
 }
@@ -979,10 +990,10 @@ static void test_info_and_self_test() {
     Command request;
     memset(&request, 0, sizeof(request));
     request.kind = STATUS_REQUEST;
-    check(node.receiver->on_command(request, 0), "a status request is always answered");
+    check(node.receiver->on_command(request), "a status request is always answered");
     Sender sender = delta();
-    check(node.receiver->on_command(sender.command(CANCEL), next_time()) && node.status().reason == Reason::UnknownUpdate, "a cancellation of nothing");
-    check(node.receiver->on_command(sender.command(CONFIRM), next_time()) && node.status().state == State::Idle && board.confirms == 0, "a confirmation with nothing on trial");
+    check(node.command(sender.command(CANCEL)) && node.status().reason == Reason::UnknownUpdate, "a cancellation of nothing");
+    check(node.command(sender.command(CONFIRM)) && node.status().state == State::Idle && board.confirms == 0, "a confirmation with nothing on trial");
 }
 
 // Anything at all, in any order, with restarts and power cuts between: the
@@ -1010,7 +1021,7 @@ static void test_anything() {
                 break;
             }
             case 5: if (node.receiver->state() == State::Receiving) { good.send_block(node, node.status().progress); } break;
-            case 6: node.receiver->on_command(sender.command((uint8_t)(1 + next_random() % 8), (uint16_t)next_random()), next_time()); break;
+            case 6: node.command(sender.command((uint8_t)(1 + next_random() % 8), (uint16_t)next_random())); break;
             case 7: node.start(); break;
             case 8: board.power_fails_at = next_random() % 30; break;
             case 9:
@@ -1083,7 +1094,7 @@ static int from_files(int argc, char** argv) {
           ", reason " + std::to_string((int)node.status().reason) + ")");
     check(holds(board.unused(), image), "and is the new image, byte for byte");
     check(holds(board.slots[0], base), "the running image is untouched");
-    node.receiver->on_command(sender.command(ACTIVATE), next_time());
+    node.command(sender.command(ACTIVATE));
     check(board.saved.activated && !board.started_wrong_image, "it can be started");
     if (failures == 0) {
         std::printf("ok: %zu bytes of payload in %u blocks and %zu messages; image of %zu bytes built in %d steps, %ld flash writes\n",
@@ -1091,6 +1102,72 @@ static int from_files(int argc, char** argv) {
                     image.size(), steps, board.writes);
     }
     return failures == 0 ? 0 : 1;
+}
+
+// ── Tickets ─────────────────────────────────────────────────────────────────
+static void test_tickets() {
+    Sender sender = delta();
+    {
+        // A command the node refused does not count later, sent again.
+        Board board;
+        board.install(BASE);
+        board.expected_image = NEW;
+        Node node(board);
+        sender.offer(node);
+        const uint32_t early = node.ticket();
+        check(node.command_with(sender.command(ACTIVATE, 10), early) && node.status().reason == Reason::NotReady, "an activation too early is refused");
+        sender.send_all(node);
+        node.run(State::Building);
+        check(node.status().state == State::Ready, "then the update is ready");
+        check(node.command_with(sender.command(ACTIVATE, 10), early) && node.status().state == State::Ready && node.status().reason == Reason::OldTicket,
+              "and the refused activation, sent again, starts nothing");
+    }
+    {
+        // An activation's copy that comes late, after the trial fell back, starts nothing.
+        Board board;
+        Node node = ready_node(board, sender);
+        const uint32_t ticket = node.ticket();
+        check(node.command_with(sender.command(ACTIVATE, 10), ticket) && node.status().state == State::Restarting, "an activation");
+        node.receiver->loop(node.now + 5);
+        board.reboot((uint32_t)NEW.size());
+        node.now = 50;
+        node.start();
+        node.receiver->loop(node.now + 10 * 60);
+        board.reboot((uint32_t)BASE.size());
+        node.start();
+        node.settle();
+        check(board.fall_backs == 1 && node.status().state == State::Ready, "the trial ran out and the update is ready again");
+        check(node.command_with(sender.command(ACTIVATE, 10), ticket) && node.status().state == State::Ready, "the activation's copy, late, starts nothing");
+        check(node.command(sender.command(ACTIVATE, 10)) && node.status().state == State::Restarting, "one with the ticket of now does");
+    }
+    {
+        Board board;
+        Node node = ready_node(board, sender);
+        const uint32_t ticket = node.ticket();
+        node.command_with(sender.command(CANCEL), ticket + 1);
+        check(node.ticket() == ticket && node.status().state == State::Ready, "a wrong ticket changes nothing, the node's ticket neither");
+        node.command(sender.command(STATUS_REQUEST));
+        check(node.ticket() == ticket, "nor does a status request");
+        node.command_with(sender.command(CONFIRM), ticket);
+        check(node.ticket() != ticket && node.status().reason == Reason::None, "a command that carried it uses it up, even one with nothing to do");
+        const uint32_t before_restart = node.ticket();
+        node.start();
+        node.settle();
+        check(node.ticket() != before_restart, "a restart draws a new ticket");
+    }
+    {
+        // A ticket is good for TICKET_LIFE_S once a status gave it out, by the node's clock.
+        Board board;
+        Node node = ready_node(board, sender);
+        node.receiver->loop(node.now);
+        const uint32_t ticket = node.ticket();
+        node.receiver->loop(node.now + FwUpdate::TICKET_LIFE_S - 1);
+        check(node.ticket() == ticket, "a second before the end it is still the ticket");
+        node.receiver->loop(node.now + FwUpdate::TICKET_LIFE_S);
+        check(node.ticket() != ticket, "then a new one is drawn");
+        check(node.command_with(sender.command(ACTIVATE), ticket) && node.status().state == State::Ready && node.status().reason == Reason::OldTicket,
+              "and a command held back that long is not taken");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -1104,6 +1181,7 @@ int main(int argc, char** argv) {
     check(NEW.size() == FWV_DELTA_IMAGE_SIZE && memcmp(hash, FWV_DELTA_IMAGE_HASH, HASH_LENGTH) == 0, "the test's images are the vectors' images");
 
     test_whole_update();
+    test_tickets();
     test_lossy_transfer();
     test_damaged_piece();
     test_flash_that_does_not_store();

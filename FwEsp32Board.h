@@ -27,6 +27,8 @@
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>
+#include <esp_random.h>
+#include <esp_timer.h>
 
 #include "FwReceiver.h"
 
@@ -52,6 +54,14 @@ public:
         esp_image_metadata_t metadata;
         const esp_partition_pos_t place = { _running->address, _running->size };
         _running_size = esp_image_get_metadata(&place, &metadata) == ESP_OK ? metadata.image_len : 0;
+        // A count of starts, so that tickets differ from one start to the
+        // next even where the hardware's random numbers would not.
+        Preferences store;
+        if (store.begin(NAMESPACE, false)) {
+            _starts = store.getUInt(STARTS_KEY, 0) + 1;
+            store.putUInt(STARTS_KEY, _starts);
+            store.end();
+        }
         return true;
     }
 
@@ -124,9 +134,31 @@ public:
     uint16_t battery_mv() override { return _battery != nullptr ? _battery() : 0; }
     bool charging() override { return _charging != nullptr && _charging(); }
 
+    // ESP-IDF's random numbers are true random only while Wi-Fi or Bluetooth
+    // runs (its "Random Number Generation" page); a node may run neither. So
+    // they are hashed together with the count of starts, a count of draws
+    // and the microseconds since start: a ticket is not one a recorder saw
+    // at an earlier start.
+    uint32_t random32() override {
+        uint8_t mix[4 * 8 + 4 + 4 + 8];
+        size_t at = 0;
+        for (int i = 0; i < 8; i++) { const uint32_t r = esp_random(); memcpy(mix + at, &r, 4); at += 4; }
+        memcpy(mix + at, &_starts, 4); at += 4;
+        _draws++;
+        memcpy(mix + at, &_draws, 4); at += 4;
+        const int64_t us = esp_timer_get_time();
+        memcpy(mix + at, &us, 8); at += 8;
+        uint8_t hash[FwBundle::HASH_LENGTH];
+        FwBundle::sha256(mix, at, hash);
+        uint32_t out;
+        memcpy(&out, hash, sizeof(out));
+        return out;
+    }
+
 private:
     static constexpr const char* NAMESPACE = "fwupdate";
     static constexpr const char* KEY = "saved";
+    static constexpr const char* STARTS_KEY = "starts";
 
     static bool inside(const esp_partition_t* partition, uint32_t offset, size_t length) {
         return partition != nullptr && offset <= partition->size && length <= partition->size - offset;
@@ -138,6 +170,8 @@ private:
     const esp_partition_t* _running = nullptr;
     const esp_partition_t* _unused = nullptr;
     uint32_t               _running_size = 0;
+    uint32_t               _starts = 0;
+    uint32_t               _draws = 0;
 };
 
 #endif // ESP32

@@ -200,22 +200,25 @@ From the updater:
 
 | Kind | | Bytes after the kind |
 |---|---|---|
-| `0x01` | offer: a part of the manifest | update id (4), the manifest's length (2), where this part goes (2), up to 256 bytes |
+| `0x01` | offer: a part of the manifest | update id (4), the manifest's length (2), where this part goes (2), ticket (4), up to 256 bytes |
 | `0x02` | data: a piece of a block | update id (4), block (2), piece (1), up to 256 bytes. With `0x80` added to the kind: answer with a status |
 | `0x03` | status request | none |
-| `0x04` | activate | update id (4), the trial's length in minutes (2; 0: the node's default) |
-| `0x05` | confirm | update id (4) |
-| `0x06` | cancel | update id (4) |
+| `0x04` | activate | update id (4), the trial's length in minutes (2; 0: the node's default), ticket (4) |
+| `0x05` | confirm | update id (4), ticket (4) |
+| `0x06` | cancel | update id (4), ticket (4) |
 | `0x07` | info request | none |
 
 From the node, only ever in answer:
 
 | Kind | | Bytes after the kind |
 |---|---|---|
-| `0x10` | status | state (1), reason (1), flags (1), sequence number running (4), update id in hand (4), progress (2), block in hand (2; `0xFFFF`: none), a bit for each piece of it held (2), battery in mV (2; 0: not measured) |
+| `0x10` | status | state (1), reason (1), flags (1), sequence number running (4), update id in hand (4), progress (2), a bit for each piece held of the first block missing (2; receiving), ticket for the next command (4) |
 | `0x11` | info | whether the hash is known yet (1), app slot running (1), size of the image running (4), the start of its SHA-256 (8), sequence number (4), the board's name with its length in front |
 
-A status is 20 bytes, so that the message it travels in is one LoRa frame.
+A status is 20 bytes, so that the message it travels in is one LoRa frame:
+127 bytes before encryption with the node's address and signature, the most
+that fits. The battery is telemetry's to report; an activation on too little
+is refused with reason 11 all the same.
 A block is 16 pieces of 256 bytes; the last block of a payload may be
 shorter, and so may its last piece.
 
@@ -242,6 +245,7 @@ block missing (receiving), sectors of the image written (building).
 | | | 15 | busy: restarting or on trial |
 | | | 16 | out of memory |
 | | | 17 | the self-test failed |
+| | | 18 | an old ticket: the command was not taken |
 
 The reason is about the last thing asked. The state and the update id are
 about the update the node has in hand, which after a refused offer is the one
@@ -302,7 +306,9 @@ A piece is taken when it belongs to the update in hand, to a block not yet
 stored, is not held already and has the length its place calls for.
 `wants()` says so before the message's signature is checked, so that a piece
 that comes twice costs no signature check. One block is in hand at a time: a
-piece of another block starts that block and drops the unfinished one.
+piece of another block starts that block and drops the unfinished one. The
+status gives the pieces held only of the first block missing, the one the
+updater sends next.
 
 With a block's last piece the block is hashed. If it matches it is written
 and read back; if not it is dropped, and the next status says so.
@@ -340,21 +346,45 @@ After going back, the old image says so in its status (flag `0x01`), counts
 it, and finds the update still ready: starting it again needs no second
 transfer.
 
-### Commands are not taken twice
+### Which commands count
 
-An offer's first part, an activation, a confirmation and a cancellation
-carry the time of the LXMF message they came in. The node keeps the newest
-such time, across restarts, and takes none that is not newer. A recorded
-command sent again does nothing. (An updater whose clock was set back has to
-wait until it has caught up.) Data pieces and status requests carry no such
-rule: a piece that comes again changes nothing.
+A new offer's first part, an activation, a confirmation and a cancellation
+are commands. Each carries a **ticket**: four bytes the node gives in every
+status, drawn at random. A command counts only with the node's ticket of the
+moment, and any command that carries it uses it up, taken or refused: the
+node draws a new one. It draws one as it starts, too, and ten minutes (by
+its own count of seconds) after a status first gave the current one out.
+
+So a recorded command sent again counts for nothing, after a restart as
+well; a command the node refused does not count later; and a copy of a
+command held back on the way until the node is somewhere else (say, an
+activation's copy arriving after a trial fell back) starts nothing. No clock
+plays a part: the updater's time in its messages is not looked at, and
+nothing about tickets is saved, so an updater with a wrong clock, a new
+updater host, or a node whose saved values were erased all work as before.
+
+A command with another ticket is answered, with reason 18 and the ticket of
+now. The updater uses that: a command whose answer was lost was taken, so
+its copy is answered with reason 18; the updater sees from that status
+whether the command was carried out (restarting, on trial, the new sequence
+number, the update gone) and sends it again with the new ticket only if not.
+
+On an ESP32 the ticket is SHA-256 over eight of ESP-IDF's random numbers, a
+count of starts kept in NVS, a count of draws and the microseconds since
+start, because ESP-IDF's random numbers are true random only while Wi-Fi or
+Bluetooth runs. The ticket travels encrypted to the updater; a listener sees
+none.
+
+Data pieces, status requests and info requests carry no ticket: a piece that
+comes again changes nothing, and a request changes nothing.
 
 ### What outlives a restart
 
-In flash, as data: the staging area. In NVS (namespace `fwupdate`), as 28
-bytes whose layout is fixed, so that a firmware reads what the one before it
-wrote: the highest sequence number confirmed, the newest command's time, what
-was started and in which slot, how often the node went back.
+In flash, as data: the staging area. In NVS (namespace `fwupdate`), as 20
+bytes whose layout is fixed (version 2), so that a firmware reads what the
+one before it wrote: the highest sequence number confirmed, what was started
+and in which slot, how often the node went back. Beside it, a count of
+starts (key `starts`) for the tickets.
 
 At a start the node knows from these, and from which slot runs, whether it
 is on trial, was confirmed while the record of it was lost, or went back.
@@ -406,10 +436,9 @@ listed updaters and its custom type is `rtfw`. Nobody else is answered.
 - If the updater's announce has not been heard, the node asks for it and
   keeps the message for up to 20 seconds. A status is never sent without a
   path to the updater.
-- **An answer goes only to a message newer than the last one answered**, by
-  the time in the message. A recorded message sent again changes nothing and
-  costs no airtime. (The node keeps that time in memory: after a restart it
-  answers one.)
+- **Answers to an updater are limited**: eight at once, then two a second.
+  A recorded message sent again and again, which the tickets make harmless,
+  gets no more than that; an updater asks for about one status a block.
 - A node whose image is on trial starts the update code whatever its
   settings say, because the trial has to end.
 
@@ -522,7 +551,7 @@ No board is needed for any of these.
   (`update_interop.py`), through a transport node that requires stamps: a
   transfer with pieces lost and the node restarted half way; start, trial and
   confirmation; a stranger and a forged sender; a recorded activation played
-  back; an image that restarts on trial, and one nobody confirms, each going
+  back, which its used-up ticket makes count for nothing; an image that restarts on trial, and one nobody confirms, each going
   back to the old image; and a node with LoRa only, updated through a node
   with a backbone. About ten minutes.
 - `tests/qemu/run.sh` runs the update code on **an emulated ESP32-S3**

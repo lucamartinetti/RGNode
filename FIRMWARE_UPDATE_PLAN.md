@@ -279,9 +279,13 @@ updater                                              node
   says what is missing, which costs 3 % of the airtime where an
   acknowledgement per packet costs 21 %.
 - Commands (offer, activate, confirm, cancel) are acknowledged as telemetry
-  requests are, and carry the updater's time; the node keeps the newest
-  command time in flash and ignores older ones, so a recorded command cannot
-  be played back, also not after a restart.
+  requests are, and carry the ticket from the node's last status: a random
+  number the node draws as it starts, after every command that carried it,
+  and ten minutes after giving it out. A recorded command cannot be played
+  back, also not after a restart, and no clock is trusted. (Built first with
+  the updater's time instead; replaced before any board ran it, because a
+  clock far ahead once would have shut the node to all commands. See
+  FIRMWARE_UPDATE.md, "Which commands count".)
 - A piece that arrives twice, or for a block already stored, changes nothing.
 - The node never transmits for an update except in answer to the updater.
 
@@ -476,7 +480,9 @@ state, the share of the bundle stored, and the count of fallbacks.
 | An old, genuine release is replayed to bring back a fault | Sequence number; the node keeps the highest it confirmed |
 | Firmware for another board | Board in the manifest; a delta also names its base image |
 | Rubbish sent to wear flash or burn airtime | Only messages signed by a listed updater are read; nothing is erased before a manifest verifies; each block is checked before it is written; sizes are fixed by the manifest |
-| A recorded `activate` or `cancel` played back | Newest command time kept in flash |
+| A recorded `activate` or `cancel` played back | A ticket from the node, used up by the command that carries it |
+| A command's copy that arrives late, after the node's state changed | The same: the first copy used the ticket |
+| The updater's clock wrong, or its host replaced | Nothing depends on it: tickets come from the node |
 | A genuine release that does not work | Trial, self-test, confirm; automatic fallback |
 | A genuine release whose update code is broken but which is otherwise reachable | The confirm exchange runs through the update code; and the release checklist (section 11) requires updating *from* every release candidate on the bench |
 | The signing key is lost or stolen | Two key slots, so a second key can be in place from the start; replacing keys needs the board in hand in the first version |

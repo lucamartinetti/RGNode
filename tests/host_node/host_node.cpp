@@ -353,6 +353,7 @@ public:
     bool save(const FwUpdate::Saved& saved) override { return write_whole(path("saved"), (const uint8_t*)&saved, sizeof(saved)); }
     uint16_t battery_mv() override { return read_battery(0); }
     bool charging() override { return read_battery(1) != 0; }
+    uint32_t random32() override { return randombytes_random(); }
 
 private:
     std::string path(const char* name) const { return _directory + "/" + name; }

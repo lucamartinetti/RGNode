@@ -315,7 +315,12 @@ enum Message : uint8_t {
 static const uint8_t KIND_MASK = 0x7F;
 static const uint8_t REPORT    = 0x80;   // on a data message: answer with a status
 
-static const size_t  OFFER_HEADER  = 1 + UPDATE_ID_LENGTH + 2 + 2;
+// A command carries the ticket the node gave in its last status: a number it
+// draws at random as it starts, again for each command that carried it, and
+// again ten minutes after it first gave it out (FIRMWARE_UPDATE.md, "Which
+// commands count"). A recorded command sent again carries an old one.
+static const size_t  TICKET_LENGTH = 4;
+static const size_t  OFFER_HEADER  = 1 + UPDATE_ID_LENGTH + 2 + 2 + TICKET_LENGTH;
 static const size_t  DATA_HEADER   = 1 + UPDATE_ID_LENGTH + 2 + 1;
 static const size_t  STATUS_LENGTH = 20;
 static const size_t  INFO_MAX      = 20 + BOARD_MAX;
@@ -328,6 +333,7 @@ struct Offer {
     uint8_t        update_id[UPDATE_ID_LENGTH];
     uint16_t       total;      // the manifest's length
     uint16_t       offset;     // where these bytes go in it
+    uint32_t       ticket;     // looked at only where the offer is a new one
     const uint8_t* bytes;
     size_t         length;
 };
@@ -345,6 +351,7 @@ struct Command {
     uint8_t  kind;
     uint8_t  update_id[UPDATE_ID_LENGTH];   // not in a status or info request
     uint16_t trial_minutes;                 // ACTIVATE only; 0: the node's default
+    uint32_t ticket;                        // not in a status or info request
 };
 
 // A node's states and reasons, as a status carries them.
@@ -379,6 +386,7 @@ enum class Reason : uint8_t {
     Busy          = 15,
     Memory        = 16,
     SelfTest      = 17,
+    OldTicket     = 18,   // a command with a ticket that is not the node's now: not taken
 };
 
 static const uint8_t FLAG_FELL_BACK   = 0x01;   // the last update started was given up for the old image
@@ -393,10 +401,13 @@ struct Status {
     uint8_t  update_id[UPDATE_ID_LENGTH];    // the update in hand; zeros for none
     uint16_t progress;                       // Offered: manifest bytes held. Receiving: the first block missing.
                                              // Building: sectors of the image written.
-    uint16_t block;                          // the block in hand, or NO_BLOCK
-    uint16_t pieces;                         // a bit for each piece of it held
-    uint16_t battery_mv;                     // 0: not measured
+    uint16_t pieces;                         // Receiving: a bit for each piece held of the first block missing
+    uint32_t ticket;                         // for the next command
 };
+// With the sender's address and signature, a status message is 127 bytes
+// before encryption, the most that fits one LoRa frame encrypted. So the
+// battery is telemetry's to tell (an activation with too little is refused
+// with a reason all the same).
 
 struct Info {
     bool     hash_known;
@@ -429,6 +440,7 @@ inline bool read_offer(const uint8_t* data, size_t length, Offer& out) {
     memcpy(out.update_id, data + 1, UPDATE_ID_LENGTH);
     out.total  = detail::get16(data + 5);
     out.offset = detail::get16(data + 7);
+    out.ticket = detail::get32(data + 9);
     out.bytes  = data + OFFER_HEADER;
     out.length = length - OFFER_HEADER;
     if (out.total == 0 || out.total > MANIFEST_MAX) { return false; }
@@ -459,13 +471,15 @@ inline bool read_command(const uint8_t* data, size_t length, Command& out) {
             return length == 1;
         case CONFIRM:
         case CANCEL:
-            if (length != 1 + UPDATE_ID_LENGTH) { return false; }
+            if (length != 1 + UPDATE_ID_LENGTH + TICKET_LENGTH) { return false; }
             memcpy(out.update_id, data + 1, UPDATE_ID_LENGTH);
+            out.ticket = detail::get32(data + 5);
             return true;
         case ACTIVATE:
-            if (length != 1 + UPDATE_ID_LENGTH + 2) { return false; }
+            if (length != 1 + UPDATE_ID_LENGTH + 2 + TICKET_LENGTH) { return false; }
             memcpy(out.update_id, data + 1, UPDATE_ID_LENGTH);
             out.trial_minutes = detail::get16(data + 5);
+            out.ticket = detail::get32(data + 7);
             return true;
         default:
             return false;
@@ -481,9 +495,8 @@ inline void write_status(const Status& status, uint8_t out[STATUS_LENGTH]) {
     detail::put32(out + 4, status.sequence);
     memcpy(out + 8, status.update_id, UPDATE_ID_LENGTH);
     detail::put16(out + 12, status.progress);
-    detail::put16(out + 14, status.block);
-    detail::put16(out + 16, status.pieces);
-    detail::put16(out + 18, status.battery_mv);
+    detail::put16(out + 14, status.pieces);
+    detail::put32(out + 16, status.ticket);
 }
 
 // An info: what the node runs. Returns its length.

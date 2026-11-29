@@ -17,9 +17,10 @@ Commands (address: the node's LXMF address; bundle: a bundle file):
     await_trial {address, bundle}
     confirm {address, bundle}
     cancel {address, bundle}
-    raw {address, kind, data, as}
+    raw {address, kind, data, as, ticket}
                         one message in a packet of its own, and whether an
-                        answer came. kind is
+                        answer came. With `ticket`, the node's ticket is put
+                        after `data`. kind is
                           "new"     a message with `data` (hex) as its custom data
                           "again"   the last "new" message, once more
                           "forged"  one that says it is from the address `as`,
@@ -78,8 +79,8 @@ class TestUpdater(rtnode_update.Updater):
 
 def status_fields(status):
     return dict(state=status.state, reason=status.reason, flags=status.flags, sequence=status.sequence,
-                update_id=status.update_id.hex(), progress=status.progress, block=status.block,
-                pieces=status.pieces, battery_mv=status.battery_mv, text=str(status))
+                update_id=status.update_id.hex(), progress=status.progress,
+                pieces=status.pieces, ticket=status.ticket, text=str(status))
 
 
 def main():
@@ -122,6 +123,8 @@ def main():
             content = last["content"]
         else:
             data = bytes.fromhex(command["data"])
+            if command.get("ticket"):
+                data += updater.ticket(address).to_bytes(4, "big")
             if kind == "forged":
                 timestamp = time.time()
                 packed = umsgpack.packb([timestamp, b"", b"", {rtnode_update.FIELD_CUSTOM_TYPE: rtnode_update.CUSTOM_TYPE,

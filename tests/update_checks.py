@@ -132,16 +132,16 @@ def _quietly(action):
 
 
 def message_checks():
-    status = update.Status(bytes([0x10, 3, 9, 0x05]) + struct.pack(">I4sHHHH", 7, b"\xaa\xbb\xcc\xdd", 4, 4, 0x00FF, 3987))
+    status = update.Status(bytes([0x10, 3, 9, 0x05]) + struct.pack(">I4sHHI", 7, b"\xaa\xbb\xcc\xdd", 4, 0x00FF, 0x01020304))
     check("a status read from its 20 bytes", (status.state, status.reason, status.flags, status.sequence, status.update_id, status.progress,
-                                             status.block, status.pieces, status.battery_mv)
-          == (update.RECEIVING, 9, 5, 7, b"\xaa\xbb\xcc\xdd", 4, 4, 0x00FF, 3987))
+                                             status.pieces, status.ticket)
+          == (update.RECEIVING, 9, 5, 7, b"\xaa\xbb\xcc\xdd", 4, 0x00FF, 0x01020304))
     text = str(status)
-    check("and said in words", "receiving" in text and "4 blocks stored" in text and "fell back" in text and "3.99 V" in text and "charging" in text, text)
+    check("and said in words", "receiving" in text and "4 blocks stored" in text and "fell back" in text and "charging" in text, text)
     info = update.Info(bytes([0x11, 1, 1]) + struct.pack(">I", 1612464) + bytes(range(8)) + struct.pack(">I", 7) + bytes([9]) + b"heltec_v4")
     check("an info read from its bytes", (info.hash_known, info.slot, info.image_size, info.image_hash, info.sequence, info.board)
           == (True, 1, 1612464, bytes(range(8)), 7, "heltec_v4"))
-    check("every state and reason the firmware has is named", len(update.STATES) == 9 and len(update.REASONS) == 18)
+    check("every state and reason the firmware has is named", len(update.STATES) == 9 and len(update.REASONS) == 19)
 
     address = bytes(range(16))
     for written in (address.hex(), "<%s>" % address.hex(), address.hex(":"), address.hex().upper()):
@@ -168,6 +168,8 @@ class Node:
         self.state = update.IDLE
         self.statuses = []
         self.pieces_seen = 0
+        self.ticket = 0x5EED0001
+        self.old_tickets = 0
 
     def status(self):
         first_missing = next((b for b in range(self.bundle.blocks) if b not in self.stored), self.bundle.blocks)
@@ -175,15 +177,21 @@ class Node:
         pieces = sum(1 << i for i in self.blocks.get(in_hand, {})) if self.blocks else 0
         progress = len(self.manifest) if self.state == update.OFFERED else first_missing
         own = self.bundle.update_id if self.state != update.IDLE else bytes(4)
-        return update.Status(bytes([update.STATUS, self.state, 0, 0]) + struct.pack(">I4sHHHH", 0, own, progress, in_hand, pieces, 0))
+        reason = update.OLD_TICKET if self.old_tickets else 0
+        return update.Status(bytes([update.STATUS, self.state, reason, 0]) + struct.pack(">I4sHHI", 0, own, progress, pieces if in_hand == first_missing else 0, self.ticket))
 
     def take(self, data):
         """An update message's custom data. Returns whether a status is due."""
         kind = data[0] & 0x7F
         if kind == update.OFFER:
-            total, offset = struct.unpack(">HH", data[5:9])
+            total, offset, ticket = struct.unpack(">HHI", data[5:13])
+            if offset == 0 and self.state == update.IDLE:
+                if ticket != self.ticket:
+                    self.old_tickets += 1
+                    return True
+                self.ticket += 1
             if offset == len(self.manifest):
-                self.manifest += data[9:]
+                self.manifest += data[13:]
                 self.state = update.OFFERED
             if len(self.manifest) == total:
                 assert bytes(self.manifest) == self.bundle.manifest
@@ -229,10 +237,14 @@ def updater_for(node):
         updater.slowed += 1
     updater.slow_down = slow_down
 
+    updater.tickets = {}
+
     def send(_, data):
         updater.sent += 1
         if node.take(data):
-            pending.append(node.status())
+            status = node.status()
+            updater.tickets[b"n" * 16] = status.ticket
+            pending.append(status)
     updater.send = send
     updater.wait_answer = lambda address, since, seconds, kind=update.Status: pending.pop(0) if pending else None
     return updater
@@ -280,16 +292,88 @@ def transfer_checks(delta):
 
     # A node that says no.
     node = Node(delta)
-    node.status = lambda: update.Status(bytes([update.STATUS, update.FAILED, 6, 0]) + struct.pack(">I4sHHHH", 20, bytes(4), 0, 0xFFFF, 0, 0))
+    node.status = lambda: update.Status(bytes([update.STATUS, update.FAILED, 6, 0]) + struct.pack(">I4sHHI", 20, bytes(4), 0, 0, 1))
     node.take = lambda data: True
     updater = updater_for(node)
     said = refused(lambda: updater.send_bundle(b"n" * 16, delta))
     check("a node's refusal ends the transfer with its reason", said is not None and "sequence number not higher" in said, said or "no error")
 
 
+class CommandNode:
+    """A node as far as tickets go: it takes a command with its ticket, and draws a new one
+    for every command that carried it. `lose_answers` answers are lost on the way back."""
+
+    def __init__(self, lose_answers=0):
+        self.ticket = 0xA0
+        self.state = update.READY
+        self.taken = 0
+        self.lose_answers = lose_answers
+
+    def status(self, reason=0):
+        return update.Status(bytes([update.STATUS, self.state, reason, 0]) + struct.pack(">I4sHHI", 3, b"\x01\x02\x03\x04", 0, 0, self.ticket))
+
+    def take(self, data):
+        if data[0] == update.STATUS_REQUEST:
+            return self.status()
+        ticket = struct.unpack(">I", data[-4:])[0]
+        if ticket != self.ticket:
+            return self.status(update.OLD_TICKET)
+        self.ticket += 1
+        self.taken += 1
+        if data[0] == update.ACTIVATE:
+            self.state = update.RESTARTING
+        return self.status()
+
+
+def command_updater(node, cached=None):
+    updater = update.Updater.__new__(update.Updater)
+    updater.gap = 0
+    updater.answer_wait = 0.01
+    updater.ask_again_after = (0.01,)
+    updater.patience = 5
+    updater.log = lambda text: None
+    updater.tickets = {} if cached is None else {b"n" * 16: cached}
+    updater._node = lambda address, timeout: "node"
+    updater.refresh_path = lambda address: None
+    pending = []
+
+    def send(_, data):
+        status = node.take(data)
+        if node.lose_answers:
+            node.lose_answers -= 1
+            return
+        updater.tickets[b"n" * 16] = status.ticket
+        pending.append(status)
+    updater.send = send
+    updater.wait_answer = lambda address, since, seconds, kind=update.Status: pending.pop(0) if pending else None
+    return updater
+
+
+def ticket_checks():
+    bundle = type("B", (), {"update_id": b"\x01\x02\x03\x04", "field": lambda self, key: 3})()
+    node = CommandNode()
+    status = command_updater(node).activate(b"n" * 16, bundle)
+    check("with no ticket in hand the updater asks for a status first", status.state == update.RESTARTING and node.taken == 1)
+
+    node = CommandNode()
+    status = command_updater(node, cached=0x10).activate(b"n" * 16, bundle)
+    check("a ticket that is no longer the node's: the command goes again with the new one", status.state == update.RESTARTING and node.taken == 1)
+
+    node = CommandNode(lose_answers=1)
+    status = command_updater(node, cached=node.ticket).activate(b"n" * 16, bundle)
+    check("an answer lost: the copy sent again is not taken, and its answer shows the first was",
+          status.state == update.RESTARTING and status.reason == update.OLD_TICKET and node.taken == 1)
+
+    node = CommandNode()
+    node.take = lambda data: node.status(update.OLD_TICKET) if data[0] != update.STATUS_REQUEST else node.status()
+    said = refused(lambda: command_updater(node, cached=1).activate(b"n" * 16, bundle))
+    check("a node that never takes the ticket ends in an error, not a loop", said is not None and "ticket" in said, said or "no error")
+
+
 with tempfile.TemporaryDirectory() as work:
     delta, base, new = bundle_checks(work)
 message_checks()
 transfer_checks(delta)
+ticket_checks()
 print("%d not as they should be" % len(failed) if failed else "all as they should be")
 sys.exit(1 if failed else 0)

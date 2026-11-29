@@ -82,7 +82,6 @@ class Board:
         self.log = open(log_path, "a")
         self.process = None
         self.lines = queue.Queue()
-        self.clock = 1000.0          # the updater's clock, in its commands
 
     def power_on_only(self):
         self.lines = queue.Queue()
@@ -168,10 +167,6 @@ class Board:
                 answer[line[0]] = line[2:]
         raise RuntimeError("the board did not answer %r; see the log" % text[:40])
 
-    def now(self):
-        self.clock += 1.0
-        return self.clock
-
     def status(self):
         return rtnode_update.Status(bytes.fromhex(self.ask("S")["S"]))
 
@@ -186,9 +181,10 @@ class Board:
 
     def offer(self, bundle):
         manifest = bundle.manifest
+        ticket = self.status().ticket
         for at in range(0, len(manifest), PIECE):
-            data = bytes([OFFER]) + bundle.update_id + struct.pack(">HH", len(manifest), at) + manifest[at:at + PIECE]
-            self.ask("O %s %.3f" % (data.hex(), self.now()))
+            data = bytes([OFFER]) + bundle.update_id + struct.pack(">HHI", len(manifest), at, ticket) + manifest[at:at + PIECE]
+            self.ask("O %s" % data.hex())
         return self.settled()
 
     def piece(self, bundle, block, index, report=False):
@@ -209,7 +205,7 @@ class Board:
             block = status.progress
             length = min(BLOCK, len(bundle.payload) - block * BLOCK)
             missing = [index for index in range((length + PIECE - 1) // PIECE)
-                       if not (status.block == block and status.pieces & (1 << index))]
+                       if not status.pieces & (1 << index)]
             for index in missing:
                 self.piece(bundle, block, index)
                 sent += 1
@@ -221,7 +217,8 @@ class Board:
         return status
 
     def command(self, kind, bundle, extra=b""):
-        answer = self.ask("C %s %.3f" % ((bytes([kind]) + bundle.update_id + extra).hex(), self.now()))
+        ticket = struct.pack(">I", self.status().ticket)
+        answer = self.ask("C %s" % (bytes([kind]) + bundle.update_id + extra + ticket).hex())
         return rtnode_update.Status(bytes.fromhex(answer["S"]))
 
     def slot(self, index, length):
@@ -344,6 +341,21 @@ def run(qemu, pio, work, report):
         report.check("self-test", board.ask("T")["T"] == "1", "on the board, outside a trial")
         report.check("psram", boot["psram"] > 1900000, "%d bytes, as a V4 has" % boot["psram"])
         heap_idle = [int(value) for value in board.ask("H")["H"].split()]
+
+        # ── Tickets: a recorder cannot reuse one from an earlier start ──────
+        # The emulator has no Wi-Fi or Bluetooth running, the case in which
+        # ESP-IDF's random numbers are not true random ones.
+        tickets = [board.status().ticket]
+        for _ in range(3):
+            board.power_off()
+            board.power_on()
+            tickets.append(board.status().ticket)
+        report.check("tickets-differ", len(set(tickets)) == len(tickets), "after each of three starts: %s" % " ".join("%08x" % t for t in tickets))
+        status = board.command(CANCEL, other_board)
+        stale = struct.pack(">I", tickets[-1])
+        again = rtnode_update.Status(bytes.fromhex(board.ask("C %s" % (bytes([CANCEL]) + other_board.update_id + stale).hex())["S"]))
+        report.check("ticket-used-up", status.reason == 13 and again.reason == 18 and again.ticket == status.ticket != tickets[-1],
+                     "a command with the ticket: %s; once more: %s" % (status, again))
 
         # ── What the board refuses ──────────────────────────────────────────
         status = board.offer(other_board)

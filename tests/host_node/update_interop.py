@@ -53,6 +53,7 @@ BOARD = "host_node"
 IDLE, OFFERED, CHECKING, RECEIVING, BUILDING, READY, RESTARTING, TRIAL, FAILED = range(9)
 FLAG_FELL_BACK, FLAG_SELF_TEST = 0x01, 0x02
 ACTIVATE = 0x04
+OLD_TICKET = 18
 
 
 def often(interfaces):
@@ -286,11 +287,11 @@ def gateway(binary, python, work, port, report):
         report.check("confirmed", status["ok"] and status["state"] == IDLE and status["sequence"] == 5, status.get("text", status.get("error")))
         report.check("boot-record", node.boot() == [1, 0, 1, 0], "running, on trial, next, next on trial: %s" % node.boot())
 
-        # A recorded activation, sent again, starts nothing.
-        answer = updater.call("raw", 8, address=address, kind="new", data="04" + update_id(bundles[0]) + "0003")
+        # A recorded activation, sent again, starts nothing: its ticket is used up.
+        answer = updater.call("raw", 8, address=address, kind="new", data="04" + update_id(bundles[0]) + "0003", ticket=True)
         again = updater.call("raw", 8, address=address, kind="again")
-        report.check("played-back", again["ok"] and not again["replied"] and not node.ended(1),
-                     "an activation sent again: answered %s; the node kept running" % again.get("replied"))
+        report.check("played-back", again["ok"] and again.get("status", {}).get("reason") == OLD_TICKET and not node.ended(1),
+                     "an activation sent again: %s; the node kept running" % again.get("status", {}).get("text", "no answer"))
 
         # The old bundle no longer fits: not the image the node runs, and not newer.
         answer = updater.call("send", 60, address=address, bundle=bundles[0])

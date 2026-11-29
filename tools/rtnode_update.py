@@ -61,7 +61,9 @@ REASONS = [
     "too large for the node", "a block did not match its hash", "the image could not be built, or is not the one named",
     "battery low", "not ready to be started", "not the update the node has", "the flash did not take a write",
     "busy: restarting or on trial", "out of memory", "the self-test failed",
+    "an old ticket: the command was not taken",
 ]
+OLD_TICKET = 18
 FLAG_FELL_BACK, FLAG_SELF_TEST, FLAG_CHARGING = 0x01, 0x02, 0x04
 
 PATH_REQUEST_EVERY = 15         # seconds between requests for a node's announce
@@ -78,7 +80,7 @@ class UpdateError(Exception):
 class Status:
     def __init__(self, data):
         (self.state, self.reason, self.flags, self.sequence, self.update_id,
-         self.progress, self.block, self.pieces, self.battery_mv) = struct.unpack(">BBBI4sHHHH", data[1:20])
+         self.progress, self.pieces, self.ticket) = struct.unpack(">BBBI4sHHI", data[1:20])
 
     @property
     def state_name(self):
@@ -104,8 +106,8 @@ class Status:
             text += "; its last update fell back to the old image"
         if self.state == TRIAL:
             text += "; self-test %s" % ("passed" if self.flags & FLAG_SELF_TEST else "NOT passed")
-        if self.battery_mv:
-            text += "; battery %.2f V%s" % (self.battery_mv / 1000.0, ", charging" if self.flags & FLAG_CHARGING else "")
+        if self.flags & FLAG_CHARGING:
+            text += "; charging"
         return text
 
 
@@ -166,6 +168,7 @@ class Updater:
         self.address = self.destination.hash
         self.arrived = threading.Condition()
         self.answers = {}      # node address -> list of (time it came, Status or Info)
+        self.tickets = {}      # node address -> the ticket in its latest status
         self.sent = 0          # messages sent, of any kind
         self.path_asked = {}   # node address -> when its path was last asked for
         self.gap = BACKBONE_GAP
@@ -192,6 +195,9 @@ class Updater:
         else:
             return
         with self.arrived:
+            if isinstance(answer, Status):
+                # The ticket for the node's next command: the one in its latest status.
+                self.tickets[message.source_hash] = answer.ticket
             self.answers.setdefault(message.source_hash, []).append((time.time(), answer))
             self.arrived.notify_all()
 
@@ -299,14 +305,32 @@ class Updater:
             info = self.ask(address, bytes([INFO_REQUEST]), kind=Info, patience=patience)
         return info
 
+    def ticket(self, address):
+        """The ticket in the node's latest status, which its next command is to carry."""
+        if address not in self.tickets:
+            self.status(address)
+        return self.tickets[address]
+
+    def command(self, address, body, done):
+        """Sends a command with the node's ticket. A command whose answer was lost is taken
+        and its copy sent again is not: the answer to the copy says the ticket was old, and
+        `done(status)` says whether that status shows the command was carried out. If not,
+        the command goes again with the new ticket the answer carries."""
+        for _ in range(4):
+            status = self.ask(address, body + struct.pack(">I", self.ticket(address)))
+            if status.reason != OLD_TICKET or done(status):
+                return status
+        raise UpdateError("the node took no command with its ticket: %s" % status)
+
     def offer(self, address, bundle, start=0):
         """Sends the manifest from byte `start`; the node answers the last part."""
         manifest = bundle.manifest
+        ticket = self.ticket(address)
         node = self._node(address, self.patience)
         since = time.time()
         for at in range(start - start % PIECE_SIZE if start < len(manifest) else 0, len(manifest), PIECE_SIZE):
             part = manifest[at:at + PIECE_SIZE]
-            self.send(node, bytes([OFFER]) + bundle.update_id + struct.pack(">HH", len(manifest), at) + part)
+            self.send(node, bytes([OFFER]) + bundle.update_id + struct.pack(">HHI", len(manifest), at, ticket) + part)
             time.sleep(self.gap)
         answer = self.wait_answer(address, since, self.answer_wait)
         return answer if answer is not None else self.status(address)
@@ -326,8 +350,9 @@ class Updater:
             if status.state in (TRIAL, RESTARTING):
                 raise UpdateError("the node is %s: %s" % (status.state_name, status))
             if not ours or status.state in (IDLE, OFFERED) or (status.state == FAILED and not ours):
-                # Not ours yet (or only in part). An offer just refused says why.
-                if offers > 0 and status.reason and not (ours and status.state == OFFERED):
+                # Not ours yet (or only in part). An offer just refused says why; one that
+                # had an old ticket goes again with the new one.
+                if offers > 0 and status.reason and status.reason != OLD_TICKET and not (ours and status.state == OFFERED):
                     raise UpdateError("the node does not take the update: %s" % status.reason_text)
                 if offers >= 5:
                     raise UpdateError("the node does not take the offer: %s" % status)
@@ -356,7 +381,7 @@ class Updater:
                 continue
             length = min(BLOCK_SIZE, len(payload) - block * BLOCK_SIZE)
             pieces = [index for index in range((length + PIECE_SIZE - 1) // PIECE_SIZE)
-                      if not (status.block == block and status.pieces & (1 << index))]
+                      if not status.pieces & (1 << index)]
             progress("block %d of %d: %d piece(s)%s" % (block + 1, blocks, len(pieces),
                                                         " (%s)" % status.reason_text if status.reason else ""))
             node = self._node(address, self.patience)
@@ -372,7 +397,8 @@ class Updater:
 
     def activate(self, address, bundle, trial_minutes=0):
         """Has the node start the image on trial. Returns the node's status: restarting."""
-        status = self.ask(address, bytes([ACTIVATE]) + bundle.update_id + struct.pack(">H", trial_minutes))
+        status = self.command(address, bytes([ACTIVATE]) + bundle.update_id + struct.pack(">H", trial_minutes),
+                              lambda s: s.state in (RESTARTING, TRIAL) and s.update_id == bundle.update_id)
         if status.state not in (RESTARTING, TRIAL):
             raise UpdateError("the node does not start the image: %s" % status)
         return status
@@ -393,7 +419,8 @@ class Updater:
     def confirm(self, address, bundle):
         """Has the node keep the image that is on trial. Returns its status: idle, on the new sequence number."""
         sequence = bundle.field(rtnode_bundle.K_SEQUENCE)
-        status = self.ask(address, bytes([CONFIRM]) + bundle.update_id)
+        status = self.command(address, bytes([CONFIRM]) + bundle.update_id,
+                              lambda s: s.state != TRIAL and s.sequence == sequence)
         if status.state == TRIAL:
             raise UpdateError("the node does not keep the image: %s" % status)
         if status.sequence != sequence:
@@ -401,7 +428,7 @@ class Updater:
         return status
 
     def cancel(self, address, bundle):
-        return self.ask(address, bytes([CANCEL]) + bundle.update_id)
+        return self.command(address, bytes([CANCEL]) + bundle.update_id, lambda s: s.update_id != bundle.update_id)
 
 
 # ─── The command line ───────────────────────────────────────────────────────

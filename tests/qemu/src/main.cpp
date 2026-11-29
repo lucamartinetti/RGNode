@@ -85,7 +85,7 @@ static void handle(const char* text) {
             const size_t length = read_hex(text + 2, rest);
             FwBundle::Offer offer;
             if (!FwBundle::read_offer(bytes, length, offer)) { Serial.println("E not an offer"); break; }
-            Serial.printf("A %d\n", receiver.on_offer(offer, atof(rest)) ? 1 : 0);
+            Serial.printf("A %d\n", receiver.on_offer(offer) ? 1 : 0);
             print_status();
             break;
         }
@@ -102,7 +102,7 @@ static void handle(const char* text) {
             const size_t length = read_hex(text + 2, rest);
             FwBundle::Command command;
             if (!FwBundle::read_command(bytes, length, command)) { Serial.println("E not a command"); break; }
-            Serial.printf("A %d\n", receiver.on_command(command, atof(rest)) ? 1 : 0);
+            Serial.printf("A %d\n", receiver.on_command(command) ? 1 : 0);
             print_status();
             break;
         }

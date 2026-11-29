@@ -66,6 +66,10 @@ static const uint16_t MIN_BATTERY_MV        = FWUPDATE_MIN_BATTERY_MV;
 // Between the answer to an activation and the restart, so that the answer
 // gets out.
 static const uint32_t RESTART_DELAY_S       = 5;
+// How long a ticket is good for once a status has given it out, by the
+// node's own count of seconds: a command held back on the way for longer is
+// not taken.
+static const uint32_t TICKET_LIFE_S         = 10 * 60;
 // What one call of loop() does at most.
 static const uint32_t HASH_BYTES_PER_STEP   = 4 * BLOCK_SIZE;
 static const uint32_t SCAN_BLOCKS_PER_STEP  = 4;
@@ -77,7 +81,6 @@ static const uint32_t XZ_DICTIONARY         = 64UL * 1024UL;
 // The firmware keeps this in non-volatile storage. All zeros to begin with.
 struct Saved {
     uint32_t floor;               // the highest sequence number confirmed
-    double   command_time;        // the time in the newest command taken
     uint8_t  activated;           // an update was started and how it ended is not yet recorded
     uint8_t  activated_slot;      // the slot it was started in
     uint32_t activated_sequence;
@@ -90,41 +93,37 @@ struct Saved {
 // The record as a board stores it: always these bytes, so that a firmware
 // reads what the one before it wrote. A later version that needs more adds a
 // version of its own and still reads this one.
-static const size_t  SAVED_LENGTH  = 28;
-static const uint8_t SAVED_VERSION = 1;
+// (Version 1, 28 bytes, also held the time of the newest command taken. No
+// board kept one: it was replaced by tickets before any ran it.)
+static const size_t  SAVED_LENGTH  = 20;
+static const uint8_t SAVED_VERSION = 2;
 
 inline void pack_saved(const Saved& saved, uint8_t out[SAVED_LENGTH]) {
-    uint64_t time_bits;
-    memcpy(&time_bits, &saved.command_time, sizeof(time_bits));
     out[0] = SAVED_VERSION;
     for (int i = 0; i < 4; i++) { out[1 + i] = (uint8_t)(saved.floor >> (24 - 8 * i)); }
-    for (int i = 0; i < 8; i++) { out[5 + i] = (uint8_t)(time_bits >> (56 - 8 * i)); }
-    out[13] = saved.activated ? 1 : 0;
-    out[14] = saved.activated_slot;
-    for (int i = 0; i < 4; i++) { out[15 + i] = (uint8_t)(saved.activated_sequence >> (24 - 8 * i)); }
-    memcpy(out + 19, saved.activated_id, UPDATE_ID_LENGTH);
-    out[23] = (uint8_t)(saved.trial_minutes >> 8);
-    out[24] = (uint8_t)saved.trial_minutes;
-    out[25] = (uint8_t)(saved.fallbacks >> 8);
-    out[26] = (uint8_t)saved.fallbacks;
-    out[27] = saved.fell_back ? 1 : 0;
+    out[5] = saved.activated ? 1 : 0;
+    out[6] = saved.activated_slot;
+    for (int i = 0; i < 4; i++) { out[7 + i] = (uint8_t)(saved.activated_sequence >> (24 - 8 * i)); }
+    memcpy(out + 11, saved.activated_id, UPDATE_ID_LENGTH);
+    out[15] = (uint8_t)(saved.trial_minutes >> 8);
+    out[16] = (uint8_t)saved.trial_minutes;
+    out[17] = (uint8_t)(saved.fallbacks >> 8);
+    out[18] = (uint8_t)saved.fallbacks;
+    out[19] = saved.fell_back ? 1 : 0;
 }
 
 // False, and `saved` all zeros, for anything that is not such a record.
 inline bool unpack_saved(const uint8_t* in, size_t length, Saved& saved) {
     memset(&saved, 0, sizeof(saved));
     if (in == nullptr || length != SAVED_LENGTH || in[0] != SAVED_VERSION) { return false; }
-    uint64_t time_bits = 0;
     for (int i = 0; i < 4; i++) { saved.floor = (saved.floor << 8) | in[1 + i]; }
-    for (int i = 0; i < 8; i++) { time_bits = (time_bits << 8) | in[5 + i]; }
-    memcpy(&saved.command_time, &time_bits, sizeof(time_bits));
-    saved.activated = in[13] ? 1 : 0;
-    saved.activated_slot = in[14];
-    for (int i = 0; i < 4; i++) { saved.activated_sequence = (saved.activated_sequence << 8) | in[15 + i]; }
-    memcpy(saved.activated_id, in + 19, UPDATE_ID_LENGTH);
-    saved.trial_minutes = (uint16_t)((in[23] << 8) | in[24]);
-    saved.fallbacks = (uint16_t)((in[25] << 8) | in[26]);
-    saved.fell_back = in[27] ? 1 : 0;
+    saved.activated = in[5] ? 1 : 0;
+    saved.activated_slot = in[6];
+    for (int i = 0; i < 4; i++) { saved.activated_sequence = (saved.activated_sequence << 8) | in[7 + i]; }
+    memcpy(saved.activated_id, in + 11, UPDATE_ID_LENGTH);
+    saved.trial_minutes = (uint16_t)((in[15] << 8) | in[16]);
+    saved.fallbacks = (uint16_t)((in[17] << 8) | in[18]);
+    saved.fell_back = in[19] ? 1 : 0;
     return true;
 }
 
@@ -157,6 +156,7 @@ public:
 
     virtual uint16_t battery_mv() = 0;               // 0: not measured
     virtual bool charging() = 0;
+    virtual uint32_t random32() = 0;                 // for tickets: from a source an onlooker cannot predict
 };
 
 // ─── Building an image from a payload ───────────────────────────────────────
@@ -349,6 +349,7 @@ public:
         _platform = &platform;
         memcpy(_keys, keys, sizeof(_keys));
         _now = now_s;
+        new_ticket();
         memset(&_saved, 0, sizeof(_saved));
         if (!_platform->load(_saved)) { memset(&_saved, 0, sizeof(_saved)); }
         xz_crc32_init();
@@ -384,6 +385,7 @@ public:
     void loop(uint32_t now_s) {
         if (_platform == nullptr) { return; }
         _now = now_s;
+        if (ticket_expired()) { new_ticket(); }
         if (_restart_at != 0 && now_s >= _restart_at) {
             _restart_at = 0;
             if (_fall_back_on_restart) { _platform->fall_back(); } else { _platform->restart(); }
@@ -407,7 +409,7 @@ public:
     // piece after wants() said the piece is of use, so that a piece that is
     // not costs no signature check.
 
-    bool on_offer(const FwBundle::Offer& offer, double time) {
+    bool on_offer(const FwBundle::Offer& offer) {
         if (_platform == nullptr) { return false; }
         if (_state == State::Trial || _state == State::Restarting) { _reason = Reason::Busy; return true; }
         if (_have_manifest && same_id(offer.update_id, _manifest.update_id)) { return true; }   // known: say where it is
@@ -417,10 +419,8 @@ public:
                                offer.total == _manifest_length;
         if (!continues) {
             if (offer.offset != 0) { _reason = Reason::UnknownUpdate; return true; }
-            // A new offer is a command: one recorded earlier and sent again is not taken.
-            if (!(time > _saved.command_time)) { return false; }
-            _saved.command_time = time;
-            _platform->save(_saved);
+            // A new offer is a command: it needs the ticket.
+            if (!take_ticket(offer.ticket)) { return true; }
             drop();
             _manifest_bytes = (uint8_t*)malloc(offer.total);
             if (_manifest_bytes == nullptr) { _state = State::Failed; _reason = Reason::Memory; return true; }
@@ -465,7 +465,7 @@ public:
         return data.report;
     }
 
-    bool on_command(const FwBundle::Command& command, double time) {
+    bool on_command(const FwBundle::Command& command) {
         if (_platform == nullptr) { return false; }
         switch (command.kind) {
             case FwBundle::STATUS_REQUEST:
@@ -473,9 +473,9 @@ public:
             case FwBundle::INFO_REQUEST:
                 _running_hash_wanted = true;
                 return false;                       // answered with an info, by the caller
-            case FwBundle::ACTIVATE: return activate(command, time);
-            case FwBundle::CONFIRM:  return confirm(command, time);
-            case FwBundle::CANCEL:   return cancel(command, time);
+            case FwBundle::ACTIVATE: return take_ticket(command.ticket) ? activate(command) : true;
+            case FwBundle::CONFIRM:  return take_ticket(command.ticket) ? confirm(command) : true;
+            case FwBundle::CANCEL:   return take_ticket(command.ticket) ? cancel(command) : true;
             default:
                 return false;
         }
@@ -489,12 +489,10 @@ public:
         out.reason = _reason;
         if (_saved.fell_back) { out.flags |= FwBundle::FLAG_FELL_BACK; }
         if (_self_test_passed) { out.flags |= FwBundle::FLAG_SELF_TEST; }
-        out.block = NO_BLOCK;
         out.sequence = _saved.floor;
-        if (_platform != nullptr) {
-            if (_platform->charging()) { out.flags |= FwBundle::FLAG_CHARGING; }
-            out.battery_mv = _platform->battery_mv();
-        }
+        out.ticket = _ticket;
+        if (!_ticket_shown) { _ticket_shown = true; _ticket_shown_at = _now; }
+        if (_platform != nullptr && _platform->charging()) { out.flags |= FwBundle::FLAG_CHARGING; }
         if (_state == State::Trial) {
             if (_saved.activated) {
                 out.sequence = _saved.activated_sequence;
@@ -507,8 +505,7 @@ public:
             memcpy(out.update_id, _have_manifest ? _manifest.update_id : _offered_id, UPDATE_ID_LENGTH);
             if (_state == State::Receiving) {
                 out.progress = (uint16_t)first_missing();
-                out.block = _block_in_hand;
-                out.pieces = _block_in_hand == NO_BLOCK ? 0 : _pieces;
+                out.pieces = _block_in_hand == out.progress ? _pieces : 0;
             } else if (_state == State::Building) {
                 out.progress = (uint16_t)(_builder.written() / BLOCK_SIZE);
             } else if (_have_manifest) {
@@ -559,8 +556,26 @@ private:
     }
     uint32_t staging_start() const { return _platform->slot_size() - _platform->staging_size(); }
     uint32_t block_offset(uint32_t block) const { return staging_start() + MANIFEST_AREA + block * BLOCK_SIZE; }
-    bool fresh(double time) const { return time > _saved.command_time; }
-    void took_command(double time) { _saved.command_time = time; }
+    // ── Tickets ─────────────────────────────────────────────────────────────
+    // A command counts only with the ticket the node has now; any command
+    // that carries it uses it up, taken or refused, so a recorded one sent
+    // again counts for nothing, and neither does one held back until the node
+    // is in another state. The ticket lives in memory: a restart draws a new
+    // one, and nothing about it has to outlive a restart or trust a clock.
+    void new_ticket() {
+        const uint32_t old = _ticket;
+        do { _ticket = _platform->random32(); } while (_ticket == old);
+        _ticket_shown = false;
+    }
+    bool ticket_expired() const { return _ticket_shown && _now - _ticket_shown_at >= TICKET_LIFE_S; }
+    bool take_ticket(uint32_t ticket) {
+        if (ticket_expired()) { new_ticket(); }
+        if (ticket != _ticket) { _reason = Reason::OldTicket; return false; }
+        new_ticket();
+        // What the status says next is this command's outcome, not an earlier one's.
+        if (_reason == Reason::OldTicket) { _reason = Reason::None; }
+        return true;
+    }
 
     // Forgets the update in hand. What is in flash stays.
     void drop() {
@@ -845,8 +860,7 @@ private:
     }
 
     // ── Commands ────────────────────────────────────────────────────────────
-    bool activate(const FwBundle::Command& command, double time) {
-        if (!fresh(time)) { return false; }
+    bool activate(const FwBundle::Command& command) {
         if (_state == State::Trial || _state == State::Restarting) { _reason = Reason::Busy; return true; }
         if (!_have_manifest || !same_id(command.update_id, _manifest.update_id)) { _reason = Reason::UnknownUpdate; return true; }
         if (_state != State::Ready) { _reason = Reason::NotReady; return true; }
@@ -856,7 +870,6 @@ private:
         uint16_t minutes = command.trial_minutes == 0 ? TRIAL_MINUTES_DEFAULT : command.trial_minutes;
         if (minutes < TRIAL_MINUTES_MIN) { minutes = TRIAL_MINUTES_MIN; }
         if (minutes > TRIAL_MINUTES_MAX) { minutes = TRIAL_MINUTES_MAX; }
-        took_command(time);
         _saved.activated = 1;
         _saved.activated_slot = (uint8_t)(_platform->running_slot() ^ 1);
         _saved.activated_sequence = _manifest.sequence;
@@ -877,14 +890,12 @@ private:
         return true;
     }
 
-    bool confirm(const FwBundle::Command& command, double time) {
-        if (!fresh(time)) { return false; }
+    bool confirm(const FwBundle::Command& command) {
         if (_state != State::Trial) { return true; }      // nothing on trial: the status says what runs
         if (_saved.activated && !same_id(command.update_id, _saved.activated_id)) { _reason = Reason::UnknownUpdate; return true; }
         if (_self_test_due) { _self_test_due = false; _self_test_passed = self_test(); }
         if (!_self_test_passed) { _reason = Reason::SelfTest; return true; }
         if (!_platform->confirm()) { _reason = Reason::Storage; return true; }
-        took_command(time);
         if (_saved.activated && _saved.activated_sequence > _saved.floor) { _saved.floor = _saved.activated_sequence; }
         _saved.activated = 0;
         _saved.fell_back = 0;
@@ -895,13 +906,10 @@ private:
         return true;
     }
 
-    bool cancel(const FwBundle::Command& command, double time) {
-        if (!fresh(time)) { return false; }
+    bool cancel(const FwBundle::Command& command) {
         if (_state == State::Trial) {
             // On trial: go back to the old image now.
             if (_saved.activated && !same_id(command.update_id, _saved.activated_id)) { _reason = Reason::UnknownUpdate; return true; }
-            took_command(time);
-            _platform->save(_saved);
             _restart_at = _now + RESTART_DELAY_S;
             _fall_back_on_restart = true;
             return true;
@@ -910,8 +918,6 @@ private:
         const bool ours = (_have_manifest && same_id(command.update_id, _manifest.update_id)) ||
                           (_state == State::Offered && same_id(command.update_id, _offered_id));
         if (!ours) { _reason = Reason::UnknownUpdate; return true; }
-        took_command(time);
-        _platform->save(_saved);
         // The manifest goes from flash too, or the update would be back at
         // the next start.
         if (_have_manifest) { _platform->slot_erase(staging_start(), MANIFEST_AREA); }
@@ -924,6 +930,11 @@ private:
     uint8_t   _keys[RELEASE_KEYS][PUBLIC_KEY_LENGTH];
     Saved     _saved;
     uint32_t  _now = 0;
+    uint32_t  _ticket = 0;
+    // When a status first gave the ticket out: status() is const, and this
+    // is no part of what it reports.
+    mutable bool     _ticket_shown = false;
+    mutable uint32_t _ticket_shown_at = 0;
 
     State     _state = State::Idle;
     Reason    _reason = Reason::None;
