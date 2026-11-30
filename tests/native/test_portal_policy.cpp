@@ -25,6 +25,14 @@ int main() {
 
     check(idle_expired(500, 0, false, 500), "a shorter limit can be given");
 
+    // Secrets the page never shows.
+    using portal::Secret;
+    check(portal::secret_choice("", false) == Secret::Keep, "empty field keeps the saved secret");
+    check(portal::secret_choice(nullptr, false) == Secret::Keep, "missing field keeps it");
+    check(portal::secret_choice("new", false) == Secret::Replace, "a value replaces it");
+    check(portal::secret_choice("", true) == Secret::Clear, "the remove box clears it");
+    check(portal::secret_choice("new", true) == Secret::Clear, "the remove box wins over a typed value");
+
     // Values written into the page.
     auto escaped = [](const char* text) { std::string out; portal::append_escaped(out, text); return out; };
     check(escaped("Joe's WiFi") == "Joe&#39;s WiFi", "a quote does not end the attribute");

@@ -47,6 +47,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Setup portal: names and passwords are escaped where the page shows them. A
   `'` in an SSID, password, node name, backbone host or IFAC value ended the
   field early, and the next save stored the damaged value.
+- The setup portal no longer sends the saved WiFi password or IFAC passphrase
+  to the browser: its access point is open, so anyone nearby could read them
+  in the page. Leave the field empty to keep the saved one, type a new one to
+  replace it, or tick "Remove" to clear it (for an open network, also when
+  changing to a different one).
 
 ### Changed
 

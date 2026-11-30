@@ -311,10 +311,15 @@ static void config_send_html() {
     html += F(
         "'>"
         "<label>Password</label>"
-        "<input name='psk' type='password' maxlength='32' placeholder='WiFi password' value='"
     );
-    portal::append_escaped(html, cur_psk);
-    html += F("'>");
+    // A saved password is never sent back to the browser (the access point
+    // is open): leave the field empty to keep it (PortalPolicy.h).
+    if (cur_psk[0] != '\0') {
+        html += F("<input name='psk' type='password' maxlength='32' placeholder='Saved; leave empty to keep it' value=''>"
+                  "<label><input type='checkbox' name='psk_clear' value='1'> Remove the saved password (open network)</label>");
+    } else {
+        html += F("<input name='psk' type='password' maxlength='32' placeholder='WiFi password' value=''>");
+    }
 
     // ── TCP Backbone Section ──
     html += F(
@@ -687,9 +692,13 @@ static void config_send_html() {
     html += F("'>");
 
     html += F("<label>Passphrase</label>");
-    html += F("<input name='ifac_pass' type='password' maxlength='32' placeholder='Shared secret' value='");
-    portal::append_escaped(html, firewall_state.ifac_passphrase);
-    html += F("'>");
+    // Like the WiFi password: never sent back, empty keeps it.
+    if (firewall_state.ifac_passphrase[0] != '\0') {
+        html += F("<input name='ifac_pass' type='password' maxlength='32' placeholder='Saved; leave empty to keep it' value=''>"
+                  "<label><input type='checkbox' name='ifac_pass_clear' value='1'> Remove the saved passphrase</label>");
+    } else {
+        html += F("<input name='ifac_pass' type='password' maxlength='32' placeholder='Shared secret' value=''>");
+    }
 
     // ── Device Advertisement Section ──
     html += F(
@@ -842,12 +851,16 @@ static void config_handle_save() {
     }
     EEPROM.write(config_addr(ADDR_CONF_SSID + 32), 0x00);
 
-    // Write PSK
-    for (int i = 0; i < 32; i++) {
-        uint8_t c = (i < (int)psk.length()) ? psk[i] : 0x00;
-        EEPROM.write(config_addr(ADDR_CONF_PSK + i), c);
+    // Write PSK, unless the field was left empty to keep the saved one
+    // (the page never shows it: PortalPolicy.h).
+    if (portal::secret_choice(psk.c_str(), config_server->arg("psk_clear") == "1") != portal::Secret::Keep) {
+        if (config_server->arg("psk_clear") == "1") psk = "";
+        for (int i = 0; i < 32; i++) {
+            uint8_t c = (i < (int)psk.length()) ? psk[i] : 0x00;
+            EEPROM.write(config_addr(ADDR_CONF_PSK + i), c);
+        }
+        EEPROM.write(config_addr(ADDR_CONF_PSK + 32), 0x00);
     }
-    EEPROM.write(config_addr(ADDR_CONF_PSK + 32), 0x00);
 
     // Set WiFi mode to STA
     EEPROM.write(eeprom_addr(ADDR_CONF_WIFI), WR_WIFI_STA);
@@ -922,8 +935,17 @@ static void config_handle_save() {
     strncpy(firewall_state.ifac_netname, ifac_name.c_str(), sizeof(firewall_state.ifac_netname) - 1);
 
     String ifac_pass = config_server->arg("ifac_pass");
-    memset(firewall_state.ifac_passphrase, 0, sizeof(firewall_state.ifac_passphrase));
-    strncpy(firewall_state.ifac_passphrase, ifac_pass.c_str(), sizeof(firewall_state.ifac_passphrase) - 1);
+    switch (portal::secret_choice(ifac_pass.c_str(), config_server->arg("ifac_pass_clear") == "1")) {
+        case portal::Secret::Keep:
+            break;
+        case portal::Secret::Clear:
+            memset(firewall_state.ifac_passphrase, 0, sizeof(firewall_state.ifac_passphrase));
+            break;
+        case portal::Secret::Replace:
+            memset(firewall_state.ifac_passphrase, 0, sizeof(firewall_state.ifac_passphrase));
+            strncpy(firewall_state.ifac_passphrase, ifac_pass.c_str(), sizeof(firewall_state.ifac_passphrase) - 1);
+            break;
+    }
 
     // If IFAC is enabled but both fields are empty, disable it
     if (firewall_state.ifac_enabled &&
