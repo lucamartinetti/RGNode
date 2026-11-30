@@ -71,6 +71,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - The reverse table had no cap: a peer sending unique packets to a reachable
   destination grew it at line rate. It now holds at most 512 entries
   (`RNS_REVERSE_TABLE_MAX`), the oldest making room.
+- The link table (one entry per link request the node relays) had no cap
+  either. It now holds at most 256 (`RNS_LINK_TABLE_MAX`): the oldest request
+  still waiting for its proof makes room, and established links are never
+  pushed out (a new request is dropped instead).
 
 ### Removed
 

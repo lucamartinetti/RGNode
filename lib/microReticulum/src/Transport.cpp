@@ -2020,8 +2020,7 @@ static uint32_t ingress_dropped = 0;
 								false,
 								proof_timeout
 							);
-							// CBA ACCUMULATES
-							_link_table.insert({Link::link_id_from_lr_packet(packet), link_entry});
+							if (!remember_link(Link::link_id_from_lr_packet(packet), link_entry)) { return; }
 						}
 						else {
 							TRACE("Transport::inbound: Packet is next-hop other type");
@@ -2182,8 +2181,7 @@ static uint32_t ingress_dropped = 0;
 									packet.receiving_interface(), packet.hops(),
 									packet.destination_hash(), false, proof_timeout
 								);
-								// Each LINKREQUEST gets its own entry (unique link_id)
-								_link_table.insert({Link::link_id_from_lr_packet(packet), link_entry});
+								if (!remember_link(Link::link_id_from_lr_packet(packet), link_entry)) { return; }
 							}
 							else {
 								ReverseEntry reverse_entry(
@@ -2265,7 +2263,7 @@ static uint32_t ingress_dropped = 0;
 										packet.receiving_interface(), packet.hops(),
 										packet.destination_hash(), false, proof_timeout
 									);
-									_link_table.insert({Link::link_id_from_lr_packet(packet), link_entry});
+									if (!remember_link(Link::link_id_from_lr_packet(packet), link_entry)) { return; }
 									DEBUG(" Created link_table entry for backbone LINKREQUEST, link_id=" + Link::link_id_from_lr_packet(packet).toHex());
 								}
 								else {
@@ -4827,6 +4825,33 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 		_reverse_table.erase(_reverse_table.begin());
 	}
 	_reverse_table.push_back({truncated_hash, entry});
+}
+
+// The link table holds an entry per link request the node relays: seconds
+// while it waits for the proof, up to LINK_TIMEOUT once the link is up. It had
+// no cap, so a flood of link requests grew it at line rate. At the cap the
+// oldest request still waiting for its proof makes room; if every entry is an
+// established link, the new request is dropped (false) rather than one of them.
+#ifndef RNS_LINK_TABLE_MAX
+#define RNS_LINK_TABLE_MAX 256
+#endif
+/*static*/ bool Transport::remember_link(const Bytes& link_id, const LinkEntry& entry) {
+	if (_link_table.size() >= RNS_LINK_TABLE_MAX && _link_table.find(link_id) == _link_table.end()) {
+		auto oldest = _link_table.end();
+		for (auto it = _link_table.begin(); it != _link_table.end(); ++it) {
+			if (!it->second._validated && (oldest == _link_table.end() || it->second._timestamp < oldest->second._timestamp)) {
+				oldest = it;
+			}
+		}
+		if (oldest == _link_table.end()) {
+			DEBUG("Link table full of established links, dropping link request " + link_id.toHex());
+			return false;
+		}
+		_link_table.erase(oldest);
+	}
+	// CBA ACCUMULATES
+	_link_table.insert({link_id, entry});
+	return true;
 }
 
 /*static*/ uint16_t Transport::remove_reverse_entries(const std::vector<Bytes>& hashes) {
