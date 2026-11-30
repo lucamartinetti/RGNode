@@ -26,6 +26,7 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include "Utilities.h"
+#include "CsmaWait.h"
 
 // CBA Firewall Mode
 // NOTE: FIREWALL_MODE is the compile flag for Firewall Mode.
@@ -3015,48 +3016,31 @@ void validate_status() {
 #endif
 
 static uint32_t _tx_blocked_last_log = 0;
+static csma::Wait csma_wait;   // CsmaWait.h
+
 void tx_queue_handler() {
   #ifdef FIREWALL_MODE
     if (lora_tx_busy()) { return; }  // one frame on air at a time; TxDone ends it
   #endif
   if (!airtime_lock && queue_height > 0) {
-    if (csma_cw == -1) {
-      csma_cw = random(cw_min, cw_max);
-      cw_wait_target = csma_cw * csma_slot_ms;
-    }
-
-    if (difs_wait_start == -1) {                                                  // DIFS wait not yet started
-      if (medium_free()) { difs_wait_start = millis(); return; }                  // Set DIFS wait start time
-      else               {
-        uint32_t _now = millis();
-        if (_now - _tx_blocked_last_log >= 2000) {
-          _tx_blocked_last_log = _now;
-          VERBOSEF("[LoRa] TX BLOCKED: dcd=%d avoidint=%d interference=%d rssi=%d noise=%d",
-              (int)dcd, (int)avoid_interference, (int)interference_detected,
-              (int)current_rssi, (int)noise_floor);
-        }
-        return; } }                                                               // Medium not yet free, continue waiting
-    
-    else {                                                                        // We are waiting for DIFS or CW to pass
-      if (!medium_free()) { difs_wait_start = -1; cw_wait_start = -1; return; }   // Medium became occupied while in DIFS wait, restart waiting when free again
-      else {                                                                      // Medium is free, so continue waiting
-        if (millis() - difs_wait_start < difs_ms) { return; }                     // DIFS has not yet passed, continue waiting (wrap-safe)
-        else {                                                                    // DIFS has passed, and we are now in CW wait
-          if (cw_wait_start == -1) { cw_wait_start = millis(); return; }          // If we haven't started counting CW wait time, do it from now
-          else {                                                                  // If we are already counting CW wait time, add it to the counter
-            cw_wait_passed += millis()-cw_wait_start; cw_wait_start   = millis();
-            if (cw_wait_passed < cw_wait_target) { return; }                      // Contention window wait time has not yet passed, continue waiting
-            else {                                                                // Wait time has passed, flush the queue
-              #ifdef FIREWALL_MODE
-                lora_tx_start_queued();  // one packet; CSMA runs again for the next
-              #else
-              bool should_flush = !lora_limit_rate && !lora_guard_rate;
-              if (should_flush) { flush_queue(); } else { pop_queue(); }
-              #endif
-              cw_wait_passed = 0; csma_cw = -1; difs_wait_start = -1; cw_wait_start = -1; }  // the next frame waits its own window
-          }
-        }
+    const bool free = medium_free();
+    if (!free && !csma_wait.difs_started) {                                       // Medium not yet free, continue waiting
+      uint32_t _now = millis();
+      if (_now - _tx_blocked_last_log >= 2000) {
+        _tx_blocked_last_log = _now;
+        VERBOSEF("[LoRa] TX BLOCKED: dcd=%d avoidint=%d interference=%d rssi=%d noise=%d",
+            (int)dcd, (int)avoid_interference, (int)interference_detected,
+            (int)current_rssi, (int)noise_floor);
       }
+    }
+    // Free channel, DIFS, then this frame's contention window (CsmaWait.h).
+    if (csma_wait.ready(millis(), free, difs_ms, csma_slot_ms, [] { return (uint32_t)random(cw_min, cw_max); })) {
+      #ifdef FIREWALL_MODE
+        lora_tx_start_queued();  // one packet; CSMA runs again for the next
+      #else
+      bool should_flush = !lora_limit_rate && !lora_guard_rate;
+      if (should_flush) { flush_queue(); } else { pop_queue(); }
+      #endif
     }
   }
 }
