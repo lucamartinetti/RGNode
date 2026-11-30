@@ -1750,10 +1750,11 @@ static uint32_t ingress_dropped = 0;
 			//   TIER 1 (seed + check): user-facing destinations —
 			//     dest_hash, link_id, path_req_target, announce_ratchet.
 			//     These get added to WL#2 on pass.
-			//   TIER 2 (check only): relay infrastructure —
-			//     truncated_hash, transport_id.  These can PERMIT a
-			//     packet through but are NEVER added to WL#2, because
-			//     they represent relay nodes, not user traffic.
+			//   A transport id (the relay a packet is addressed to) is
+			//   neither: it used to permit a packet ("tier 2"), but no
+			//   transport id is ever whitelisted, so it matched only when
+			//   a sender chose a known address for it, and then the
+			//   packet's destination was whitelisted (FIREWALL_ADDRESSES.md).
 			auto wl_add = [&](const Bytes& addr, const char* tag) {
 				if (!addr) return;
 				if (_control_hashes.find(addr) != _control_hashes.end()) return;
@@ -1790,25 +1791,15 @@ static uint32_t ingress_dropped = 0;
 			}
 
 
-			// Tier 2: relay infrastructure (checked, NEVER seeded)
-			std::vector<Bytes> relay_addrs;
-			if (packet.header_type() == Type::Packet::HEADER_2 && packet.transport_id()) {
-				relay_addrs.push_back(packet.transport_id());
-			}
 			// Note: getTruncatedHash() is NOT included — it's a
 			// per-packet content hash, not a node identity. It can
 			// never match a whitelist entry and seeding it wastes a
 			// WL#2 slot with garbage.
 
-			// ── Transitive match: any Tier 1 or Tier 2 address known? ──
+			// ── Transitive match: any of these addresses known? ──
 			bool any_known = false;
 			for (auto& a : addrs) {
 				if (wl_known(a)) { any_known = true; break; }
-			}
-			if (!any_known) {
-				for (auto& a : relay_addrs) {
-					if (wl_known(a)) { any_known = true; break; }
-				}
 			}
 
 			if (is_backbone) {

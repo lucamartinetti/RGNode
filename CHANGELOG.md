@@ -22,6 +22,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- Firewall: a packet from the backbone whose transport id (the relay it is
+  addressed to) was any address the firewall knew passed, and its destination
+  was whitelisted, so that destination's backbone announces then reached the
+  path table and LoRa. Transport ids no longer let packets through.
+
 - A cache request naming an announce the node had cached rebooted the node:
   the announce was replayed without an interface and the firewall's check
   asserted. Such requests now go on as ordinary packets, and a packet without

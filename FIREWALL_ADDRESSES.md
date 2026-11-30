@@ -7,8 +7,15 @@ Every packet that reaches the firewall has its addresses extracted, checked agai
 | Tier | Purpose | Examples |
 |------|---------|----------|
 | **Tier 1 — seed + check** | User-facing destinations. Added to WL#2 when the packet passes. Checked for `any_known`. | `destination_hash`, `link_id`, queried destination, ratchet hash |
-| **Tier 2 — check only** | Relay infrastructure. Can PERMIT a packet through if already known, but NEVER added to WL#2. | `transport_id` |
-| **Removed** | Useless or harmful. | `getTruncatedHash()` (per-packet content hash, not an identity) |
+| **Removed** | Useless or harmful. | `getTruncatedHash()` (per-packet content hash, not an identity); `transport_id` (see below) |
+
+A packet's transport id (the relay a `HEADER_2` packet is addressed to) used
+to be "tier 2": checked, never seeded. Since no transport id is ever seeded,
+it could only match when a sender put a known address there, such as the
+hash of a device on the LAN; the packet then passed and its destination was
+seeded into WL#2, after which that destination's announces from the backbone
+reached the path table and LoRa. A transport id no longer lets a packet
+through (`tests/host/test_firewall.cpp`).
 
 ---
 
@@ -21,7 +28,7 @@ A node telling the network "I exist, here's how to reach me."
 | Field | What it is | Seed? | Check? |
 |-------|------------|:-----:|:------:|
 | `packet.destination_hash()` | The hash being announced (the destination's identity) | ✅ | ✅ |
-| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ✅ |
+| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ❌ |
 | Ratchet pubkey hash | `Identity::truncated_hash(packet.data().mid(84,32))` — the destination's ratchet encryption key (only when `context_flag == FLAG_SET` and `data().size() >= 116`) | ✅ | ✅ |
 
 ### LINKREQUEST (`packet_type == 2`)
@@ -31,7 +38,7 @@ A node asking another node to establish an encrypted link.
 | Field | What it is | Seed? | Check? |
 |-------|------------|:-----:|:------:|
 | `packet.destination_hash()` | The destination being requested | ✅ | ✅ |
-| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ✅ |
+| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ❌ |
 | `Link::link_id_from_lr_packet(packet)` | Link identifier — needed so the returning LRPROOF can pass the firewall | ✅ | ✅ |
 
 ### DATA (`packet_type == 0`)
@@ -41,7 +48,7 @@ General-purpose data. Path requests are DATA packets addressed to a control dest
 | Field | What it is | Seed? | Check? |
 |-------|------------|:-----:|:------:|
 | `packet.destination_hash()` | Where the packet is going | ✅ | ✅ |
-| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ✅ |
+| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ❌ |
 | Queried destination hash | `packet.data().left(16)` — present only when the DATA packet is a **path request**: `destination_hash` matches a control hash (path.request or tunnel.synthesize) AND `data().size() >= 16`. This is the hash the sender wants to discover a path to. | ✅ | ✅ |
 
 ### PROOF (`packet_type == 3`)
@@ -51,7 +58,7 @@ Delivery confirmation or link request proof (LRPROOF).
 | Field | What it is | Seed? | Check? |
 |-------|------------|:-----:|:------:|
 | `packet.destination_hash()` | For LRPROOF: the `link_id` from the original LINKREQUEST. For regular proofs: the destination hash. | ✅ | ✅ |
-| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ✅ |
+| `packet.transport_id()` | Relay transport instance (HEADER_2 only) | ❌ | ❌ |
 
 A proof from the backbone seeds nothing, and passes only when it answers
 this node's traffic: a link id in the link table, a packet hash in the
@@ -108,8 +115,7 @@ Addresses matching `_control_hashes` (path.request, tunnel.synthesize) are **nev
 ```
 For every packet:
   1. Extract Tier 1 addresses (seed + check)
-  2. Extract Tier 2 addresses (check only)
-  3. any_known = any Tier 1 or Tier 2 address is in WL#1 or WL#2,
+  2. any_known = any Tier 1 address is in WL#1 or WL#2,
                  or is a link id in the link table
   
   If backbone:
