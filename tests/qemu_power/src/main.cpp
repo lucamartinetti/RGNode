@@ -48,13 +48,7 @@ static void emu_restart_as(esp_reset_reason_t reason) {
 #define POWER_GUARD_RESET_REASON() emu_reset_reason()
 #define POWER_GUARD_WAKEUP_CAUSE() emu_wakeup_cause()
 
-// As in the firmware (Config.h, FirewallMode.h, Boards.h for the V4)
-#define config_addr(a) (a)
-#define FIREWALL_ENABLE_BYTE 0x73
-#define ADDR_CONF_PG_EN         0x2F0
-#define ADDR_CONF_PG_OFF        0x2F1
-#define ADDR_CONF_PG_ON         0x2F3
-#define ADDR_CONF_PG_CHECK      0x2F5
+// As in the firmware (Boards.h for the V4)
 const int pin_cs = 8, pin_reset = 12, pin_dio = 14, pin_busy = 13, pin_rxen = -1;
 #define LORA_PA_PWR_EN 7
 #define Vext GPIO_NUM_36
@@ -96,7 +90,6 @@ extern "C" {
 #include <esp_rom_sys.h>
 esp_err_t __real_gpio_hold_en(gpio_num_t pin);
 esp_err_t __real_gpio_hold_dis(gpio_num_t pin);
-void __real_gpio_deep_sleep_hold_en(void);
 RTC_NOINIT_ATTR uint64_t emu_timer_us;
 esp_err_t __wrap_esp_sleep_enable_timer_wakeup(uint64_t us) { emu_timer_us = us; return ESP_OK; }
 esp_err_t __wrap_esp_sleep_enable_ext0_wakeup(gpio_num_t pin, int level) {
@@ -105,7 +98,6 @@ esp_err_t __wrap_esp_sleep_enable_ext0_wakeup(gpio_num_t pin, int level) {
 }
 esp_err_t __wrap_gpio_hold_en(gpio_num_t pin) { esp_rom_printf("EMU hold %d\r\n", (int)pin); return __real_gpio_hold_en(pin); }
 esp_err_t __wrap_gpio_hold_dis(gpio_num_t pin) { esp_rom_printf("EMU release %d\r\n", (int)pin); return __real_gpio_hold_dis(pin); }
-void __wrap_gpio_deep_sleep_hold_en(void) { esp_rom_printf("EMU hold in sleep\r\n"); __real_gpio_deep_sleep_hold_en(); }
 void __wrap_esp_deep_sleep_start(void) {
     esp_rom_printf("EMU deep sleep %llu s\r\n", emu_timer_us / 1000000ULL);
     emu_restart_as(ESP_RST_DEEPSLEEP);
@@ -163,7 +155,6 @@ void loop() {
             power_guard::Settings s;
             s.enabled = en != 0; s.off_mv = off; s.on_mv = on; s.check_min = check;
             power_guard_settings_store(s);
-            EEPROM.commit();
             power_guard::Settings back = power_guard_settings_load();
             Serial.printf("EMU ok settings en=%d off=%u on=%u check=%u\r\n", back.enabled, back.off_mv, back.on_mv, back.check_min);
         }

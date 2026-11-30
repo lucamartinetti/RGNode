@@ -440,18 +440,22 @@ bool init_pmu() {
     // V3.2 has a transistor and active high
     // put the pin input mode and read it.  if it's high, we have V3 or V3.1
     // other wise, it's a V3.2
-    uint16_t pin_ctrl_value;
+    // Found once, from the pin as it is after reset: the battery guard
+    // (PowerGuardEsp32.h) calls this before setup() does, and a pin just
+    // driven reads what it was driven to, not its pull-up.
+    static int8_t pin_ctrl_found = -1;
     uint8_t pin_ctrl_active = LOW;
-    pinMode(pin_ctrl, INPUT);
-    pin_ctrl_value = digitalRead(pin_ctrl);
-    if(pin_ctrl_value == HIGH) {
-      // We have either a V3 or V3.1
-      pin_ctrl_active = LOW;
+    if (pin_ctrl_found < 0) {
+      pinMode(pin_ctrl, INPUT);
+      if (digitalRead(pin_ctrl) == HIGH) {
+        // We have either a V3 or V3.1
+        pin_ctrl_found = LOW;
+      } else {
+        // We have a V3.2
+        pin_ctrl_found = HIGH;
+      }
     }
-    else {
-      // We have a V3.2
-      pin_ctrl_active = HIGH;
-    }
+    pin_ctrl_active = (uint8_t)pin_ctrl_found;
     pinMode(pin_ctrl,OUTPUT);
     digitalWrite(pin_ctrl, pin_ctrl_active);
     return true;

@@ -8,8 +8,8 @@
 //  Three calls from RNode_Firmware.ino:
 //    power_guard_early()  first thing in setup(): on a timer wake during a
 //                         rest, look at the cell and go back to sleep at once
-//                         (about 30 ms awake), before USB serial and its 2 s
-//                         wait;
+//                         (a fraction of a second awake), before USB serial
+//                         and its 2 s wait;
 //    power_guard_boot()   once the settings are readable (after
 //                         EEPROM.begin()), before the display, WiFi,
 //                         Bluetooth and the radio start;
@@ -23,7 +23,7 @@
 #define HAS_POWER_GUARD 1
 
 #include <Arduino.h>
-#include <EEPROM.h>
+#include <Preferences.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <driver/gpio.h>
@@ -40,38 +40,47 @@ static power_guard::Monitor  pg_monitor = power_guard::monitor();
 static bool     pg_decided_early = false;
 static uint32_t pg_last_tick_ms = 0;
 
-// ── Settings (EEPROM, FirewallMode.h has the addresses) ────────────────────
+// ── Settings (NVS namespace "pguard") ───────────────────────────────────────
+// Not in the EEPROM image: its free config bytes end at 0x2D7, where the
+// firmware hash target begins (Device.h), and later branches need the rest.
 
-static uint16_t pg_read_u16(int addr) {
-    return (uint16_t)((EEPROM.read(config_addr(addr)) << 8) | EEPROM.read(config_addr(addr + 1)));
-}
+static const char* PG_NVS_NS = "pguard";
 
 inline power_guard::Settings power_guard_settings_load() {
-    power_guard::Settings s;
-    s.enabled = EEPROM.read(config_addr(ADDR_CONF_PG_EN)) != 0x00;  // unset = on
-    s.off_mv = pg_read_u16(ADDR_CONF_PG_OFF);
-    s.on_mv = pg_read_u16(ADDR_CONF_PG_ON);
-    s.check_min = EEPROM.read(config_addr(ADDR_CONF_PG_CHECK));
+    power_guard::Settings s = power_guard::default_settings();
+    Preferences p;
+    if (p.begin(PG_NVS_NS, true)) {
+        s.enabled = p.getUChar("en", 1) != 0;
+        s.off_mv = p.getUShort("off", s.off_mv);
+        s.on_mv = p.getUShort("on", s.on_mv);
+        s.check_min = p.getUShort("chk", s.check_min);
+        p.end();
+    }
     return power_guard::sanitize(s);
 }
 
-// Writes without committing: the setup page's save commits.
+// Saved at once (the setup page's save calls it).
 inline void power_guard_settings_store(power_guard::Settings s) {
     s = power_guard::sanitize(s);
-    EEPROM.write(config_addr(ADDR_CONF_PG_EN), s.enabled ? FIREWALL_ENABLE_BYTE : 0x00);
-    EEPROM.write(config_addr(ADDR_CONF_PG_OFF), s.off_mv >> 8);
-    EEPROM.write(config_addr(ADDR_CONF_PG_OFF + 1), s.off_mv & 0xFF);
-    EEPROM.write(config_addr(ADDR_CONF_PG_ON), s.on_mv >> 8);
-    EEPROM.write(config_addr(ADDR_CONF_PG_ON + 1), s.on_mv & 0xFF);
-    EEPROM.write(config_addr(ADDR_CONF_PG_CHECK), (uint8_t)s.check_min);
+    Preferences p;
+    if (p.begin(PG_NVS_NS, false)) {
+        p.putUChar("en", s.enabled ? 1 : 0);
+        p.putUShort("off", s.off_mv);
+        p.putUShort("on", s.on_mv);
+        p.putUShort("chk", s.check_min);
+        p.end();
+    }
     pg_settings = s;
 }
 
-// ── Pins held through deep sleep ────────────────────────────────────────────
-// The radio's chip select high (a floating one can wake the SX1262), and on
-// a V4 the front-end's power off, the display's power (Vext, active low) off
-// and the battery divider off. Pin holds outlive the wake, so the next boot
-// releases them before anything drives these pins.
+// ── Pins through deep sleep ─────────────────────────────────────────────────
+// Held, as MeshCore does on the V4: the radio's chip select high (a floating
+// one can wake the SX1262) and, on a V4, the front-end's power off. Both are
+// RTC pads (GPIO8, GPIO7), whose hold needs nothing else powered and touches
+// no other pin. Holds outlive the wake, so every start releases them, level
+// set first so the pin never floats (ESP-IDF's gpio_hold_dis() note).
+// Not held, set as sleep_now() sets them: on a V4 the display's power (Vext,
+// active low) off and the battery divider off.
 
 #if BOARD_MODEL == BOARD_HELTEC32_V4
 static bool pg_divider_switched() {
@@ -82,10 +91,13 @@ static bool pg_divider_switched() {
 }
 #endif
 
-static void pg_hold(int pin, int level) {
-    // Level first, then let go of an old hold: the pin never floats between.
+static void pg_set(int pin, int level) {
     pinMode(pin, OUTPUT);
     digitalWrite(pin, level);
+}
+
+static void pg_hold(int pin, int level) {
+    pg_set(pin, level);
     gpio_hold_dis((gpio_num_t)pin);
     gpio_hold_en((gpio_num_t)pin);
 }
@@ -94,19 +106,17 @@ static void pg_hold_pins() {
     pg_hold(pin_cs, HIGH);
     #if BOARD_MODEL == BOARD_HELTEC32_V4
     pg_hold(LORA_PA_PWR_EN, LOW);
-    pg_hold(Vext, HIGH);
-    if (pg_divider_switched()) pg_hold(pin_ctrl, LOW);
+    pg_set(Vext, HIGH);
+    if (pg_divider_switched()) pg_set(pin_ctrl, LOW);
     #endif
-    gpio_deep_sleep_hold_en();
 }
 
 static void pg_release_pins() {
-    gpio_deep_sleep_hold_dis();
+    pg_set(pin_cs, HIGH);
     gpio_hold_dis((gpio_num_t)pin_cs);
     #if BOARD_MODEL == BOARD_HELTEC32_V4
+    pg_set(LORA_PA_PWR_EN, LOW);
     gpio_hold_dis((gpio_num_t)LORA_PA_PWR_EN);
-    gpio_hold_dis((gpio_num_t)Vext);
-    if (pg_divider_switched()) gpio_hold_dis((gpio_num_t)pin_ctrl);
     #endif
 }
 
@@ -119,10 +129,7 @@ static uint16_t pg_read_mv() {
     #if defined(RTNODE_EMULATED)
     return 0;     // Espressif's QEMU has no ADC: analogRead() never returns there
     #endif
-    #if BOARD_MODEL == BOARD_HELTEC32_V4
-    if (pg_divider_switched()) gpio_hold_dis((gpio_num_t)pin_ctrl);
-    #endif
-    init_pmu();   // switches the divider on (the V3's polarity is found here)
+    init_pmu();   // switches the divider on (the V3's polarity is found once, Power.h)
     delay(10);    // let the divider's capacitor settle
     const int n = 15;
     uint16_t v[n];
@@ -195,13 +202,17 @@ static void pg_print_mv(uint16_t mv) {
 void power_guard_early() {
     power_guard::load(pg_retained);
     pg_cause = pg_classify();
+    // Pins are held only by a guard sleep, and a hold outlives only a deep
+    // sleep wake (any reset clears it): release on such a wake, and leave
+    // the pins alone on every other start.
+    bool woke = POWER_GUARD_RESET_REASON() == ESP_RST_DEEPSLEEP;
     if (pg_cause == power_guard::Cause::TimerWake && pg_retained.resting) {
         uint16_t mv = pg_read_mv();
         power_guard::Decision d = power_guard::at_boot(pg_retained, power_guard::retained_settings(pg_retained), pg_cause, mv);
         if (d.sleep) pg_deep_sleep(d.seconds, true);   // the other pins are still held
         pg_decided_early = true;
     }
-    pg_release_pins();
+    if (woke) pg_release_pins();
 }
 
 void power_guard_boot() {

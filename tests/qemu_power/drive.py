@@ -15,7 +15,7 @@ minutes.
 import argparse, os, queue, re, shutil, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HELD = {8, 7, 36, 37}   # chip select, front-end power, Vext, divider (Heltec V4)
+HELD = {8, 7}   # chip select, front-end power (Heltec V4); RTC pads
 
 
 class Board:
@@ -122,7 +122,7 @@ def run(board, report):
     board.power_on()
     b, seen = board.boot_line()
     report.check(b is not None and b["cause"] == 0 and b["rests"] == 0, "power-on: the guard sees a power-on and a clean record")
-    report.check({p for a, p in holds(seen) if a == "release"} >= HELD, "every start releases the held pins first")
+    report.check(not holds(seen), "a power-on leaves the pins alone")
 
     print("power-on below 'wake above', the panel charging 20 mV a look")
     m, _ = board.send("settings 1 3400 3550 5", r"^EMU ok settings (.*)")
@@ -135,14 +135,16 @@ def run(board, report):
     report.check(m and m.group(1) == "5", "asleep for the 5 'minutes' set")
     report.check(any(l == "EMU radio asleep" for l in seen), "the radio is put to sleep first")
     hs = holds(seen)
-    report.check({p for a, p in hs if a == "hold"} == HELD and any(l == "EMU hold in sleep" for l in seen),
-                 "chip select, front-end power, Vext and the divider are held through sleep")
+    report.check({p for a, p in hs if a == "hold"} == HELD,
+                 "chip select and front-end power are held through sleep, nothing else")
     report.check(any("wake pin 0 level 0" in l for l in seen), "the PRG button (GPIO0, low) can wake it")
     b, seen = board.boot_line()
     early = [l for l in seen if l.startswith("EMU deep sleep")]
     report.check(len(early) == 2, "two timer wakes went straight back to sleep (3.52, 3.54 V): %d" % len(early))
     report.check(not any("[Power]" in l or "EMU radio" in l for l in seen),
                  "those wakes printed nothing and did not touch the radio")
+    report.check({p for a, p in holds(seen) if a == "release"} == HELD and holds(seen)[-1][0] == "release",
+                 "the wake that starts the node releases both held pins")
     report.check(b and b["cause"] == 2 and b["resting"] == 0 and b["early_sleeps"] == 2 and b["v"] == 3560,
                  "the third wake (3.56 V) starts the node")
     report.check(b and b["rests"] == 1 and b["checks"] == 2 and b["slept"] == 15 and b["why"] == 1,

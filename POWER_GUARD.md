@@ -52,15 +52,19 @@ default:
 | While running, every second | the averaged reading the display shows | below **sleep below** for a whole minute (a reading above sleep below + 50 mV starts the minute again) |
 | A second brownout restart in a row | — | always: 5 minutes, then 10, 20, 40, and at most an hour each time it happens again |
 
-While it sleeps the node holds the radio's chip select high, and on a V4 the
-front-end's power and the display's power off and the battery divider
-disconnected; the next start releases them before anything uses those pins.
+While it sleeps the node holds the radio's chip select high and, on a V4, the
+front-end's power off (both RTC pads, held as MeshCore does on the V4); the
+display's power and the battery divider are switched off as the firmware's own
+power-off does. The wake releases the holds before anything uses those pins;
+other starts leave the pins alone.
 It wakes on its timer (**look every**, 30 minutes) to look again, or when PRG
 is pressed. A press wakes it whatever the battery, so it can be seen and set
-up; if the battery is still low it goes back to sleep a minute later.
+up; it runs until the battery is below sleep below for a minute (between the
+two voltages it stays up).
 
-A timer wake that finds the battery still low is back asleep within about
-30 ms, before USB serial starts, so a week of looks every 30 minutes costs
+A timer wake that finds the battery still low is back asleep within a
+fraction of a second (the chip's own start, then about 30 ms of the guard),
+before USB serial starts, so a week of looks every 30 minutes costs
 less than a minute of running. The board's charger works on its own while the
 chip sleeps.
 
@@ -86,8 +90,9 @@ On the setup page, section "Battery Guard":
 | Look every | 30 minutes | 5–240 |
 
 The section also shows the battery now and the last sleep (why, at what
-voltage, for how long, how many since power-on). Saved at config addresses
-`0x2F0`–`0x2F5` (`FirewallMode.h`).
+voltage, for how long, how many since power-on). Saved in NVS, namespace
+`pguard`, not in the EEPROM image (whose free config bytes end at `0x2D7`,
+below the firmware hash).
 
 The voltages are the ones the display and telemetry show, on the board's
 uncalibrated ADC: a board that reads high sleeps later than set (see the
@@ -123,7 +128,8 @@ again at night: that is the intended winter behaviour.
   `power_guard_early()`, `power_guard_boot()` (after `EEPROM.begin()`),
   `power_guard_loop()`.
 - `Power.h`: `battery_read_volts()`, one reading, now shared by
-  `measure_battery()` and the guard.
+  `measure_battery()` and the guard; on a V3, `init_pmu()` finds the divider's
+  polarity once, since the guard calls it before `setup()` does.
 - `FirewallConfig.h`: the setup page section.
 
 ## Tests

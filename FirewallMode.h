@@ -115,12 +115,6 @@
 #define ADDR_CONF_TLM_EN        0x240 // Telemetry (1 byte; 0x73 = on, 0x00 or 0xFF = off)
 #define ADDR_CONF_TLM_HOURS     0x241 // Hours between announces of the telemetry address (1 byte; 0x00 or 0xFF = the default)
 #define ADDR_CONF_TLM_REQ       0x242 // Requesters: 4 LXMF addresses of 16 bytes (all 0x00 or all 0xFF = none)
-// Battery guard (PowerGuardEsp32.h). 0x240-0x2EF are left to telemetry and
-// firmware updates, which other branches put there.
-#define ADDR_CONF_PG_EN         0x2F0 // Battery guard (1 byte; 0x00 = off, 0x73 or 0xFF = unset = on)
-#define ADDR_CONF_PG_OFF        0x2F1 // Sleep below, mV (2 bytes, big-endian; out of range = 3400)
-#define ADDR_CONF_PG_ON         0x2F3 // Wake above, mV (2 bytes, big-endian; out of range = 3650)
-#define ADDR_CONF_PG_CHECK      0x2F5 // Minutes between looks while asleep (1 byte; out of range = 30)
 // Extra backbone slots 1-3 (slot 0 remains in the legacy BTCP/BHOST/BHPORT
 // fields for backward compatibility with existing devices).
 #define ADDR_CONF_BSLOT_BASE    0x173

@@ -1006,8 +1006,9 @@ static void config_handle_save() {
         long hours = config_server->arg("tlm_hours").toInt();
         firewall_state.telemetry_announce_hours = (hours >= 1 && hours <= 24) ? (uint8_t)hours : 0;
     }
+
 #if defined(HAS_POWER_GUARD)
-    // ── Battery guard (written here, committed with the rest) ──
+    // ── Battery guard (its own NVS namespace, saved at once) ──
     if (config_server->hasArg("pg_en")) {
         // Volts to mV; anything out of range becomes 0, which sanitize() replaces.
         auto to_mv = [](const String& volts) -> uint16_t {
