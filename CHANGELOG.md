@@ -40,6 +40,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   allows, a full frame takes longer (SF12 at 62.5 kHz and 4/8: about 29 s),
   so the node restarted every time it relayed a long announce. The limit is
   now at least twice a full frame's airtime.
+- LoRa: when memory for a received packet could not be allocated, the
+  packet's bytes stayed in the receive buffer, and the next packet was
+  appended to them (or the old one delivered again). The packet is now
+  dropped cleanly.
 
 - Bluetooth: when a phone raised the MTU while a packet was going out, the
   next fragments were cut for the new MTU from positions past the end of the

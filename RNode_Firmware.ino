@@ -1693,7 +1693,9 @@ void ISR_VECT receive_callback(int packet_size) {
         // Allocate packet struct, but abort if there
         // is not enough memory available.
         modem_packet_t *modem_packet = modem_packet_alloc(read_len);
-        if(!modem_packet) { memory_low = true; return; }
+        // (The packet is dropped: read_len goes back to 0, or the next
+        // packet would be appended to this one's bytes.)
+        if(!modem_packet) { memory_low = true; read_len = 0; return; }
 
         // Get packet RSSI and SNR
         #if MCU_VARIANT == MCU_ESP32
