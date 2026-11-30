@@ -80,6 +80,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - `Cryptography::randomnum()` repeated its first random byte four times, so it
   had 256 values; the random wait before an announce is rebroadcast had 256
   steps. (Keys and other random bytes were not affected.)
+- Battery guard docs: without a battery the guard does not sleep for a low
+  cell but does pause after brownouts in a row; the setup page and the docs
+  said it did nothing.
 
 ### Changed (security)
 

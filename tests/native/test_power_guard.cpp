@@ -121,6 +121,13 @@ static void test_absent_battery() {
         bool slept = false;
         for (uint32_t t = 0; t < 10 * 60 * 1000; t += 1000) slept |= tick(r, m, s, t, mv).sleep;
         check(!slept, "no cell, no sleep while running");
+
+        // Brownouts in a row still pause it: the supply cannot carry the node
+        // (POWER_GUARD.md), whatever the divider reads.
+        Retained b = fresh();
+        check(!at_boot(b, s, Cause::Brownout, mv).sleep, "no cell, one brownout runs");
+        Decision d = at_boot(b, s, Cause::Brownout, mv);
+        check(d.sleep && d.reason == Reason::Brownouts, "no cell, a second brownout in a row pauses");
     }
 }
 

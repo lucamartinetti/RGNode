@@ -541,7 +541,7 @@ static void config_send_html() {
             "instead of browning out and restarting all night, and wakes on a timer to look again: "
             "it runs once the battery is back above the second voltage. After two brownout "
             "restarts in a row it also sleeps, 5 minutes at first, up to an hour. "
-            "The PRG button wakes it at any time. On by default; nothing happens without a battery.</p>"
+            "The PRG button wakes it at any time. On by default; without a battery only the brownout pause applies.</p>"
             "<label>Battery Guard</label>"
             "<select name='pg_en'>"
         );

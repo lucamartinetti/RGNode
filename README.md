@@ -220,7 +220,7 @@ Bluetooth peers speak one of two protocols, both other projects' work: the nativ
 #### 🔋 Battery Guard
 | Field | Description |
 |-------|-------------|
-| **Battery Guard** | Enable/Disable. **Enabled by default**; does nothing without a battery |
+| **Battery Guard** | Enable/Disable. **Enabled by default**; without a battery it only pauses after brownouts in a row |
 | **Sleep below** | `3.40` V — sleeps once the battery stays below this for a minute |
 | **Wake above** | `3.55` V — after a sleep, a power-on or a brownout, starts only above this |
 | **Look every** | `30` minutes — how often a sleeping node wakes to look at the battery |
