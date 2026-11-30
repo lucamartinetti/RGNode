@@ -1726,6 +1726,14 @@ static uint32_t ingress_dropped = 0;
 	TRACE("Transport::inbound: destination=" + packet.destination_hash().toHex() + " hops=" + std::to_string(packet.hops()));
 
 	packet.receiving_interface(interface);
+	// hops is one byte: 255 + 1 wrapped to 0, and the packet looked like it
+	// came from a direct neighbour (an announce became the best path and was
+	// rebroadcast as the node's own, past the LoRa announce cap). Python's
+	// hops never wrap; nothing legitimate arrives after 255 hops.
+	if (packet.hops() == 0xFF) {
+		DEBUG("Transport::inbound: packet with 255 hops dropped");
+		return;
+	}
 	packet.hops(packet.hops() + 1);
 
 	// Helper: determine destination zone from path table / local dests

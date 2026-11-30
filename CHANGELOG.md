@@ -36,6 +36,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - A path request for a destination whose announce was waiting to be
   rebroadcast led to a use after free when the announce was put back in the
   announce table (heap corruption on routine traffic).
+- A packet arriving with 255 hops wrapped to 0 hops: an announce became the
+  best path and was rebroadcast as if it were the node's own, past the LoRa
+  announce cap. Such packets are now dropped.
 
 ### Changed
 
