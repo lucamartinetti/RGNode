@@ -19,6 +19,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Host tests for the Reticulum stack (`tests/host/run.sh`): the library built
   on Linux with AddressSanitizer and UndefinedBehaviorSanitizer, a node with
   fake interfaces and an in-memory filesystem.
+- Continuous integration (`.github/workflows/tests.yml`): the native and host
+  tests, the telemetry and network stamp checks against Reticulum and LXMF,
+  the collector and portal checks, and the V4, V4 R8 and V3 builds, on every
+  push.
 - PLATFORM.md: what the firmware depends on, which libraries to keep or
   replace, and a step-by-step way off Arduino onto plain ESP-IDF.
 
