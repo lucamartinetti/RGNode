@@ -192,6 +192,12 @@ Link::Link(const Destination& destination /*= {Type::NONE}*/, Callbacks::establi
 			}
 
 			link.mode(mode_from_lr_packet(packet));
+			// The mode is three bits from the wire; only enabled modes have
+			// keys to derive (Python rejects the rest in handshake()).
+			if (ENABLED_MODES.find(link.get_mode()) == ENABLED_MODES.end()) {
+				DEBUGF("Link request with mode %d, which is not enabled, dropped", (int)link.get_mode());
+				return {Type::NONE};
+			}
 
 			// TODO: Remove debug
 			DEBUGF("Incoming link request with mode %d", link.get_mode());
@@ -257,7 +263,7 @@ void Link::handshake() {
 		uint16_t derived_key_length;
 		if (_object->_mode == RNS::Type::Link::MODE_AES128_CBC) derived_key_length = 32;
 		else if (_object->_mode == RNS::Type::Link::MODE_AES256_CBC) derived_key_length = 64;
-		else throw new std::invalid_argument("Invalid link mode "+std::to_string(_object->_mode)+" on "+toString());
+		else throw std::invalid_argument("Invalid link mode "+std::to_string(_object->_mode)+" on "+toString());
 
 		_object->_derived_key = Cryptography::hkdf(
 			derived_key_length,
@@ -1481,7 +1487,7 @@ RequestReceipt::RequestReceipt(const Link& link, const PacketReceipt& packet_rec
 		_object->_timeout = timeout;
 	}
 	else {
-		throw new std::invalid_argument("No timeout specified for request receipt");
+		throw std::invalid_argument("No timeout specified for request receipt");
 	}
 
 	_object->_callbacks._response = response_callback;

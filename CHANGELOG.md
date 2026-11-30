@@ -29,6 +29,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - An encrypted packet whose token had a valid HMAC but no ciphertext rebooted
   the node (a null read in the PKCS7 unpadding). Tokens must now hold at least
   one whole AES block, and unpadding rejects anything but whole blocks.
+- A link request with a link mode the node does not support rebooted it,
+  whether it was for one of the node's destinations (an exception thrown as a
+  pointer, past every catch) or relayed with its MTU re-encoded (an uncaught
+  exception). Such requests are now dropped, as Reticulum does.
 
 ### Changed
 

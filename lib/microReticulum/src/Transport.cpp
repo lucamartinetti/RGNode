@@ -347,23 +347,33 @@ static inline bool is_resource_ctx(uint8_t ctx) {
 
 // RETICULUM_BEHAVIOUR.md §6: a link request this node relays asks for no
 // larger link MTU than both interfaces it crosses here can carry. raw is the
-// request as it will go out on onward.
-static void fit_link_request_mtu(const Packet& request, const Interface& onward, Bytes& raw) {
+// request as it will go out on onward. False: drop the request (its mode is
+// not one this node can re-encode, as Python drops it).
+static bool fit_link_request_mtu(const Packet& request, const Interface& onward, Bytes& raw) {
 	const uint16_t asked = Link::mtu_from_lr_packet(request);
-	if (asked == 0) { return; }
+	if (asked == 0) { return true; }
 	auto without_mtu = [&raw]() { return raw.left(raw.size() - Type::Link::LINK_MTU_SIZE); };
 	if (onward.HW_MTU() == 0 || !(onward.AUTOCONFIGURE_MTU() || onward.FIXED_MTU())) {
 		DEBUG("Link request MTU: " + onward.toString() + " cannot carry a larger MTU, removing the request for one");
 		raw = without_mtu();
-		return;
+		return true;
 	}
 	const Interface& arrived_on = request.receiving_interface();
 	uint16_t fits = std::min(asked, onward.HW_MTU());
 	if (arrived_on.HW_MTU() > 0) { fits = std::min(fits, arrived_on.HW_MTU()); }
-	if (fits == asked) { return; }
-	raw = without_mtu() + Link::signalling_bytes(fits, Link::mode_from_lr_packet(request));
+	if (fits == asked) { return true; }
+	// signalling_bytes() throws for a mode that is not enabled; uncaught,
+	// that ended in std::terminate.
+	try {
+		raw = without_mtu() + Link::signalling_bytes(fits, Link::mode_from_lr_packet(request));
+	}
+	catch (std::exception& e) {
+		DEBUGF("Link request MTU: %s, dropping the request", e.what());
+		return false;
+	}
 	DEBUGF("Link request MTU: %u asked, %u fits between %s and %s", asked, fits,
 	       arrived_on.toString().c_str(), onward.toString().c_str());
+	return true;
 }
 
 /*static*/ Identity Transport::_identity({Type::NONE});
@@ -2062,7 +2072,7 @@ static uint32_t ingress_dropped = 0;
 							double proof_timeout = Transport::extra_link_proof_timeout(packet.receiving_interface())
 								+ now + Type::Link::ESTABLISHMENT_TIMEOUT_PER_HOP * std::max((uint8_t)1, remaining_hops);
 
-							fit_link_request_mtu(packet, outbound_interface, new_raw);
+							if (!fit_link_request_mtu(packet, outbound_interface, new_raw)) { return; }
 
 							LinkEntry link_entry(
 								now,
@@ -2230,7 +2240,7 @@ static uint32_t ingress_dropped = 0;
 									+ now + Type::Link::ESTABLISHMENT_TIMEOUT_PER_HOP
 									* std::max((uint8_t)1, remaining_hops);
 
-								fit_link_request_mtu(packet, outbound_interface, new_raw);
+								if (!fit_link_request_mtu(packet, outbound_interface, new_raw)) { return; }
 
 								LinkEntry link_entry(
 									now, next_hop, outbound_interface, remaining_hops,
@@ -2313,7 +2323,7 @@ static uint32_t ingress_dropped = 0;
 										+ now + Type::Link::ESTABLISHMENT_TIMEOUT_PER_HOP
 										* std::max((uint8_t)1, remaining_hops2);
 
-									fit_link_request_mtu(packet, outbound_interface2, new_raw);
+									if (!fit_link_request_mtu(packet, outbound_interface2, new_raw)) { return; }
 
 									LinkEntry link_entry(
 										now, next_hop2, outbound_interface2, remaining_hops2,
