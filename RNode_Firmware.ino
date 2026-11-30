@@ -1378,6 +1378,11 @@ void setup() {
       RNS::Destination destination(identity, RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "rnstransport", "local");
 */
       RNS::Destination destination(RNS::Transport::identity(), RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "rnstransport", "local");
+      // Nothing here serves links, and the library does not yet close a
+      // link that goes quiet (Link::start_watchdog() is empty): each link
+      // request would have cost a key exchange, a signature, a proof on air
+      // and a Link kept until the peer closed it.
+      destination.accepts_links(false);
 
 #ifdef FIREWALL_MODE
       // Cache this node's identity and probe destination hashes in RTC memory

@@ -49,6 +49,12 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   through the node to such destinations failed until they announced again.
   Entries are now updated on every announce, and the cull keeps at least as
   many as the path table.
+- The node's `rnstransport.local` and interface discovery destinations
+  accepted link requests, though nothing serves links there and the library
+  never closes a link that goes quiet: each request cost a key exchange, a
+  signature, a proof on air and memory kept until the peer closed the link.
+  They no longer accept links (the probe and telemetry destinations already
+  did not).
 
 - A cache request naming an announce the node had cached rebooted the node:
   the announce was replayed without an interface and the firewall's check
