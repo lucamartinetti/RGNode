@@ -19,6 +19,8 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Host tests for the Reticulum stack (`tests/host/run.sh`): the library built
   on Linux with AddressSanitizer and UndefinedBehaviorSanitizer, a node with
   fake interfaces and an in-memory filesystem.
+- PLATFORM.md: what the firmware depends on, which libraries to keep or
+  replace, and a step-by-step way off Arduino onto plain ESP-IDF.
 
 ### Fixed
 
