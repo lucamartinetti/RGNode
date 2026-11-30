@@ -27,6 +27,24 @@ inline bool idle_expired(uint32_t now_ms, uint32_t last_use_ms, bool needs_confi
     return (uint32_t)(now_ms - last_use_ms) >= idle_ms;
 }
 
+// Appends text to out escaped for the page: safe inside a single- or double-
+// quoted attribute value and as element text. A value with a quote in it
+// (an SSID like "Joe's WiFi") ended the attribute early, and the next save
+// stored what was left. Out is Arduino's String or a std::string.
+template <typename Out>
+inline void append_escaped(Out& out, const char* text) {
+    for (const char* c = text; c && *c; ++c) {
+        switch (*c) {
+            case '&':  out += "&amp;";  break;
+            case '<':  out += "&lt;";   break;
+            case '>':  out += "&gt;";   break;
+            case '\'': out += "&#39;";  break;
+            case '"':  out += "&quot;"; break;
+            default:   out += *c;
+        }
+    }
+}
+
 }  // namespace portal
 
 #endif

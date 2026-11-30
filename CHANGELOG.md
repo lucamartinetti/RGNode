@@ -44,6 +44,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   power-cycled it. Unused for 10 minutes (no request, no one on its access
   point), it now gives way to a normal start. A node with no configuration
   still waits.
+- Setup portal: names and passwords are escaped where the page shows them. A
+  `'` in an SSID, password, node name, backbone host or IFAC value ended the
+  field early, and the next save stored the damaged value.
 
 ### Changed
 

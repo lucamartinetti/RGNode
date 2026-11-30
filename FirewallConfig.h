@@ -267,7 +267,7 @@ static void config_send_html() {
         "<label>Name</label>"
         "<input name='node_name' maxlength='32' placeholder='e.g. My RNode' value='"
     );
-    html += String(firewall_state.node_name);
+    portal::append_escaped(html, firewall_state.node_name);
     html += F("'>");
 
     html += F("<h2>&#x1f4f6; IP Network</h2>");
@@ -307,13 +307,13 @@ static void config_send_html() {
         "<label>SSID</label>"
         "<input name='ssid' maxlength='32' placeholder='Your WiFi network' value='"
     );
-    html += String(cur_ssid);
+    portal::append_escaped(html, cur_ssid);
     html += F(
         "'>"
         "<label>Password</label>"
         "<input name='psk' type='password' maxlength='32' placeholder='WiFi password' value='"
     );
-    html += String(cur_psk);
+    portal::append_escaped(html, cur_psk);
     html += F("'>");
 
     // ── TCP Backbone Section ──
@@ -339,7 +339,7 @@ static void config_send_html() {
 
         html += F("<label>Host</label><input name='");
         html += String("bb") + String((int)slot) + F("_host' maxlength='63' placeholder='e.g. rns.example.net' value='");
-        html += String(firewall_state.backbones[slot].host);
+        portal::append_escaped(html, firewall_state.backbones[slot].host);
         html += F("'>");
 
         html += F("<label>Port</label><input name='");
@@ -393,7 +393,7 @@ static void config_send_html() {
         "Allowed: lowercase letters, digits and hyphens; first/last char must be alphanumeric.</p>"
         "<input name='mdns_name' maxlength='32' placeholder='rtnode' value='"
     );
-    html += String(firewall_state.mdns_hostname);
+    portal::append_escaped(html, firewall_state.mdns_hostname);
     html += F("'>");
 
 #ifdef RTNODE_BLE
@@ -683,12 +683,12 @@ static void config_send_html() {
 
     html += F("<label>Network Name</label>");
     html += F("<input name='ifac_name' maxlength='32' placeholder='e.g. MyNetwork' value='");
-    html += String(firewall_state.ifac_netname);
+    portal::append_escaped(html, firewall_state.ifac_netname);
     html += F("'>");
 
     html += F("<label>Passphrase</label>");
     html += F("<input name='ifac_pass' type='password' maxlength='32' placeholder='Shared secret' value='");
-    html += String(firewall_state.ifac_passphrase);
+    portal::append_escaped(html, firewall_state.ifac_passphrase);
     html += F("'>");
 
     // ── Device Advertisement Section ──

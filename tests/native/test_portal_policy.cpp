@@ -1,6 +1,7 @@
 // PortalPolicy.h: when an unused setup portal gives way to a normal start.
 #include "../../PortalPolicy.h"
 #include <cstdio>
+#include <string>
 
 static int failures = 0;
 static void check(bool ok, const char* what) {
@@ -23,6 +24,15 @@ int main() {
     check(idle_expired(before_wrap + idle, before_wrap, false), "across the wrap, unused: gives way");
 
     check(idle_expired(500, 0, false, 500), "a shorter limit can be given");
+
+    // Values written into the page.
+    auto escaped = [](const char* text) { std::string out; portal::append_escaped(out, text); return out; };
+    check(escaped("Joe's WiFi") == "Joe&#39;s WiFi", "a quote does not end the attribute");
+    check(escaped("a\"b") == "a&quot;b", "double quote");
+    check(escaped("<script>&") == "&lt;script&gt;&amp;", "markup and ampersands");
+    check(escaped("plain-name_1") == "plain-name_1", "plain text unchanged");
+    check(escaped("") == "" && escaped(nullptr) == "", "empty and null");
+    check(escaped("p\xc3\xa4ss") == "p\xc3\xa4ss", "UTF-8 passes through");
 
     std::printf("test_portal_policy: %s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;
