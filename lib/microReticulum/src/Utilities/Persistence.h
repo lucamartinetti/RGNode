@@ -554,9 +554,12 @@ namespace RNS {
 
 namespace RNS { namespace Persistence {
 
-	//static DynamicJsonDocument _document(Type::Persistence::DOCUMENT_MAXSIZE);
-	static JsonDocument _document;
-	static Bytes _buffer(Type::Persistence::BUFFER_MAXSIZE);
+	// One document and one 12 KB buffer for the whole program, defined in
+	// Persistence.cpp. They were `static` here, so every file including this
+	// header had its own, and Persistence.cpp a third: 24 KB of internal RAM
+	// (they are made before the heap moves to PSRAM) that nothing used.
+	extern JsonDocument _document;
+	extern Bytes _buffer;
 
 	template <typename T> size_t crc(const T& obj) {
 		//TRACE("Persistence::crc<T>");

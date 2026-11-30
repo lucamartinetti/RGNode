@@ -75,6 +75,8 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   either. It now holds at most 256 (`RNS_LINK_TABLE_MAX`): the oldest request
   still waiting for its proof makes room, and established links are never
   pushed out (a new request is dropped instead).
+- Two unused copies of the 12 KB persistence buffer took 24 KB of internal
+  RAM (it was defined `static` in a header).
 
 ### Removed
 
