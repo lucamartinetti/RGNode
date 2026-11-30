@@ -20,6 +20,13 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   on Linux with AddressSanitizer and UndefinedBehaviorSanitizer, a node with
   fake interfaces and an in-memory filesystem.
 
+### Fixed
+
+- A cache request naming an announce the node had cached rebooted the node:
+  the announce was replayed without an interface and the firewall's check
+  asserted. Such requests now go on as ordinary packets, and a packet without
+  an interface is dropped.
+
 ### Changed
 
 - The Reticulum library no longer calls Arduino's `micros()`, `millis()` or

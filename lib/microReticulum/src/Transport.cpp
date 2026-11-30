@@ -1771,6 +1771,12 @@ static uint32_t ingress_dropped = 0;
 		//      link IDs, ratchet IDs, transport IDs, path request targets,
 		//      and announce ratchets — in both directions.
 #ifdef FIREWALL_MODE
+		// Every packet must have come in on an interface: without one there
+		// is no telling whether it is LAN or WAN traffic.
+		if (!packet.receiving_interface()) {
+			WARNING("Transport::inbound: packet without a receiving interface, dropped");
+			return;
+		}
 		{
 			bool is_backbone = is_backbone_interface(packet.receiving_interface());
 			bool is_trusted_local = is_trusted_local_interface(packet.receiving_interface());
@@ -3458,7 +3464,13 @@ Deregisters an announce handler.
 	if (packet.data().size() == Type::Identity::HASHLENGTH/8) {
 		const Packet& cached_packet = get_cached_packet(packet.data());
 
-		if (cached_packet) {
+		// The cache holds announces as they arrived but not the interface
+		// they arrived on. Replayed without one, the firewall cannot tell
+		// which side a packet came from (it asserted, and any cache request
+		// for a cached announce rebooted the node). So only a packet that
+		// knows its interface is replayed; otherwise the request goes on as
+		// an ordinary packet, as when nothing is cached.
+		if (cached_packet && cached_packet.receiving_interface()) {
 			// If the packet was retrieved from the local
 			// cache, replay it to the Transport instance,
 			// so that it can be directed towards it original
@@ -3477,9 +3489,10 @@ Deregisters an announce handler.
 
 /*static*/ void Transport::cache_request(const Bytes& packet_hash, const Destination& destination) {
 	const Packet& cached_packet = get_cached_packet(packet_hash);
-	if (cached_packet) {
+	if (cached_packet && cached_packet.receiving_interface()) {
 		// The packet was found in the local cache,
-		// replay it to the Transport instance.
+		// replay it to the Transport instance
+		// (only with its interface: see cache_request_packet()).
 		inbound(cached_packet.raw(), cached_packet.receiving_interface());
 	}
 	else {
