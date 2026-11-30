@@ -78,6 +78,13 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Two unused copies of the 12 KB persistence buffer took 24 KB of internal
   RAM (it was defined `static` in a header).
 
+### Changed (security)
+
+- Network stamps use the Crypto library's SHA-256, as the rest of the stack
+  does, instead of a SHA-256 written for them. Stamps are unchanged: the
+  tests check them against Reticulum's own vectors, and Reticulum 1.6.1
+  accepts the ones the node makes.
+
 ### Removed
 
 - Packet logging for a few destinations named in the source (`WATCH_LOG`), a

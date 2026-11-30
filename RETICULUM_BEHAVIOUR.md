@@ -239,7 +239,7 @@ Under heap pressure the node empties every announce queue.
 ## 8. Network stamps
 
 *Code: `lib/microReticulum/src/NetStamp.h` (formats, costs, the search);
-tests in `tests/native/test_net_stamp.cpp`, with vectors from Reticulum
+tests in `tests/host/test_net_stamp.cpp`, with vectors from Reticulum
 itself (`tests/native/net_stamp_vectors.py`).*
 
 From 1.6, Reticulum asks for a little proof of work, a *stamp*, on every

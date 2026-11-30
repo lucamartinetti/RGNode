@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Network stamp vectors for tests/native/test_net_stamp.cpp, from Reticulum itself.
+"""Network stamp vectors for tests/host/test_net_stamp.cpp, from Reticulum itself.
 
     net_stamp_vectors.py make > net_stamp_vectors.h    fresh vectors (needs rns 1.6.1 or later)
     net_stamp_vectors.py check < lines                 check what `test_net_stamp --emit` printed
