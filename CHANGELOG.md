@@ -39,6 +39,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - A packet arriving with 255 hops wrapped to 0 hops: an announce became the
   best path and was rebroadcast as if it were the node's own, past the LoRa
   announce cap. Such packets are now dropped.
+- The setup portal, opened after a boot loop or by the button, waited for a
+  visitor forever: a node on a roof stayed off the network until someone
+  power-cycled it. Unused for 10 minutes (no request, no one on its access
+  point), it now gives way to a normal start. A node with no configuration
+  still waits.
 
 ### Changed
 

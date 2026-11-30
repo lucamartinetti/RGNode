@@ -23,6 +23,7 @@
 #include <DNSServer.h>
 #include "MdnsService.h"
 #include "CoordinateInput.h"
+#include "PortalPolicy.h"
 #include "LxmfLite.h"
 
 // ─── Node hash (cached in RTC by normal boot, read here without starting RNS) ─
@@ -72,6 +73,7 @@ const char* reset_reason_label(uint8_t reason);
 
 // ─── Config Portal State ─────────────────────────────────────────────────────
 static bool config_portal_active = false;
+static uint32_t config_portal_used_ms = 0;   // last request, or a station on the AP
 static WebServer* config_server = nullptr;
 static DNSServer* config_dns    = nullptr;
 
@@ -84,6 +86,7 @@ void config_portal_start();
 void config_portal_stop();
 void config_portal_loop();
 bool config_portal_is_active();
+bool config_portal_idle(bool needs_config);
 bool firewall_needs_config();
 
 // ─── Common bandwidth values (Hz) ───────────────────────────────────────────
@@ -121,6 +124,7 @@ static uint8_t config_default_display_rotation() {
 // ─── HTML Page Generation ────────────────────────────────────────────────────
 
 static void config_send_html() {
+    config_portal_used_ms = millis();
     // Read current values from EEPROM/globals for pre-population
     char cur_ssid[33] = "";
     char cur_psk[33]  = "";
@@ -826,6 +830,7 @@ static void config_send_html() {
 // ─── Handle POST /save ──────────────────────────────────────────────────────
 
 static void config_handle_save() {
+    config_portal_used_ms = millis();
     // ── WiFi STA credentials ──
     String ssid = config_server->arg("ssid");
     String psk  = config_server->arg("psk");
@@ -1133,6 +1138,7 @@ static void config_handle_save() {
 
 // ─── Captive Portal redirect ─────────────────────────────────────────────────
 static void config_handle_redirect() {
+    config_portal_used_ms = millis();
     config_server->sendHeader("Location", "http://10.0.0.1/", true);
     config_server->send(302, "text/plain", "Redirecting to setup...");
 }
@@ -1213,6 +1219,7 @@ void config_portal_start() {
     }
 
     config_portal_active = true;
+    config_portal_used_ms = millis();
 
     Serial.println("[Config] Portal ready — connect to WiFi: " + String(CONFIG_AP_SSID));
 
@@ -1278,6 +1285,18 @@ void config_portal_loop() {
     if (!config_portal_active) return;
     if (config_dns)    config_dns->processNextRequest();
     if (config_server) config_server->handleClient();
+    // A station on the AP counts as use even between requests.
+    static uint32_t stations_checked_ms = 0;
+    if (millis() - stations_checked_ms >= 1000) {
+        stations_checked_ms = millis();
+        if (WiFi.softAPgetStationNum() > 0) config_portal_used_ms = millis();
+    }
+}
+
+// True when the portal has gone unused for portal::IDLE_MS and the node has a
+// configuration to start with (PortalPolicy.h).
+bool config_portal_idle(bool needs_config) {
+    return config_portal_active && portal::idle_expired(millis(), config_portal_used_ms, needs_config);
 }
 
 // ─── Is portal active? ──────────────────────────────────────────────────────

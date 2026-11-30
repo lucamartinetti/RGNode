@@ -860,6 +860,18 @@ void setup() {
         }
         #endif
 
+        // Opened by the node (boot loop) or the button and unused for
+        // portal::IDLE_MS: start normally (PortalPolicy.h). The boot-loop
+        // counter was cleared when the portal opened, so this start counts
+        // from zero.
+        if (config_portal_idle(need_config)) {
+          Serial.printf("[RTNode] Setup portal unused for %lu min — starting normally\r\n",
+                        (unsigned long)(portal::IDLE_MS / 60000UL));
+          config_portal_stop();
+          Serial.flush();
+          ESP.restart();
+        }
+
         #if MCU_VARIANT == MCU_ESP32
           esp_task_wdt_reset();
         #endif

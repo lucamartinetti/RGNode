@@ -1,0 +1,32 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  PortalPolicy.h — the setup portal's decisions that need no Arduino
+//
+//  FirewallConfig.h serves the portal; the rules it follows are here so that
+//  tests/native/test_portal_policy.cpp can check them on a host.
+// ─────────────────────────────────────────────────────────────────────────────
+#ifndef PORTAL_POLICY_H
+#define PORTAL_POLICY_H
+
+#include <stdint.h>
+
+namespace portal {
+
+// A portal the node opened by itself (after a boot loop) or that the button
+// asked for, and that nobody has used for this long, gives way to a normal
+// start: a node on a roof must not wait for a visitor that never comes. A
+// node with no configuration has nothing to start, so its portal waits.
+#ifndef RTNODE_PORTAL_IDLE_MS
+#define RTNODE_PORTAL_IDLE_MS (10UL * 60UL * 1000UL)
+#endif
+static const uint32_t IDLE_MS = RTNODE_PORTAL_IDLE_MS;
+
+// now_ms and last_use_ms are millis() readings (wrap-safe).
+inline bool idle_expired(uint32_t now_ms, uint32_t last_use_ms, bool needs_config,
+                         uint32_t idle_ms = IDLE_MS) {
+    if (needs_config) return false;
+    return (uint32_t)(now_ms - last_use_ms) >= idle_ms;
+}
+
+}  // namespace portal
+
+#endif
