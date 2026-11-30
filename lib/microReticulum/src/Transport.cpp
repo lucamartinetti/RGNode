@@ -3238,8 +3238,8 @@ static uint32_t ingress_dropped = 0;
 #elif defined(DESTINATIONS_MAP)
 	auto iter = _destinations.find(destination.hash());
 	if (iter != _destinations.end()) {
-		_destinations.erase(iter);
 		TRACE("Transport::deregister_destination: Found and removed destination " + (*iter).second.toString());
+		_destinations.erase(iter);
 	}
 #endif
 }
