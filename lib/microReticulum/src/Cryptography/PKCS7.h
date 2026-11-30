@@ -50,6 +50,11 @@ namespace RNS { namespace Cryptography {
 		static inline void inplace_unpad(Bytes& data, size_t bs = BLOCKSIZE) {
 			size_t len = data.size();
 			//DEBUG("PKCS7::unpad: len: " + std::to_string(len));
+			// Padded data is whole blocks, at least one. Empty data has no
+			// last byte (data() is null): reading it faulted.
+			if (len == 0 || len % bs != 0) {
+				throw std::runtime_error("Cannot unpad " + std::to_string(len) + " bytes, not whole blocks");
+			}
 			// read last byte which is pad length
 			size_t padlen = (size_t)data.data()[data.size()-1];
 			//DEBUG("PKCS7::unpad: pad len: " + std::to_string(padlen));

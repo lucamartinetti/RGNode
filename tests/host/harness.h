@@ -56,6 +56,12 @@ inline int report(const char* name) {
 
 inline RNS::Bytes hex(const char* h) { RNS::Bytes b; b.assignHex(h); return b; }
 
+// Logs off unless HOST_LOG is set (then everything, down to TRACE).
+inline const bool quiet_logs = [] {
+    RNS::loglevel(std::getenv("HOST_LOG") ? RNS::LOG_TRACE : RNS::LOG_CRITICAL);
+    return true;
+}();
+
 // ── Filesystem in memory ────────────────────────────────────────────────────
 
 class MemFileSystem;
@@ -174,7 +180,6 @@ struct Port {
 class Node {
 public:
     Node() : filesystem(fs_impl = new MemFileSystem()) {
-        RNS::loglevel(std::getenv("HOST_LOG") ? RNS::LOG_TRACE : RNS::LOG_CRITICAL);
         RNS::Utilities::OS::register_filesystem(filesystem);
     }
 

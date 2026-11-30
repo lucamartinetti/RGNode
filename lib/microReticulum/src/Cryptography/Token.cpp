@@ -107,8 +107,11 @@ const Bytes Token::encrypt(const Bytes& data) {
 const Bytes Token::decrypt(const Bytes& token) {
 
 	DEBUG("Token::decrypt: token length: " + std::to_string(token.size()));
-	if (token.size() < 48) {
-		throw std::invalid_argument("Cannot decrypt token of only " + std::to_string(token.size()) + " bytes");
+	// IV (16) + ciphertext (whole AES blocks, at least one) + HMAC (32): a
+	// 48-byte token has no ciphertext, which decrypted to nothing and then
+	// faulted in the unpadding.
+	if (token.size() < 64 || (token.size() - 48) % 16 != 0) {
+		throw std::invalid_argument("Cannot decrypt token of " + std::to_string(token.size()) + " bytes");
 	}
 
 	if (!verify_hmac(token)) {

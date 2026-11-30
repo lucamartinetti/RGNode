@@ -26,6 +26,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   the announce was replayed without an interface and the firewall's check
   asserted. Such requests now go on as ordinary packets, and a packet without
   an interface is dropped.
+- An encrypted packet whose token had a valid HMAC but no ciphertext rebooted
+  the node (a null read in the PKCS7 unpadding). Tokens must now hold at least
+  one whole AES block, and unpadding rejects anything but whole blocks.
 
 ### Changed
 
