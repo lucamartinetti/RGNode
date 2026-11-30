@@ -21,9 +21,26 @@
 #define RNS_TLSF_POOL
 #endif
 
+#include <stdarg.h>
+#include <stdio.h>
+
 using namespace RNS;
 using namespace RNS::Utilities;
 
+/*static*/ void OS::console(const char* format, ...) {
+	char line[256];
+	va_list args;
+	va_start(args, format);
+	int n = vsnprintf(line, sizeof(line), format, args);
+	va_end(args);
+	if (n < 0) return;
+	size_t len = (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1;
+#ifdef ARDUINO
+	Serial.write((const uint8_t*)line, len);
+#else
+	fwrite(line, 1, len, stdout);
+#endif
+}
 
 #if defined(RNS_USE_ALLOCATOR)
 

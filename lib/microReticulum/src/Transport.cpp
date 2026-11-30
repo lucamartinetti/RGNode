@@ -300,8 +300,7 @@ static std::string short_hash(const Bytes& h) {
 	if (_wn) { \
 		Interface _rif = pkt.receiving_interface(); \
 		bool _from_bb = _rif && is_backbone_interface(_rif); \
-		Serial.print("["); Serial.print(_wn); Serial.print("] "); \
-		Serial.printf("[%s] - FROM: %s (%s) - %s\n", \
+		OS::console("[%s] [%s] - FROM: %s (%s) - %s\n", _wn, \
 			pkt_type_name(pkt.packet_type()), \
 			_rif ? _rif.toString().c_str() : "?", \
 			zone_tag(_from_bb), \
@@ -560,7 +559,7 @@ static uint32_t ingress_dropped = 0;
 	_jobs_running = true;
 
 	// Where a slow run goes: one [JOBS] line when a run takes 100 ms or more.
-	const uint32_t jobs_t0 = micros();
+	const uint32_t jobs_t0 = OS::micros32();
 	uint32_t jobs_t_links = jobs_t0, jobs_t_receipts = jobs_t0, jobs_t_announces = jobs_t0, jobs_t_culls = jobs_t0;
 	uint16_t jobs_retransmitted = 0;
 
@@ -620,7 +619,7 @@ static uint32_t ingress_dropped = 0;
 				_links_last_checked = OS::time();
 			}
 
-			jobs_t_links = micros();
+			jobs_t_links = OS::micros32();
 
 			// Process receipts list for timed-out packets
 			if (OS::time() > (_receipts_last_checked + _receipts_check_interval)) {
@@ -646,7 +645,7 @@ static uint32_t ingress_dropped = 0;
 				_receipts_last_checked = OS::time();
 			}
 
-			jobs_t_receipts = micros();
+			jobs_t_receipts = OS::micros32();
 
 			// Process announces needing retransmission
 			if (OS::time() > (_announces_last_checked + _announces_check_interval)) {
@@ -746,7 +745,7 @@ static uint32_t ingress_dropped = 0;
 
 			process_announce_queues();
 
-			jobs_t_announces = micros();
+			jobs_t_announces = OS::micros32();
 
 			// Cull held announces that are older than 60 seconds or if map exceeds cap
 			{
@@ -794,7 +793,7 @@ static uint32_t ingress_dropped = 0;
 				_discovery_pr_tags.erase(_discovery_pr_tags.begin(), iter);
 			}
 
-			jobs_t_culls = micros();
+			jobs_t_culls = OS::micros32();
 
 			if (OS::time() > (_tables_last_culled + _tables_cull_interval)) {
 
@@ -1009,10 +1008,10 @@ static uint32_t ingress_dropped = 0;
 	_jobs_running = false;
 
 	{
-		const uint32_t jobs_t_end = micros();
+		const uint32_t jobs_t_end = OS::micros32();
 		if (jobs_t_end - jobs_t0 >= 100000 && jobs_t_culls != jobs_t0) {
-			Serial.printf("[JOBS] t=%lu %lums links=%lu receipts=%lu announces=%lu/%u culls=%lu tables=%lu\r\n",
-			              (unsigned long)millis(), (unsigned long)((jobs_t_end - jobs_t0) / 1000),
+			OS::console("[JOBS] t=%lu %lums links=%lu receipts=%lu announces=%lu/%u culls=%lu tables=%lu\r\n",
+			              (unsigned long)OS::millis32(), (unsigned long)((jobs_t_end - jobs_t0) / 1000),
 			              (unsigned long)((jobs_t_links - jobs_t0) / 1000),
 			              (unsigned long)((jobs_t_receipts - jobs_t_links) / 1000),
 			              (unsigned long)((jobs_t_announces - jobs_t_receipts) / 1000), (unsigned)jobs_retransmitted,
@@ -4750,16 +4749,16 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 
 /*static*/ void Transport::dump_whitelists() {
 #ifdef FIREWALL_MODE
-	Serial.printf("[WL#1] %u entries:", _firewall_local_addresses.size());
+	OS::console("[WL#1] %u entries:", (unsigned)_firewall_local_addresses.size());
 	for (auto& addr : _firewall_local_addresses) {
-		Serial.printf(" %s", addr.toHex().substr(0,8).c_str());
+		OS::console(" %s", addr.toHex().substr(0,8).c_str());
 	}
-	Serial.printf("\r\n");
-	Serial.printf("[WL#2] %u entries:", _firewall_mentioned_addresses.size());
+	OS::console("\r\n");
+	OS::console("[WL#2] %u entries:", (unsigned)_firewall_mentioned_addresses.size());
 	for (auto& addr : _firewall_mentioned_addresses) {
-		Serial.printf(" %s", addr.toHex().substr(0,8).c_str());
+		OS::console(" %s", addr.toHex().substr(0,8).c_str());
 	}
-	Serial.printf("\r\n");
+	OS::console("\r\n");
 #endif
 }
 

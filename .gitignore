@@ -47,3 +47,7 @@ build/*
 
 # Bench load-harness output (tests/bench_load.py)
 tests/bench-results/
+
+# Host test dependencies (tests/host/deps.sh)
+tests/host/.deps/
+tests/host/.build/

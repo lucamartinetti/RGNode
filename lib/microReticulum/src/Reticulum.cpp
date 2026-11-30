@@ -125,34 +125,34 @@ void Reticulum::loop() {
 	if (!_object->_is_connected_to_shared_instance) {
 
 		// One [RLOOP] line when a pass takes 100 ms or more, by part.
-		const uint32_t t0 = micros();
+		const uint32_t t0 = OS::micros32();
 
 		// Perform Reticulum housekeeping
 		if (OS::time() > (_object->_jobs_last_run + JOB_INTERVAL)) {
 			jobs();
 			_object->_jobs_last_run = OS::time();
 		}
-		const uint32_t t_jobs = micros();
+		const uint32_t t_jobs = OS::micros32();
 
 		// Perform interface processing
 		for (auto& [hash, interface] : Transport::get_interfaces()) {
 			interface.loop();
 		}
-		const uint32_t t_ifaces = micros();
+		const uint32_t t_ifaces = OS::micros32();
 
 		// Perform Filesystem processing
 		FileSystem& filesystem = OS::get_filesystem();
 		if (filesystem) {
 			filesystem.loop();
 		}
-		const uint32_t t_fs = micros();
+		const uint32_t t_fs = OS::micros32();
 
 		// Perform Transport processing
 		RNS::Transport::loop();
-		const uint32_t t_end = micros();
+		const uint32_t t_end = OS::micros32();
 		if (t_end - t0 >= 100000) {
-			Serial.printf("[RLOOP] t=%lu %lums jobs=%lu interfaces=%lu fs=%lu transport=%lu\r\n",
-			              (unsigned long)millis(), (unsigned long)((t_end - t0) / 1000),
+			OS::console("[RLOOP] t=%lu %lums jobs=%lu interfaces=%lu fs=%lu transport=%lu\r\n",
+			              (unsigned long)OS::millis32(), (unsigned long)((t_end - t0) / 1000),
 			              (unsigned long)((t_jobs - t0) / 1000), (unsigned long)((t_ifaces - t_jobs) / 1000),
 			              (unsigned long)((t_fs - t_ifaces) / 1000), (unsigned long)((t_end - t_fs) / 1000));
 		}
@@ -185,22 +185,22 @@ void Reticulum::jobs() {
 	// One [RJOBS] line when either takes 50 ms or more.
 	uint32_t clean_us = 0, persist_us = 0;
 	if (now > _object->_last_cache_clean + CLEAN_INTERVAL) {
-		uint32_t start = micros();
+		uint32_t start = OS::micros32();
 		clean_caches();
-		clean_us = micros() - start;
+		clean_us = OS::micros32() - start;
 		_object->_last_cache_clean = OS::time();
 	}
 
 	if (now > _object->_last_data_persist + (_object->_persisted_once ? PERSIST_INTERVAL : FIRST_PERSIST_DELAY)) {
-		uint32_t start = micros();
+		uint32_t start = OS::micros32();
 		persist_data();
-		persist_us = micros() - start;
+		persist_us = OS::micros32() - start;
 	}
 	else if (now > _object->_last_time_persist + TIME_PERSIST_INTERVAL) {
 		persist_time_offset();
 	}
 	if (clean_us >= 50000 || persist_us >= 50000) {
-		Serial.printf("[RJOBS] t=%lu clean=%lums persist=%lums\r\n", (unsigned long)millis(),
+		OS::console("[RJOBS] t=%lu clean=%lums persist=%lums\r\n", (unsigned long)OS::millis32(),
 		              (unsigned long)(clean_us / 1000), (unsigned long)(persist_us / 1000));
 	}
 }

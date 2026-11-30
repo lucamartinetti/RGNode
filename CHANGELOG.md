@@ -1,0 +1,27 @@
+# Changelog
+
+This fork split from RTNode ([jrl290/RTNode-HeltecV4](https://github.com/jrl290/RTNode-HeltecV4))
+at 82ae046, its v1.0.54, and is maintained separately from here on. Changes
+are listed newest first; the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## Unreleased
+
+### Added
+
+- Reticulum 1.6 network stamps: path requests keep their stamp when passed on,
+  and the node stamps its own announces and path requests, the stamps found in
+  the background and kept in NVS (RETICULUM_BEHAVIOUR.md §8).
+- Telemetry over LXMF: a node answers a listed collector with its battery,
+  uptime, airtime and traffic; `tools/rtnode_telemetry.py` collects for
+  Prometheus (TELEMETRY.md).
+- Battery guard for solar nodes: deep sleep below 3.40 V, back above 3.55 V,
+  and growing pauses after repeated brownouts (POWER_GUARD.md).
+- Host tests for the Reticulum stack (`tests/host/run.sh`): the library built
+  on Linux with AddressSanitizer and UndefinedBehaviorSanitizer, a node with
+  fake interfaces and an in-memory filesystem.
+
+### Changed
+
+- The Reticulum library no longer calls Arduino's `micros()`, `millis()` or
+  `Serial` directly (`OS::micros32()`, `OS::millis32()`, `OS::console()`),
+  so it builds off the board.

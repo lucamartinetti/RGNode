@@ -60,6 +60,20 @@ namespace RNS { namespace Utilities {
 		static inline double time() { timeval time; ::gettimeofday(&time, NULL); return (double)time.tv_sec + ((double)time.tv_usec / 1000000); }
 #endif
 
+		// Microseconds and milliseconds since start, wrapping at 32 bits like
+		// Arduino's micros()/millis(): for timing a pass, never for deadlines.
+#ifdef ARDUINO
+		static inline uint32_t micros32() { return ::micros(); }
+		static inline uint32_t millis32() { return ::millis(); }
+#else
+		static inline uint32_t micros32() { timespec t; ::clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)((uint64_t)t.tv_sec * 1000000ULL + (uint64_t)t.tv_nsec / 1000ULL); }
+		static inline uint32_t millis32() { timespec t; ::clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)((uint64_t)t.tv_sec * 1000ULL + (uint64_t)t.tv_nsec / 1000000ULL); }
+#endif
+
+		// Print straight to the console (Serial on a board, stdout on a host),
+		// whatever the log level: the firmware's diagnostic lines.
+		static void console(const char* format, ...) __attribute__((format(printf, 1, 2)));
+
         // sleep for specified milliseconds
 		//static inline void sleep(float seconds) { ::sleep(seconds); }
 #ifdef ARDUINO
