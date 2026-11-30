@@ -155,6 +155,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   Crypto library came from the head of a git branch, and the others from
   ranges that pulled in whatever was newest (the display library had moved
   to a release days old). The versions are the ones the builds already used.
+- The ESP32 platform is pinned too (`espressif32@6.12.0`, Arduino-ESP32
+  2.0.17): a fresh install took 9.0.0 (Arduino 4), which does not build this
+  code.
 
 - The Reticulum library no longer calls Arduino's `micros()`, `millis()` or
   `Serial` directly (`OS::micros32()`, `OS::millis32()`, `OS::console()`),
