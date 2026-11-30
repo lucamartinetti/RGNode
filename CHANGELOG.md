@@ -115,6 +115,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - A TCP backbone that failed to connect 12 times in a row (about 85 minutes,
   for example while its server or DNS was down) was never tried again until
   the node restarted. It now keeps trying every 10 minutes.
+- TCP: a peer that stopped reading (a stuck client, a half-open backbone)
+  held the main loop up to 10 s for every frame sent to it, starving LoRa and
+  Bluetooth and, with a few such peers, tripping the 60 s task watchdog.
+  Frames are now sent without waiting: a socket without room drops the
+  frame, and a peer that takes nothing for 30 s is dropped.
 - While WiFi was down, the node restarted WiFi every 10 seconds, erasing and
   rewriting the WiFi settings in flash each time (about 17,000 times a day
   during an outage) and cutting short any join slower than 10 seconds. The
