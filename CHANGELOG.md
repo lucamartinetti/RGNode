@@ -32,6 +32,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   window (its start was never reset, so all the time since the last frame
   counted as waited), and nodes relaying the same packet transmitted
   together. Upstream RNode has the same code.
+- LoRa: the DIFS wait compared `millis()` with a sum that could wrap, so a
+  wait that began just before `millis()` wrapped (every 49.7 days) could
+  hold transmissions back until a carrier was heard.
 
 - Bluetooth: when a phone raised the MTU while a packet was going out, the
   next fragments were cut for the new MTU from positions past the end of the

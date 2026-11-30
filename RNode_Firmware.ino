@@ -3040,7 +3040,7 @@ void tx_queue_handler() {
     else {                                                                        // We are waiting for DIFS or CW to pass
       if (!medium_free()) { difs_wait_start = -1; cw_wait_start = -1; return; }   // Medium became occupied while in DIFS wait, restart waiting when free again
       else {                                                                      // Medium is free, so continue waiting
-        if (millis() < difs_wait_start+difs_ms) { return; }                       // DIFS has not yet passed, continue waiting
+        if (millis() - difs_wait_start < difs_ms) { return; }                     // DIFS has not yet passed, continue waiting (wrap-safe)
         else {                                                                    // DIFS has passed, and we are now in CW wait
           if (cw_wait_start == -1) { cw_wait_start = millis(); return; }          // If we haven't started counting CW wait time, do it from now
           else {                                                                  // If we are already counting CW wait time, add it to the counter
