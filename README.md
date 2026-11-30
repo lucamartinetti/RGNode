@@ -35,6 +35,7 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **OLED status display** — real-time status indicators for LoRa, WiFi, WAN (backbone), LAN (local TCP), plus IP address, port, and airtime
 - **Optional local TCP server** — serve local devices on your WiFi in addition to the backbone connection
 - **Automatic reconnection** — WiFi and TCP connections recover from drops with exponential backoff
+- **Battery guard for solar nodes** — sleeps when the battery runs low or after brownouts in a row, instead of restarting all night, and wakes on a timer to look again ([POWER_GUARD.md](POWER_GUARD.md))
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
 - **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rtnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
@@ -215,6 +216,16 @@ The web form's sections include:
 | **Bluetooth Peers** | Enable/Disable — lets phones running [Columba](https://github.com/torlando-tech/columba), and Prns nodes, join the local network over Bluetooth LE, up to four at a time. **Enabled by default.** Bluetooth peers are LAN-side, trusted like LoRa; takes effect after a restart and uses about 70 KB of memory while on. Needs the board's PSRAM: on V4 boards with 8 MB octal PSRAM, whose PSRAM this build does not start yet, Bluetooth stays off and the page says so |
 
 Bluetooth peers speak one of two protocols, both other projects' work: the native protocol of [Prns](https://github.com/KenAKAFrosty/Prns), by The Prns Authors, which Prns nodes and Retichat phones use ([`BlePrns.h`](BlePrns.h)), and the protocol of [ble-reticulum](https://github.com/torlando-tech/ble-reticulum), by torlando-tech, which Columba phones use ([`BleColumba.h`](BleColumba.h)). See [License](#license).
+
+#### 🔋 Battery Guard
+| Field | Description |
+|-------|-------------|
+| **Battery Guard** | Enable/Disable. **Enabled by default**; does nothing without a battery |
+| **Sleep below** | `3.40` V — sleeps once the battery stays below this for a minute |
+| **Wake above** | `3.55` V — after a sleep, a power-on or a brownout, starts only above this |
+| **Look every** | `30` minutes — how often a sleeping node wakes to look at the battery |
+
+After two brownout restarts in a row the node also pauses, 5 minutes at first, up to an hour. PRG wakes it at any time. See [POWER_GUARD.md](POWER_GUARD.md).
 
 #### 📻 LoRa Radio
 | Field | Description |
