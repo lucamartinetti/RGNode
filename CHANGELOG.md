@@ -42,6 +42,13 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   requests (one every 0.7 s from anyone on LoRa) kept the node's announces
   unstamped, and unreachable through a backbone that requires stamps. The
   two now take turns.
+- Known destinations (the identities the node needs to relay a link
+  request's proof): a re-announce did not update an entry, so the cull, which
+  goes by time, removed the destinations known longest however often they
+  announced, and it kept 100 while the V4's path table holds 256. Links
+  through the node to such destinations failed until they announced again.
+  Entries are now updated on every announce, and the cull keeps at least as
+  many as the path table.
 
 - A cache request naming an announce the node had cached rebooted the node:
   the announce was replayed without an interface and the firewall's check

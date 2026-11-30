@@ -195,8 +195,13 @@ Can be used to load previously created and saved identities into Reticulum.
 		throw std::invalid_argument("Can't remember " + destination_hash.toHex() + ", the public key size of " + std::to_string(public_key.size()) + " is not valid.");
 	}
 	else {
-		// CBA ACCUMULATES
-		_known_destinations.insert({destination_hash, {OS::time(), packet_hash, public_key, app_data}});
+		// A new announce replaces what was known, as in Python: insert()
+		// kept the first one, so the time (which the cull goes by) and the
+		// app data never changed after the first announce.
+		const IdentityEntry entry(OS::time(), packet_hash, public_key, app_data);
+		auto iter = _known_destinations.find(destination_hash);
+		if (iter != _known_destinations.end()) { iter->second = entry; }
+		else { _known_destinations.insert({destination_hash, entry}); }
 	}
 }
 
@@ -353,7 +358,11 @@ Recall last heard app_data for a destination hash.
 
 /*static*/ void Identity::cull_known_destinations() {
 	TRACE("Transport::cull_path_table()");
-	if (_known_destinations.size() > _known_destinations_maxsize) {
+	// Keep at least as many as the path table holds: relaying a link
+	// request's proof needs the destination's identity, so a destination
+	// with a path but no identity has links through this node fail.
+	const size_t keep = std::max((size_t)_known_destinations_maxsize, (size_t)Transport::path_table_maxsize());
+	if (_known_destinations.size() > keep) {
 		// prune by age
 		uint16_t count = 0;
 		std::vector<std::pair<Bytes, IdentityEntry>> sorted_pairs;
@@ -373,7 +382,7 @@ Recall last heard app_data for a destination hash.
 				WARNING("Failed to remove destination " + destination_hash.toHex() + " from known destinations");
 			}
 			++count;
-			if (_known_destinations.size() <= _known_destinations_maxsize) {
+			if (_known_destinations.size() <= keep) {
 				break;
 			}
 		}
