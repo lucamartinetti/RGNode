@@ -603,24 +603,24 @@ static uint32_t ingress_dropped = 0;
 			// Process announces needing retransmission
 			if (OS::time() > (_announces_last_checked + _announces_check_interval)) {
 				DEBUG("DIAG: ANNOUNCE-TBL size=" + std::to_string(_announce_table.size()));
-				for (auto& [destination_hash, announce_entry] : _announce_table) {
-				//for (auto& pair : _announce_table) {
-				//	const auto& destination_hash = pair.first;
-				//	auto& announce_entry = pair.second;
+				// Every finished entry goes in this pass (Python deletes them
+				// all at once); erasing used to end the pass, so at most one
+				// finished entry went per check and the table could outgrow it.
+				for (auto it = _announce_table.begin(); it != _announce_table.end(); ) {
+					const Bytes& destination_hash = it->first;
+					AnnounceEntry& announce_entry = it->second;
 //TRACE("[0] announce entry data size: " + std::to_string(announce_entry._packet.data().size()));
 					DEBUG("DIAG: ANNOUNCE-ENTRY dest=" + destination_hash.toHex().substr(0,8) + " retries=" + std::to_string(announce_entry._retries) + " block=" + std::to_string(announce_entry._block_rebroadcasts) + " timeout_in=" + std::to_string(announce_entry._retransmit_timeout - OS::time()));
 					if (announce_entry._retries > 0 && announce_entry._retries >= Type::Transport::LOCAL_REBROADCASTS_MAX) {
 						TRACE("Completed announce processing for " + destination_hash.toHex() + ", local rebroadcast limit reached");
-						// CBA OK to modify collection here since we're immediately exiting iteration
-						_announce_table.erase(destination_hash);
-						break;
+						it = _announce_table.erase(it);
+						continue;
 					}
 					else if (announce_entry._retries > Type::Transport::PATHFINDER_R) {
 						DEBUG("DIAG: ANNOUNCE-CULL dest=" + destination_hash.toHex().substr(0,8) + " retries=" + std::to_string(announce_entry._retries) + " reason=retry_limit");
 						TRACE("Completed announce processing for " + destination_hash.toHex() + ", retry limit reached");
-						// CBA OK to modify collection here since we're immediately exiting iteration
-						_announce_table.erase(destination_hash);
-						break;
+						it = _announce_table.erase(it);
+						continue;
 					}
 					else {
 						if (OS::time() > announce_entry._retransmit_timeout) {
@@ -683,18 +683,17 @@ static uint32_t ingress_dropped = 0;
 								// erased next: copy it first (it was read after the
 								// erase, a use after free).
 								const Bytes held_hash = destination_hash;
-								//_announce_table[destination_hash] = held_entry;
-								//_announce_table.insert_or_assign({destination_hash, held_entry});
-								_announce_table.erase(held_hash);
-								// CBA ACCUMULATES
-								_announce_table.insert({held_hash, held_entry});
+								// The entry's members are const, so it is replaced:
+								// erased, and the held one put in its place (before
+								// the next entry, so this pass does not visit it).
+								it = _announce_table.erase(it);
+								_announce_table.insert(it, {held_hash, held_entry});
 								DEBUG("Reinserting held announce into table");
-								// CBA Must break after erase to avoid iterator invalidation
-								// (same pattern as the other two erases above in this loop)
-								break;
+								continue;
 							}
 						}
 					}
+					++it;
 				}
 
 				_announces_last_checked = OS::time();

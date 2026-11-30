@@ -61,6 +61,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   driver now rejoins by itself, a full restart of WiFi follows after 30 s,
   then at growing intervals up to 5 minutes, and the WiFi settings are no
   longer written to flash (they are kept in the EEPROM image as before).
+- The announce table let go of at most one finished announce per check (about
+  one a second); with more new destinations than that, the table, a whole
+  packet per entry, grew without limit. Every finished entry now goes in the
+  same pass.
 
 ### Removed
 

@@ -516,6 +516,9 @@ namespace RNS {
 
 		inline static const std::map<Bytes, std::deque<PathEntry>>& get_destination_table() { return _destination_table; }
 		inline static const std::vector<std::pair<Bytes, RateEntry>>& get_announce_rate_table() { return _announce_rate_table; }
+		// Announces waiting to be rebroadcast, and ones held back for a path response.
+		inline static size_t announce_table_size() { return _announce_table.size(); }
+		inline static size_t held_announces_size() { return _held_announces.size(); }
 		inline static const std::map<Bytes, LinkEntry>& get_link_table() { return _link_table; }
 
 	private:
