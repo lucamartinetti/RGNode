@@ -35,8 +35,10 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **OLED status display** — real-time status indicators for LoRa, WiFi, WAN (backbone), LAN (local TCP), plus IP address, port, and airtime
 - **Optional local TCP server** — serve local devices on your WiFi in addition to the backbone connection
 - **Automatic reconnection** — WiFi and TCP connections recover from drops with exponential backoff
+- **Battery guard for solar nodes** — sleeps when the battery runs low or after brownouts in a row, instead of restarting all night, and wakes on a timer to look again ([POWER_GUARD.md](POWER_GUARD.md))
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
+- **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rtnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
 
 ## Hardware
 
@@ -215,6 +217,16 @@ The web form's sections include:
 
 Bluetooth peers speak one of two protocols, both other projects' work: the native protocol of [Prns](https://github.com/KenAKAFrosty/Prns), by The Prns Authors, which Prns nodes and Retichat phones use ([`BlePrns.h`](BlePrns.h)), and the protocol of [ble-reticulum](https://github.com/torlando-tech/ble-reticulum), by torlando-tech, which Columba phones use ([`BleColumba.h`](BleColumba.h)). See [License](#license).
 
+#### 🔋 Battery Guard
+| Field | Description |
+|-------|-------------|
+| **Battery Guard** | Enable/Disable. **Enabled by default**; does nothing without a battery |
+| **Sleep below** | `3.40` V — sleeps once the battery stays below this for a minute |
+| **Wake above** | `3.55` V — after a sleep, a power-on or a brownout, starts only above this |
+| **Look every** | `30` minutes — how often a sleeping node wakes to look at the battery |
+
+After two brownout restarts in a row the node also pauses, 5 minutes at first, up to an hour. PRG wakes it at any time. See [POWER_GUARD.md](POWER_GUARD.md).
+
 #### 📻 LoRa Radio
 | Field | Description |
 |-------|-------------|
@@ -245,6 +257,16 @@ The payload is sealed with an LXMF proof-of-work stamp (value 16, Reticulum 1.5.
 | **Use Browser Location** | Button that fills the latitude/longitude fields from the browser's geolocation service (requires user permission; some browsers block it on plain HTTP origins) |
 | **Randomize Offset** | When enabled, the *advertised* coordinates are shifted by a deterministic per-device offset of approximately half a kilometre (about half a mile) for privacy. The exact stored coordinates are not changed, and the offset is stable across announces so the pin doesn't move around |
 | **Publish Network Access (IFAC)** | Include the IFAC network name and passphrase in the advertisement. Default **No**: anyone who hears the advertisement could then join the IFAC-protected network |
+
+#### 📈 Telemetry (LXMF)
+Optional: let a collector ask this node how it is doing (battery, uptime, airtime, traffic and more) over the Reticulum network itself, so that it also works for a node that has LoRa and nothing else. **Disabled by default.** [TELEMETRY.md](TELEMETRY.md) describes it, with the list of values and the collector that serves them to Prometheus.
+
+| Field | Description |
+|-------|-------------|
+| **Telemetry** | Enable/Disable. Enabled, the node has an LXMF address and announces it |
+| **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rtnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
+| **Announce the telemetry address every** | 1 to 24 hours (default 2) |
+| **Telemetry Address** | Shown, not set: this node's LXMF address, to give to the collector. Available after the first normal boot |
 
 After saving, the device reboots with the new configuration applied.
 

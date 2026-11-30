@@ -168,6 +168,9 @@ These are RTNode's own choices, made to match other nodes:
 | First announce | 1 minute after boot |
 | IFAC network name and key | published only when the user turns that on (off by default) |
 
+Like every announce the node makes, this one also ends in the node's network
+stamp once it has one (§8, "Announces"), after the discovery stamp.
+
 ## 6. The link MTU in a relayed link request
 
 *Code: `fit_link_request_mtu()` in `Transport.cpp`.*
@@ -232,3 +235,346 @@ cap alone: the firewall protects LAN-side devices from the backbone, never
 from each other.
 
 Under heap pressure the node empties every announce queue.
+
+## 8. Network stamps
+
+*Code: `lib/microReticulum/src/NetStamp.h` (formats, costs, the search);
+tests in `tests/native/test_net_stamp.cpp`, with vectors from Reticulum
+itself (`tests/native/net_stamp_vectors.py`).*
+
+From 1.6, Reticulum asks for a little proof of work, a *stamp*, on every
+announce and every path request, so that flooding a network with them costs
+the sender something
+(https://reticulum.network/manual/protecting.html). 1.6.0 reads stamps and
+requires none. 1.6.1 also makes them by default. 1.6.2 is to require them by
+default: a node that does drops announces and path requests whose stamp is
+missing or too weak.
+
+**A stamp** is 14 bytes. It is good for some *material* at some *cost* when
+the SHA-256 of the material followed by the stamp, read as one 256-bit
+big-endian number, is no greater than the cost's *target*. The material is
+hashed as it is: no workblock is made from it first, as there is for the
+32-byte stamp of an interface discovery announce (§5).
+
+**Costs** run from 0 to 100 and are counted in 1/256ths. A cost written as a
+decimal is the nearest 1/256th (15.8 is 4045/256). The target for a whole
+cost *c* is 2^(256−*c*), so the hash starts with *c* zero bits and each
+whole step doubles the work. The 255 steps between two whole costs come from
+a table of 256 numbers, M[*f*] = floor(2^33 · 2^(*f*/256)), which every node
+holds to the last bit (the SHA-256 of the table, written as decimal numbers
+with commas between, is `55ba3ce1…8ac24f48`). For a cost of *c*/256, write
+65536 − *c* as 256·*i* + *f* with *f* below 256: the target is
+floor(M[*f*] · 2^*i* / 2^33). Cost 0 has every hash pass. A stamp's *value*
+is the highest cost it meets (1/256th less when the hash is exactly a
+target).
+
+| What | Value |
+|---|---|
+| Stamp size | 14 bytes |
+| First byte of a stamp extension | `0xC1` |
+| Path request stamp: value made / cost required | 15.8 / 15.8 (about 57,000 hashes) |
+| Announce stamp: value made / cost required | 25 / 23.5 (about 33.5 million hashes) |
+| Highest cost | 100 |
+
+**On a path request.** The stamp's material is the destination hash asked
+for, then the request's tag: 32 bytes. It does not cover the transport id,
+so it stays good when another node passes the request on under its own id.
+A path request's data is one of three lengths, and nothing else:
+
+| Bytes | Parts |
+|---|---|
+| 32 | destination hash, tag (before 1.6, from a node that is not a transport node) |
+| 48 | destination hash, transport id, tag (before 1.6, or unstamped) |
+| 64 | destination hash, transport id, tag, extension |
+
+The 16-byte extension is the marker `0xC1`, a flags byte, and the stamp. The
+flags are `0x00`. A node that stamps, passing on a request from one that
+doesn't, may send flags `0xFF` and a stamp of zeros instead, to say so.
+
+**On an announce.** The stamp's material is the destination hash, the public
+key and the name hash: 90 bytes, the same for every announce of that
+destination, so one stamp serves them all. The announce's app data ends in
+an 18-byte extension, signed with the rest of it:
+
+| Bytes | Part |
+|---|---|
+| 1 | the marker `0xC1` |
+| 1 | flags, `0x00` |
+| 14 | the stamp |
+| 1 | the 1/256ths of the cost the destination asks of a link request |
+| 1 | the whole part of that cost; the top bit is kept for a later format and is 0 |
+
+A node that does not read stamps sees those 18 bytes as part of the app
+data. Link requests are stamped too, inside the keys they carry; only the
+destination checks that, never a node in between.
+
+### Path requests
+
+*Code: `Transport::path_request_handler()`, `path_request()`,
+`forward_path_request()`, `request_path()`, `queue_path_request_stamp()` and
+`work_on_stamps()` in `Transport.cpp`.*
+
+**Reading one.** A path request whose data is not 32, 48 or 64 bytes is
+ignored. The tag is the 16 bytes after the transport id (after the
+destination hash in the 32-byte form), and a 64-byte request's extension is
+kept beside it.
+
+**Passing one on that has a stamp.** The request goes on under this node's
+transport id with the tag and the extension it came with, byte for byte. The
+stamp was made by whoever first sent the request and does not cover the
+transport id, so it is as good after the hop as before it. An extension that
+does not start with the marker is passed on the same way: the node does not
+change what it cannot read.
+
+**Stamping.** The node makes a stamp, at value 15.8, for:
+- every path request it sends for itself;
+- a request it passes on that has no stamp (48 or 32 bytes, or flags
+  `0xFF`) and came from a LAN-side device: LoRa, Bluetooth, the local TCP
+  server. The stamp is over the destination asked for and the request's own
+  tag, so the tag still stops the request coming round again.
+
+A LAN-side device is one of the node's own, as the firewall has it, and the
+node does for it what a Reticulum instance does for the programs attached to
+it. A phone app from before 1.6 then still finds paths through a backbone
+that requires stamps.
+
+A request without a stamp that came from the backbone is passed on as it
+came: the node does no proof of work for strangers. (Reticulum 1.6.1 does
+none for them either, and adds the `0xFF` extension when it passes such a
+request on. RTNode leaves it off: 16 bytes of LoRa airtime that tell the next
+node only what the missing stamp already does.)
+
+**The work.** A request waiting for a stamp sits in a queue of eight, enough
+for a few devices asking at once. The search for the first one's stamp runs
+for up to 2 ms in each pass of the main loop, 16 candidates between looks at
+the clock, from a random starting stamp. A stamp at 15.8 takes 57,000 hashes
+on average, so the request goes out about a second late.
+
+- With the queue full, a request goes on at once without a stamp, as it did
+  before the node made stamps.
+- The node queues one request of its own per destination and interface, and
+  one copy of a request it passes on.
+- A request still waiting after `PATH_REQUEST_TIMEOUT` (15 s) is dropped:
+  whoever asked has stopped waiting.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_STAMP_PATH_REQUESTS` | 1 | 0: the node makes no path request stamps; ones that arrive are still passed on |
+| `RNS_PATH_REQUEST_STAMP_VALUE` | 15.8 | the value its stamps are made for |
+
+### Announces
+
+*Code: `Destination::announce()` and `Destination::stamp_material()` in
+`Destination.cpp`; `Transport::announce_stamp()` and
+`work_on_announce_stamp()` in `Transport.cpp`; `StampStore.h`.*
+
+**Announces the node passes on** are left as they are. The stamp is part of
+the app data the announcing device signed.
+
+**The node's own announces** (its probe destination, the interface
+discovery destination of §5 and the telemetry address of §9) end in the
+extension once the node has that destination's stamp, made at value 25. The link cost in it is 0: none of the
+node's destinations checks a link request's stamp, so nobody need make one.
+
+**Making the stamp** takes 33.5 million hashes on average, minutes on an
+ESP32-S3, so it is made once and kept:
+
+- The search starts when the destination first announces. It runs as a path
+  request's does, up to 2 ms in a pass of the main loop, but only in a pass
+  where no path request is waiting for a stamp.
+- Until the stamp is found the destination's announces go out without one,
+  so that the node is reachable at once where stamps are not required. When
+  it is found, the node makes the last of those announces again, with the
+  same app data and the stamp. An announce that answered a path request is
+  not made again.
+- One search runs at a time, and the node keeps stamps for four
+  destinations. A fifth announces without one.
+- A found stamp is kept in NVS (namespace `rtnode`, key `ns` and the first
+  12 hex digits of the destination hash). After a restart it is used again
+  if it still meets the value for that destination; otherwise a new one is
+  made.
+- An announce that the 18 bytes would make larger than a packet holds goes
+  without them.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_STAMP_ANNOUNCES` | 1 | 0: the node's announces carry no stamp |
+| `RNS_ANNOUNCE_STAMP_VALUE` | 25.0 | the value its stamps are made for |
+
+**Nodes from before 1.6** take the 18 bytes for app data. For the probe
+destination that changes nothing. An interface discovery announce they then
+ignore: they look for the discovery stamp in the last 32 bytes of the app
+data, and find most of the extension there. They ignore the discovery
+announce of every Reticulum 1.6.1 node for the same reason.
+
+### Requiring stamps
+
+*Code: `Transport::path_request_handler()` and `Transport::inbound()` in
+`Transport.cpp`; `NetStamp::pr_stamp_valid()` and
+`NetStamp::announce_stamp_valid()`.*
+
+Off by default. A node that requires stamps (`enforce_stamps` in Reticulum's
+configuration) drops, on every interface:
+
+- a path request without an extension, with one that does not start with
+  the marker, or whose stamp does not meet the path request cost (15.8). It
+  is dropped before its tag is remembered, so a copy without a good stamp
+  does not shut out one that has it.
+- an announce whose app data does not end in an extension the node can
+  read, or whose stamp does not meet the announce cost (23.5). It is dropped
+  before ingress control (§1) and before its signature is checked: the
+  stamp costs two blocks of SHA-256 to check.
+
+The node then does no proof of work for anyone else: an unstamped request
+from a LAN-side device is dropped like any other, not stamped. So this is
+for a node all of whose devices run Reticulum 1.6.1 or later. One dropped
+packet in 64 is logged, with the count so far.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_REQUIRE_STAMPS` | 0 | 1: drop path requests and announces without a good stamp |
+| `RNS_PATH_REQUEST_COST` | 15.8 | what a path request's stamp must meet |
+| `RNS_ANNOUNCE_COST` | 23.5 | what an announce's stamp must meet |
+
+## 9. LXMF messages and telemetry requests
+
+*Code: `LxmfLite.h` (the message, and the MessagePack it takes), `Metrics.h`
+(the telemetry) and `TelemetryResponder.h` (what the node does with them);
+tests in `tests/native/test_lxmf_lite.cpp` and `test_metrics.cpp`, with
+vectors from LXMF itself (`tests/native/lxmf_vectors.py`).*
+
+LXMF is the message format of Sideband, Columba, NomadNet and MeshChat
+(https://github.com/markqvist/LXMF). RTNode reads one kind of LXMF message
+and writes one kind, both small enough for a single packet. It keeps no
+conversations, uses no propagation nodes and no links, and neither makes
+nor asks for LXMF's own stamps. [TELEMETRY.md](TELEMETRY.md) says what the
+feature is for and how to use it; this section is the formats.
+
+**An LXMF address** is the hash of a destination named `lxmf.delivery` on
+an identity. The app data of its announce is a MessagePack list: the display
+name, as bytes, then the stamp cost the address asks of those who write to
+it, or nil for none. Newer versions put more after those two, and a reader
+takes what it knows. From Reticulum 1.6 the 18 bytes of §8 follow the list.
+
+**A message** is the destination's address, the sender's address, a
+signature, and a MessagePack list of four:
+
+| Part | Bytes | |
+|---|---|---|
+| destination | 16 | the address written to |
+| source | 16 | the sender's address |
+| signature | 64 | by the sender's identity |
+| list | | the time (Unix seconds, a float), the title (bytes), the content (bytes), the fields (a map from small numbers to values) |
+
+- The message's **id** is the SHA-256 of the destination, the source and
+  the list.
+- The **signature** is over those same bytes followed by the id.
+- A sender who owes the destination an LXMF stamp puts it in the list as a
+  fifth element. The id and the signature are made over the list of four,
+  without it.
+- **In one packet.** A message that fits is sent as one packet to the
+  destination's `lxmf.delivery` destination, encrypted for it as any packet
+  to a single destination is. The packet's content is the message without
+  its first 16 bytes, the destination's address, which the packet carries
+  anyway. One packet holds 383 bytes of content: 80 of source and signature,
+  and a list of up to 303.
+- The receiver **proves** the packet (the acknowledgement of Reticulum's
+  packets). Until a proof comes the sender sends the message again, as a new
+  packet with the same id: five times in all by default, ten seconds apart,
+  or further apart on a slow path.
+- The receiver has the sender's public key from the sender's announce, and
+  cannot check a message from a sender whose announce it has not heard.
+
+**A telemetry request** is Sideband's. The field `0x09` (commands) holds a
+list of commands, each a map from a command's number to its arguments.
+Command `0x01` asks the receiver for its telemetry. Its argument is a list
+of the time from which telemetry is wanted and whether the sender asks as a
+collector; older versions send the time alone.
+
+**Telemetry** is also Sideband's. The field `0x02` holds bytes: a
+MessagePack map from a sensor's number to that sensor's data. A reader
+passes over the sensors it does not know. Those RTNode sends:
+
+| No. | Sensor | Data |
+|---|---|---|
+| `0x01` | time | Unix seconds, a whole number. Sideband keeps no telemetry without it. |
+| `0x04` | battery | a list: the charge in percent, whether it is charging, and a temperature or nil |
+| `0xFF` | custom | a list of entries, each a label and a pair: a value of any kind, and an icon's name or nil |
+
+### What the node does
+
+*Code: `telemetry::on_packet()`, `verify()`, `prove()`, `build()`, `send()`
+and `loop()` in `TelemetryResponder.h`; `Transport::heard_from()` and
+`Transport::firewall_mention()` in `Transport.cpp`; `Telemetry.h`.*
+
+Off by default. Turned on, with at least one requester listed, the node has
+an LXMF address on its own identity, with the node's name as display name
+and no stamp cost. It **announces** the address half a minute after it
+starts and then every two hours (1 to 24 in the setup page), and answers
+path requests for it as for any of its destinations.
+
+It takes messages in one packet only. A link request to the address is not
+accepted, so a message sent over a link, as Sideband and Columba send
+theirs by default, does not arrive.
+
+**A message that arrives** is answered when all of this holds, checked in
+this order. Anything else is counted and dropped, one in sixteen logged:
+
+1. No other request is in hand.
+2. It is one well-formed message: a list of at least four, the time a
+   number, the title and the content bytes or text, the fields a map, and
+   not a byte after the list.
+3. Its source is one of the up to four listed requesters.
+4. Its fields hold a telemetry request.
+5. It is not the request last answered for that requester, come again.
+   That one has its packet proved again, up to four times, and gets no
+   second reply: the sender did not get the first proof.
+6. Its time is later than that of the last request answered for that
+   requester. An old request played back is dropped here. The node keeps
+   the time in memory, so after a restart it takes one old request.
+7. At least 60 seconds have passed since the last reply to that requester.
+8. Its signature is the requester's. If the requester's announce has not
+   been heard the node asks for it, with a path request, and keeps the
+   message for up to 20 seconds.
+
+The packet's decryption comes before all of them, as for any packet to one
+of the node's destinations: the sender's address is inside. The first seven
+cost no more than a SHA-256.
+
+**Answering** is four steps, one to a pass of the main loop, so that no
+pass holds more than one signature or key agreement:
+
+1. The signature is checked. The request came over some interface, so the
+   paths to the requester through that interface count as fresh
+   (`Transport::heard_from()`): the reply is then sent once, on the best of
+   them, and the node neither asks for the path again nor shortens its
+   life, which it does when it sends on a path older than 72 seconds.
+2. The request's packet is proved.
+3. The reply is written and signed. It is never sent without a path to the
+   requester, since a packet with none goes out on every interface: the
+   node asks for the path and waits up to 20 seconds, then drops the
+   request.
+4. The reply is encrypted and sent, without a receipt. Whether it arrived
+   is for the requester to notice.
+
+**The reply** is a message whose list is the time, an empty title, an empty
+content, and the one field `0x02`. The node has no clock: the time is the
+one in the request plus what has passed since it arrived. The telemetry is
+the time sensor, the battery sensor on a board that reads its battery, and
+one custom entry labelled `rtnode` whose value is a map from the numbers in
+[TELEMETRY.md](TELEMETRY.md)'s table to whole numbers. A reply's list is 19
+bytes around its telemetry, which leaves the telemetry 284; the table at
+its largest takes 268.
+
+**On a node with a backbone** the firewall would drop requests from the
+backbone, which name only the node's own address, and the requesters'
+announces, which nobody on the LAN side asked for. The node therefore
+mentions its telemetry address and the listed requesters to the firewall
+itself, every 30 seconds ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)).
+
+| Setting or build flag | Default | |
+|---|---|---|
+| Telemetry (setup page) | off | on: the node has an LXMF address and answers the listed requesters |
+| Requesters (setup page) | none | up to four LXMF addresses; with none listed nothing starts |
+| Announce interval (setup page) | 2 hours | 1, 2, 6, 12 or 24 |
+| `TELEMETRY_REPLY_INTERVAL_S` | 60 | seconds between two replies to one requester |

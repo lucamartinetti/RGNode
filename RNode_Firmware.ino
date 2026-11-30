@@ -33,9 +33,12 @@
 // temporarily as a compatibility shim during cleanup.
 #ifdef FIREWALL_MODE
 #include "FirewallMode.h"
+#include "PowerGuardEsp32.h"
 #include "TcpInterface.h"
 #include "FirewallConfig.h"
 #include "Advertise.h"
+#include "StampStore.h"
+#include "Telemetry.h"
 #include "BleInterface.h"
 #include "MdnsService.h"
 #include "EthernetUsb.h"
@@ -327,6 +330,7 @@ RTC_NOINIT_ATTR uint32_t bootloop_first_boot_ms;
 RTC_NOINIT_ATTR uint32_t rtc_node_hash_magic;
 RTC_NOINIT_ATTR char     rtc_node_hash_hex[33];  // 32 hex chars + NUL
 RTC_NOINIT_ATTR char     rtc_probe_hash_hex[21]; // 20 hex chars + NUL
+RTC_NOINIT_ATTR char     rtc_telemetry_hash_hex[33]; // the node's LXMF address (Telemetry.h): 32 hex chars + NUL
 
 RTC_NOINIT_ATTR ResetReport reset_report;
 
@@ -495,6 +499,11 @@ static bool network_is_up() {
 #endif
 
 void setup() {
+#if defined(HAS_POWER_GUARD)
+  // On a timer wake while the battery guard has the node asleep: a look at
+  // the cell, and back to sleep if it is still low (PowerGuardEsp32.h).
+  power_guard_early();
+#endif
 #ifdef FIREWALL_MODE
   // Before anything uses USB serial: the port may still belong to the USB
   // host from before a software restart (EthernetUsb.h).
@@ -541,6 +550,11 @@ void setup() {
     boot_seq();
     EEPROM.begin(EEPROM_SIZE);
     Serial.setRxBufferSize(CONFIG_UART_BUFFER_SIZE);
+
+    #if defined(HAS_POWER_GUARD)
+      // Before the display, WiFi, Bluetooth and the radio draw current.
+      power_guard_boot();
+    #endif
 
     #if BOARD_MODEL == BOARD_TDECK
       pinMode(pin_poweron, OUTPUT);
@@ -759,6 +773,13 @@ void setup() {
     bool bootloop_detected = false;
     {
       uint32_t now = millis();
+      #if defined(HAS_POWER_GUARD)
+      // A brownout is a flat battery, not bad settings: the battery guard
+      // deals with those, and the setup portal's WiFi would only drain it.
+      if (power_guard_brownout_start()) {
+        Serial.println("[RTNode] Brownout restart: not counted as a boot loop");
+      } else
+      #endif
       if (bootloop_magic != BOOTLOOP_MAGIC) {
         // First boot or power cycle — initialize counter
         bootloop_magic = BOOTLOOP_MAGIC;
@@ -1268,6 +1289,10 @@ void setup() {
       reticulum.transport_enabled(op_mode == MODE_TNC);
 #endif
       reticulum.probe_destination_enabled(true);
+#ifdef FIREWALL_MODE
+      // Announce stamps found in an earlier run (RETICULUM_BEHAVIOUR.md §8).
+      stamp_store_init();
+#endif
       reticulum.start();
 
 #ifdef FIREWALL_MODE
@@ -1368,6 +1393,9 @@ void setup() {
       // announcer is a no-op until the user has enabled "Advertise Device"
       // in the captive-portal configuration.
       advertise_init();
+      // Telemetry over LXMF (TELEMETRY.md). A no-op unless the user has
+      // enabled "Telemetry" in the captive-portal configuration.
+      telemetry_init();
 #ifdef RTNODE_BLE
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
         ble::start();
@@ -1870,6 +1898,9 @@ void add_airtime(uint16_t written) {
     uint16_t nb = cb+1; if (nb == AIRTIME_BINS) { nb = 0; }
     airtime_bins[cb] += packet_cost_ms;
     airtime_bins[nb] = 0;
+    #ifdef FIREWALL_MODE
+      telemetry_note_lora_airtime(packet_cost_ms);
+    #endif
 
   #endif
 }
@@ -3040,6 +3071,7 @@ void loop() {
   // No-op until Reticulum is up and the user has enabled "Advertise Device".
   if (reticulum) {
     advertise_loop();
+    telemetry_loop();
   }
 #ifdef RTNODE_BLE
   if (reticulum) {
@@ -3309,6 +3341,9 @@ void loop() {
 
   #if HAS_PMU
     if (pmu_ready) update_pmu();
+  #endif
+  #if defined(HAS_POWER_GUARD)
+    power_guard_loop();
   #endif
 
   #if HAS_BLUETOOTH || HAS_BLE == true

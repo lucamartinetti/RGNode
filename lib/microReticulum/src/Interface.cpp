@@ -65,12 +65,14 @@ void InterfaceImpl::handle_outgoing(const Bytes& data) {
 	//TRACE("InterfaceImpl.handle_outgoing: data: " + data.toHex());
 	TRACE("InterfaceImpl.handle_outgoing");
 	_txb += data.size();
+	_txp++;
 }
 
 void InterfaceImpl::handle_incoming(const Bytes& data) {
 	//TRACE("InterfaceImpl.handle_incoming: data: " + data.toHex());
 	TRACE("InterfaceImpl.handle_incoming");
 	_rxb += data.size();
+	_rxp++;
 	// Create temporary Interface encapsulating our own shared impl
 	std::shared_ptr<InterfaceImpl> self = shared_from_this();
 	Interface interface(self);

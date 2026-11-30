@@ -7,6 +7,7 @@
 #include "Packet.h"
 #include "Bytes.h"
 #include "Type.h"
+#include "NetStamp.h"
 
 #include <map>
 #include <vector>
@@ -408,12 +409,48 @@ namespace RNS {
 		static double first_hop_timeout(const Bytes& destination_hash);
 		static double extra_link_proof_timeout(const Interface& interface);
 		static bool expire_path(const Bytes& destination_hash);
+		// A packet that only `destination_hash` can have sent has arrived on
+		// `interface`. Its paths through that interface count as fresh from
+		// now: outbound() then sends a packet back on the best of them,
+		// once, without asking for the path again. False without such a path.
+		static bool heard_from(const Bytes& destination_hash, const Interface& interface);
 		static bool mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface = {});
 		//static void request_path(const Bytes& destination_hash, const Interface& on_interface = {Type::NONE}, const Bytes& tag = {}, bool recursive = false);
-		static void request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag = {}, bool recursive = false);
+		static void request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag = {}, bool recursive = false, const Bytes& ext = {});
 		static void request_path(const Bytes& destination_hash);
 		static void path_request_handler(const Bytes& data, const Packet& packet);
-		static void path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id = {}, const Bytes& tag = {});
+		static void path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id = {}, const Bytes& tag = {}, const Bytes& ext = {});
+		// Network stamps on path requests (RETICULUM_BEHAVIOUR.md §8): the
+		// stamps this node makes, a slice of work per loop() pass.
+		static void forward_path_request(const Bytes& destination_hash, const Interface& attached_interface, const Bytes& tag, bool recursive, const Bytes& ext);
+		static bool queue_path_request_stamp(const Bytes& destination_hash, const Bytes& tag, const Interface& interface, bool forward, bool recursive);
+		static void work_on_stamps();
+		inline static bool stamp_path_requests() { return _stamp_path_requests; }
+		inline static void stamp_path_requests(bool stamp) { _stamp_path_requests = stamp; }
+		inline static NetStamp::Cost path_request_stamp_value() { return _path_request_stamp_value; }
+		inline static void path_request_stamp_value(NetStamp::Cost value) { _path_request_stamp_value = value; }
+		// Network stamps on this node's own announces (RETICULUM_BEHAVIOUR.md
+		// §8). announce_stamp() writes the extension for a destination that
+		// has its stamp; for one that has not, it sees that one gets made.
+		static bool announce_stamp(const Destination& destination, const Bytes& app_data, bool path_response, uint8_t* ext);
+		// Where stamps are kept across restarts: load() fills in
+		// NetStamp::STAMP_LENGTH bytes and returns true when it has a stamp
+		// for the destination; save() keeps one.
+		typedef bool (*load_stamp)(const Bytes& destination_hash, uint8_t* stamp);
+		typedef void (*save_stamp)(const Bytes& destination_hash, const uint8_t* stamp);
+		inline static void set_stamp_store(load_stamp load, save_stamp save) { _load_stamp = load; _save_stamp = save; }
+		inline static bool stamp_announces() { return _stamp_announces; }
+		inline static void stamp_announces(bool stamp) { _stamp_announces = stamp; }
+		inline static NetStamp::Cost announce_stamp_value() { return _announce_stamp_value; }
+		inline static void announce_stamp_value(NetStamp::Cost value) { _announce_stamp_value = value; }
+		// Requiring stamps of others (RETICULUM_BEHAVIOUR.md §8); off unless
+		// turned on. The costs are what a path request and an announce must meet.
+		inline static bool require_stamps() { return _require_stamps; }
+		inline static void require_stamps(bool require) { _require_stamps = require; }
+		inline static NetStamp::Cost path_request_cost() { return _path_request_cost; }
+		inline static void path_request_cost(NetStamp::Cost cost) { _path_request_cost = cost; }
+		inline static NetStamp::Cost announce_cost() { return _announce_cost; }
+		inline static void announce_cost(NetStamp::Cost cost) { _announce_cost = cost; }
 		static bool detach_interfaces();
 		static void drop_announce_queues();
 		static bool announce_cap_allows(const Interface& interface, const Packet& announce, double now);
@@ -443,6 +480,12 @@ namespace RNS {
 
 		static Destination find_destination_from_hash(const Bytes& destination_hash);
 		static bool is_whitelisted_packet_address(const Bytes& destination_hash);
+		// FIREWALL_MODE: an address this node itself has to do with, kept
+		// among the addresses the LAN side mentioned (FIREWALL_ADDRESSES.md,
+		// "Addresses the node mentions itself"). To be called again every so
+		// often: the list is culled like any other.
+		static void firewall_mention(const Bytes& address);
+		static uint32_t firewall_blocked_count();
 		static bool packet_contains_whitelisted_address(const Packet& packet);
 		static const char* packet_whitelist_annotation(const Packet& packet);
 
@@ -545,6 +588,52 @@ namespace RNS {
 
 
 		static std::map<Bytes, Bytes> _pending_local_path_requests;
+
+		// A path request waiting for its stamp (RETICULUM_BEHAVIOUR.md §8).
+		// The first in the queue is the one being worked on.
+		struct PathRequestStampJob {
+			Bytes destination_hash;
+			Bytes tag;
+			// forward: the interface the request came in on. Otherwise the
+			// one to send it on, or none for all of them.
+			Interface interface = {Type::NONE};
+			bool forward = false;    // a request passed on for someone else
+			bool recursive = false;
+			double queued = 0;
+		};
+		static const uint8_t PATH_REQUEST_STAMP_JOBS = 8;
+		static PathRequestStampJob _path_request_stamp_jobs[PATH_REQUEST_STAMP_JOBS];
+		static uint8_t _path_request_stamp_job_count;
+		static NetStamp::Search _path_request_stamp_search;
+		static bool _stamp_path_requests;
+		static NetStamp::Cost _path_request_stamp_value;
+
+		// The stamp of a destination this node announces (RETICULUM_BEHAVIOUR.md §8).
+		struct AnnounceStamp {
+			enum State : uint8_t { WANTED, READY, NONE_TO_MAKE };
+			Bytes destination_hash;
+			uint8_t stamp[NetStamp::STAMP_LENGTH];
+			State state = WANTED;
+			bool announce_again = false;  // announced without a stamp meanwhile
+			Bytes app_data;               // the app data of that announce
+		};
+		static const uint8_t ANNOUNCE_STAMPS = 4;
+		static AnnounceStamp _announce_stamps[ANNOUNCE_STAMPS];
+		static uint8_t _announce_stamp_count;
+		static NetStamp::Search _announce_stamp_search;
+		static int8_t _announce_stamp_searching;  // which one the search is for; -1: none
+		static double _announce_stamp_search_started;
+		static bool _stamp_announces;
+		static NetStamp::Cost _announce_stamp_value;
+		static load_stamp _load_stamp;
+		static save_stamp _save_stamp;
+		static bool _require_stamps;
+		static NetStamp::Cost _path_request_cost;
+		static NetStamp::Cost _announce_cost;
+		static uint32_t _unstamped_dropped;
+		static bool work_on_path_request_stamp();
+		static void work_on_announce_stamp();
+		static bool announce_stamp_material(const Bytes& destination_hash, uint8_t* material);
 
 		// CBA
 		static std::map<Bytes, PacketEntry> _packet_table;           // A lookup table containing announce packets for known paths

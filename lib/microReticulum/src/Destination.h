@@ -129,6 +129,10 @@ namespace RNS {
 		inline void accepts_links(bool accepts) { assert(_object); _object->_accept_link_requests = accepts; }
 		inline bool accepts_links() { assert(_object); return _object->_accept_link_requests; }
 
+		// The app data of an announce made without any: one that answers a
+		// path request, for instance.
+		inline void set_default_app_data(const Bytes& app_data) { if (_object) { _object->_default_app_data = app_data; } }
+
 		/*
 			Registers a function to be called when a link has been established to
 			this destination.
@@ -198,6 +202,10 @@ namespace RNS {
 		//inline Type::Link::status status() const { assert(_object); return _object->_status; }
 		inline const Callbacks& callbacks() const { assert(_object); return _object->_callbacks; }
 		inline const Identity& identity() const { assert(_object); return _object->_identity; }
+		// What this destination's announce stamp is made over (RETICULUM_BEHAVIOUR.md
+		// §8): NetStamp::DESTINATION_MATERIAL_LENGTH bytes. False for a destination
+		// without the identity or the name hash an announce carries.
+		bool stamp_material(uint8_t* material) const;
 		inline const std::map<Bytes, PathResponse>& path_responses() const { assert(_object); return _object->_path_responses; }
 		inline const std::map<Bytes, RequestHandler>& request_handlers() const { assert(_object); return _object->_request_handlers; }
 

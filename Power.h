@@ -201,6 +201,18 @@ void measure_temperature() {
   #endif
 }
 
+#if BOARD_MODEL == BOARD_HELTEC32_V3 || BOARD_MODEL == BOARD_HELTEC32_V4
+// One reading of the cell, in volts. measure_battery() averages these, the
+// battery guard (PowerGuardEsp32.h) takes the median of a burst of them.
+float battery_read_volts() {
+  #if BOARD_MODEL == BOARD_HELTEC32_V3
+    return (float)(analogRead(pin_vbat)) * 0.0041;
+  #else
+    return (float)(analogRead(pin_vbat)) * 0.00418;
+  #endif
+}
+#endif
+
 void measure_battery() {
   #if BOARD_MODEL == BOARD_RNODE_NG_21 || BOARD_MODEL == BOARD_LORA32_V2_1 || BOARD_MODEL == BOARD_HELTEC32_V3 || BOARD_MODEL == BOARD_HELTEC32_V4 || BOARD_MODEL == BOARD_TDECK || BOARD_MODEL == BOARD_T3S3 || BOARD_MODEL == BOARD_HELTEC_T114 || BOARD_MODEL == BOARD_TECHO
     battery_installed = true;
@@ -211,9 +223,9 @@ void measure_battery() {
     #endif
 
     #if BOARD_MODEL == BOARD_HELTEC32_V3
-      float battery_measurement = (float)(analogRead(pin_vbat)) * 0.0041;
+      float battery_measurement = battery_read_volts();
     #elif BOARD_MODEL == BOARD_HELTEC32_V4
-      float battery_measurement = (float)(analogRead(pin_vbat)) * 0.00418;
+      float battery_measurement = battery_read_volts();
     #elif BOARD_MODEL == BOARD_T3S3
       float battery_measurement = (float)(analogRead(pin_vbat)) / 4095.0*6.7828;
     #elif BOARD_MODEL == BOARD_HELTEC_T114
@@ -428,18 +440,22 @@ bool init_pmu() {
     // V3.2 has a transistor and active high
     // put the pin input mode and read it.  if it's high, we have V3 or V3.1
     // other wise, it's a V3.2
-    uint16_t pin_ctrl_value;
+    // Found once, from the pin as it is after reset: the battery guard
+    // (PowerGuardEsp32.h) calls this before setup() does, and a pin just
+    // driven reads what it was driven to, not its pull-up.
+    static int8_t pin_ctrl_found = -1;
     uint8_t pin_ctrl_active = LOW;
-    pinMode(pin_ctrl, INPUT);
-    pin_ctrl_value = digitalRead(pin_ctrl);
-    if(pin_ctrl_value == HIGH) {
-      // We have either a V3 or V3.1
-      pin_ctrl_active = LOW;
+    if (pin_ctrl_found < 0) {
+      pinMode(pin_ctrl, INPUT);
+      if (digitalRead(pin_ctrl) == HIGH) {
+        // We have either a V3 or V3.1
+        pin_ctrl_found = LOW;
+      } else {
+        // We have a V3.2
+        pin_ctrl_found = HIGH;
+      }
     }
-    else {
-      // We have a V3.2
-      pin_ctrl_active = HIGH;
-    }
+    pin_ctrl_active = (uint8_t)pin_ctrl_found;
     pinMode(pin_ctrl,OUTPUT);
     digitalWrite(pin_ctrl, pin_ctrl_active);
     return true;

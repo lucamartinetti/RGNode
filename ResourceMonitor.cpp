@@ -42,6 +42,7 @@ struct Window {
 };
 
 Window window = {};
+uint32_t lora_drops_since_boot = 0;
 uint32_t loop_start_us = 0;
 uint32_t loop_start_cause_us[CAUSE_COUNT] = {0};
 uint32_t loop_start_cause_ops[CAUSE_COUNT] = {0};
@@ -184,6 +185,11 @@ void note_lora_queued(uint16_t queue_height) {
 
 void note_lora_drop() {
     window.lora_drops++;
+    lora_drops_since_boot++;
+}
+
+uint32_t lora_drops_total() {
+    return lora_drops_since_boot;
 }
 
 void note_lora_split_drop() {

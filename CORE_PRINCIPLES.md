@@ -50,6 +50,12 @@ LAN-side trust applies to endpoint traffic. A LAN-connected Reticulum node that 
 
 Local TCP clients should therefore be configured as clients/endpoints, not transport nodes, unless the firmware has an explicit policy for bounded LAN-side transport peers.
 
+## The Node's Own Addresses
+
+The whitelists are taught by LAN-side packets, and a packet the node sends for itself does not pass through the firewall. A feature of the node that has to be reached from the WAN side, or has to hear a WAN-side announce, therefore names its addresses to the firewall itself (`Transport::firewall_mention()`).
+
+This is allowed only for addresses the operator has entered or turned on in the configuration, which keeps their number fixed and small: today the node's telemetry address and up to four telemetry requesters ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md), "Addresses the node mentions itself"). It must never be driven by what arrives from the WAN side.
+
 ## Implementation Contract
 
 In `FIREWALL_MODE`, the transport layer must preserve these invariants:

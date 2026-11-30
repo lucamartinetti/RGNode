@@ -91,6 +91,8 @@ namespace RNS {
 		std::string _name;
 		size_t _rxb = 0;
 		size_t _txb = 0;
+		uint32_t _rxp = 0;
+		uint32_t _txp = 0;
 		bool _online = false;
 		Bytes _ifac_identity;
 		Bytes _ifac_key;
@@ -252,6 +254,12 @@ namespace RNS {
 		inline bool is_local_client() const { assert(_impl); return _impl->_is_local_client; }
 		inline void is_local_client(bool val) { assert(_impl); _impl->_is_local_client = val; }
 		inline bool isConnected() const { assert(_impl); return _impl->isConnected(); }
+		// Reticulum packets and their bytes through this interface since it
+		// was made. They wrap round at 32 bits.
+		inline uint32_t rx_packets() const { return _impl ? _impl->_rxp : 0; }
+		inline uint32_t tx_packets() const { return _impl ? _impl->_txp : 0; }
+		inline uint32_t rx_bytes() const { return _impl ? (uint32_t)_impl->_rxb : 0; }
+		inline uint32_t tx_bytes() const { return _impl ? (uint32_t)_impl->_txb : 0; }
 		inline HInterface parent_interface() const { assert(_impl); return _impl->_parent_interface; }
 
 		virtual inline std::string toString() const { if (!_impl) return ""; return _impl->toString(); }

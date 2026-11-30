@@ -106,6 +106,163 @@ held back; backbone ones wait for the cap:
 At SF10 an echo round over LoRa (request, proof, reply) is about 5 s of
 airtime; the two LoRa flows keep the channel about a quarter busy.
 
+## Network stamps, on a host
+
+Reticulum 1.6's stamps on path requests and announces
+([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §8) are checked against
+Python Reticulum without a board. `tests/host_node/run.sh` builds RTNode's
+transport for the host (`host_node.cpp`: `lib/microReticulum`, compiled as
+the V4 firmware compiles it, with one TCP link where a board has its radio
+and one where it has its backbone) and puts it between three Python
+instances (`stamp_agent.py`):
+
+```
+phone --- host_node --- server --- remote
+    LAN side       backbone
+```
+
+The server is a transport node whose listener for the node is in gateway
+mode. In most scenarios it and the remote require stamps (`enforce_stamps`),
+as Reticulum 1.6.2 is to do by default.
+
+```
+pio run -e rtnode_heltec_v4        # once: fetches the libraries the host build uses
+tests/host_node/run.sh --before <commit> --python <python with rns 1.6.1> --old-python <python with rns 1.5.7>
+```
+
+`--before` also builds the tree as it was at a commit from before the
+change, and `--old-python` gives the phone a Reticulum from before 1.6; both
+are optional and the scenarios that need them are skipped without. It takes
+about a quarter of an hour, most of it Python making value-25 stamps.
+
+| Check | Yes when |
+|---|---|
+| phone-path | the phone finds a path to the remote's announced destination (asked 12 s after the server heard the announce, so the path comes from the request) |
+| phone-path-silent | the phone finds a path to a destination the remote never announced |
+| phone-announce | the server learns of the phone from the phone's announce |
+| node-announce | the server learns of the node's probe destination from the node's announce |
+
+What should come out, and did on 2026-11-27 (rns 1.6.1; the old phone on
+rns 1.5.7):
+
+| Scenario | Node build | Others require stamps | phone-path | phone-path-silent | phone-announce | node-announce |
+|---|---|---|---|---|---|---|
+| before, phone on 1.6 | before the change | yes | no | no | yes | no |
+| before, phone without stamps | before the change | yes | no | no | no | no |
+| before, nobody requires stamps | before the change | no | yes | yes | yes | yes |
+| phone on 1.6 | as built | yes | yes | yes | yes | yes |
+| phone without stamps | as built | yes | yes | yes | no | yes |
+| phone on Reticulum before 1.6 | as built | yes | yes | yes | no | yes |
+| nobody requires stamps, phone on 1.6 | as built | no | yes | yes | yes | yes |
+| nobody requires stamps, phone before 1.6 | as built | no | yes | yes | yes | yes |
+| stamping off, phone on 1.6 | `RNS_STAMP_PATH_REQUESTS=0`, `RNS_STAMP_ANNOUNCES=0` | yes | yes | yes | yes | no |
+| stamping off, phone without stamps | the same | yes | no | no | no | no |
+| busy with an announce stamp | `RNS_ANNOUNCE_STAMP_VALUE=60` (never found) | yes | yes | yes | no | no |
+| node requires stamps, phone on 1.6 | `RNS_REQUIRE_STAMPS=1` | no | yes | yes | yes | yes |
+| node requires stamps, phone without stamps | the same | no | no | no | no | yes |
+
+Read across:
+
+- **Before the change** a node loses the stamp of every path request it
+  passes on, so behind a server that requires stamps even a phone on 1.6
+  finds nothing. The phone's own announce gets through: its stamp is in the
+  app data, which the node never read.
+- **A phone that stamps** has its stamp passed on. **A phone that does not**
+  has its path requests stamped by the node. Its announces the node cannot
+  help: the stamp would have to be in the data the phone signed. Such a
+  phone finds others, and is not found from beyond a node that requires
+  stamps, until its app is on Reticulum 1.6.
+- **The node's own announce** is taken by the server once the node has made
+  its stamp, and a node restarted with the stamp it kept is taken at once.
+
+This is the transport code and nothing a board adds: no radio, no 2 ms
+slices on an ESP32, no NVS, no heap limits. Those are in "Open".
+
+## Telemetry over LXMF, on a host
+
+Telemetry ([TELEMETRY.md](TELEMETRY.md); the formats and the node's rules
+are in [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9) is checked
+against Python LXMF without a board, in three layers.
+
+**The formats** (`tests/native/run.sh`). `test_lxmf_lite.cpp` reads messages
+that LXMF 1.3.1 packed (`lxmf_vectors.py make`): telemetry requests as
+Sideband sends them, with a ticket, in the old form, among other commands
+and fields, with an LXMF stamp; messages that are no request; and content
+that is no message. For each message the bytes the id is made over must be
+the bytes LXMF hashed. Every part of a message, and every message with one
+byte changed eleven ways, has to be refused or read within its own bytes.
+`test_metrics.cpp` packs telemetry into every size of buffer up to the
+largest. The other way:
+
+```
+c++ -std=c++17 -o /tmp/test_metrics tests/native/test_metrics.cpp
+/tmp/test_metrics --emit | python tests/native/lxmf_vectors.py check [--sideband <Sideband's sense.py>]
+/tmp/test_metrics --table | python tests/native/metrics_table.py
+```
+
+The first has LXMF read a reply RTNode's code wrote: it validates the
+signature over it, and finds the telemetry field and the name in the
+announce. With `--sideband` Sideband's own code reads the telemetry too.
+The second checks that the firmware, the collector and TELEMETRY.md hold
+the same table of values.
+
+**The node's code and the collector** (`tests/host_node/run_telemetry.sh`).
+`host_node` is RTNode's transport with `TelemetryResponder.h` on top, as
+the firmware has it, answering with made-up values. The collector is
+`tools/rtnode_telemetry.py` on Python Reticulum and LXMF; the stranger is a
+second one, which the node does not list. The server requires stamps.
+
+```
+phone --- host_node --- server --- collector, stranger
+    LAN side       backbone
+
+host_node B --- air --- host_node A --- server --- collector
+          LAN side of both       backbone
+```
+
+```
+pio run -e rtnode_heltec_v4        # once: fetches the libraries the host build uses
+tests/host_node/run_telemetry.sh --python <python with rns 1.6.1 and lxmf 1.3.1>
+```
+
+It takes about ten minutes, most of them spent letting a path go stale.
+The node under test answers a requester every 8 seconds
+(`TELEMETRY_REPLY_INTERVAL_S`), not every 60, to keep it to that.
+
+What should come out, and did on 2026-11-28 (rns 1.6.1, lxmf 1.3.1):
+
+| Check | The node |
+|---|---|
+| answered | answers the collector's first request, once its announce, with its stamp, has reached the collector through the server |
+| values | sends the values it was given, and the collector gives them out under their Prometheus names |
+| counts-its-replies | counts the replies it has sent |
+| too-soon | does not answer a second request that comes at once |
+| after-the-interval | answers the next one after the interval, and has counted the one it did not answer |
+| stranger | does not answer a collector it does not list |
+| forged | neither answers nor acknowledges a request that names the listed collector and is signed by someone else |
+| request-in-a-packet | acknowledges and answers a request sent in a packet by hand |
+| sent-again | acknowledges that same request when it comes again, and does not answer it twice |
+| older | neither acknowledges nor answers a request dated before the last one |
+| only-the-listed | has sent as many replies as the collector got, and counted the rest |
+| path-gone-stale, path-stale-again | still answers when its path to the collector is older than 72 seconds and the collector has announced nothing new, twice running |
+| node-restarted | answers after a restart with its identity kept, having asked for the collector's key and path again |
+| collector-restarted | answers the collector after the collector restarts with its identity kept |
+
+and for node B, which has no backbone and is asked through node A, which
+has: answered, values, path-gone-stale. Node A lists nobody and has
+telemetry off; its firewall lets the request through to B because B's
+announce came from the LAN side, and the collector's announce through to B
+because B asked for it.
+
+The two stale-path checks are there for `Transport::heard_from()`. With
+that call taken out of the responder (tried once, 2026-11-28), they are the
+two that do not come out right, and the other thirteen do: the node answers
+until its path to the collector is 72 seconds old, and then has no path
+until the collector announces again or the node restarts.
+
+This is the node's code and nothing a board adds: no radio, no frames, no
+NVS, no heap limits, no ESP32 doing signatures. Those are in "Open".
+
 ## What is not an RTNode fault
 
 - **prnsd does not look for unknown paths in full mode.** A transport node
@@ -204,6 +361,32 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
 
 ## Open
 
+- **Network stamps have not run on a board.** The host run above covers
+  what the node says and accepts. On a V4 it remains to see: how long a
+  path request stamp takes (the node logs `PATH-REQ-STAMP - … stamped after
+  N tries, M ms`; expected about a second) and an announce stamp
+  (`ANNOUNCE-STAMP - … stamped after N tries, S s`; expected some ten
+  minutes, once per destination); that the loop and the heap stay within
+  PERFORMANCE_STRATEGY.md's budgets while an announce stamp is made; and
+  that a restart finds the stamp in NVS (`ANNOUNCE-STAMP - … has its stamp
+  from an earlier run`).
+- **Telemetry on a board: the first run only.** Two V4.2 answered every
+  request on 2026-11-28 (Results log), watched from the collector's side
+  for half an hour, without a serial log. On a V4 it remains to see: what
+  a reply costs the loop (the node logs `[Telemetry] Reply to …: N values, B
+  bytes, T ms after the request (check V, proof P, sign S, send E ms)`, the
+  four times being a signature check, two signatures and a key agreement,
+  each in its own pass; `[STALL]` must stay quiet); that a request is one
+  LoRa frame and a reply two; the share of requests answered over a day at
+  one request every half hour, on a node with a backbone and on one with
+  LoRa only; that the values agree with the display; and heap and loop
+  timing against PERFORMANCE_STRATEGY.md's budgets with telemetry on.
+  Seen in that first run and not explained: the node with WiFi reported
+  the last LoRa packet from its neighbour, a metre or so away, at 0 dBm
+  (and a weak packet at −88 dBm, the neighbour itself reading −16 dBm the
+  other way), with a noise floor of −88 dBm against the neighbour's −103.
+  The value is the firmware's own `last_rssi`; whether it is the receiver
+  at the top of its scale or a reading fault was not looked into.
 - **Loop time.** `[STALL]` and `[RES]` now attribute time to `rx` (Reticulum
   processing a received packet), `jobs` (`reticulum.loop()`: Transport jobs,
   every interface's `loop()`, the filesystem), `ble` and `display` (measured
@@ -314,3 +497,5 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
 | 2026-10-25 | same | lan tcp,tcp2,tcp3 | **24/24** | |
 | 2026-10-25 | same | path response (`bench_path_response.py`) | **PASS** | answered from the cache in 1.19 s |
 | 2026-10-25 | same | ingress release (`bench_ingress_release.py`) | **PASS** | burst logged 0.6 s in, over 21.5 s after the flood stopped, 256 held; nothing leaked; releases 0.8, 5.2, 5.2 s apart, oldest first |
+| 2026-11-28 | 68e3e5d (branch `telemetry`), release V4 build, flashed over the running settings of two V4.2: A with WiFi and one backbone (an rsReticulum 1.5.1 transport node on the LAN), B with LoRa and Bluetooth only; 869.525 MHz SF8 250 kHz CR 4/5 | telemetry over LXMF: `tools/rtnode_telemetry.py` on rns 1.6.0 and lxmf 1.3.0, attached to that transport node, asking A (1 hop) and B (2 hops, through A and LoRa) | **A 15/15, B 7/7** | first run on boards, half an hour, no serial log. A answered 40 s after its restart (its announce goes out at 30 s), then in 0.4–0.6 s; B in 1.4–1.5 s, 4.0 s the first time. Ten rounds 100 s apart with the collector announcing once: answered throughout, so also on a path older than 72 s (`heard_from()`). A request 33 s after a reply was answered when LXMF sent it again after the minute. Internal heap min 182 KB (A), 186 KB (B); A's firewall had dropped 1,757 backbone packets in its first 5 minutes |
+| 2026-11-28 | same build, same two boards | the collector as a service, one request to each every 30 minutes, first four and a half hours | A 8/10, B 10/10 | A's two misses were the request sent right after the transport node behind the collector had restarted (once a redeploy, once the host rebooting), before A had dialled it again; the collector does not ask again before the next round. B, asked half a minute later through A, answered both times. No restart of either board; A's battery 3.69 V to 3.47 V, B's on charge to 4.09 V |

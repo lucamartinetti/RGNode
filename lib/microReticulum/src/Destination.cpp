@@ -256,6 +256,16 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 			new_app_data = _object->_default_app_data;
 		}
 
+		// RETICULUM_BEHAVIOUR.md §8: the app data ends in this destination's
+		// stamp, signed with the rest, once the node has made one.
+		uint8_t stamp_ext[NetStamp::ANNOUNCE_EXT_LENGTH];
+		const size_t unstamped_size = Type::Identity::KEYSIZE/8 + Type::Identity::NAME_HASH_LENGTH/8
+			+ Type::Identity::RANDOM_HASH_LENGTH/8 + Type::Identity::SIGLENGTH/8 + new_app_data.size();
+		if (unstamped_size + sizeof(stamp_ext) <= Type::Reticulum::MDU
+		    && Transport::announce_stamp(*this, app_data, path_response, stamp_ext)) {
+			new_app_data.append(stamp_ext, sizeof(stamp_ext));
+		}
+
 		Bytes signed_data;
 		//TRACE("Destination::announce: hash:         " + _object->_hash.toHex());
 		//TRACE("Destination::announce: public key:   " + _object->_identity.get_public_key().toHex());
@@ -304,6 +314,17 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 
 Packet Destination::announce(const Bytes& app_data /*= {}*/, bool path_response /*= false*/) {
 	return announce(app_data, path_response, {Type::NONE});
+}
+
+bool Destination::stamp_material(uint8_t* material) const {
+	if (!_object || !_object->_identity) { return false; }
+	const Bytes public_key = _object->_identity.get_public_key();
+	if (_object->_hash.size() != NetStamp::HASH_LENGTH || public_key.size() != NetStamp::PUBLIC_KEY_LENGTH
+	    || _object->_name_hash.size() != NetStamp::NAME_HASH_LENGTH) {
+		return false;
+	}
+	NetStamp::destination_material(material, _object->_hash.data(), public_key.data(), _object->_name_hash.data());
+	return true;
 }
 
 
