@@ -52,6 +52,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   in the page. Leave the field empty to keep the saved one, type a new one to
   replace it, or tick "Remove" to clear it (for an open network, also when
   changing to a different one).
+- A TCP backbone that failed to connect 12 times in a row (about 85 minutes,
+  for example while its server or DNS was down) was never tried again until
+  the node restarted. It now keeps trying every 10 minutes.
 
 ### Changed
 

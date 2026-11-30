@@ -24,6 +24,7 @@
 #include <Transport.h>
 #include <Bytes.h>
 #include "ResourceMonitor.h"
+#include "Backoff.h"
 
 // ─── TCP Interface Configuration ─────────────────────────────────────────────
 #define TCP_IF_DEFAULT_PORT      4242
@@ -38,7 +39,6 @@
 #define TCP_IF_READ_TIMEOUT      120000  // ms — 2 minutes (backbone can go quiet)
 #define TCP_IF_RECONNECT_MIN     30000   // ms — initial reconnect interval (30s, was 10s)
 #define TCP_IF_RECONNECT_MAX     600000  // ms — max backoff (10 minutes, was 2 min)
-#define TCP_IF_RECONNECT_GIVEUP  12      // consecutive failures before giving up entirely
 #define TCP_IF_KEEPALIVE_INTERVAL 30000  // ms — send empty HDLC frames to keep link alive
 #define TCP_IF_POLL_INTERVAL     10      // ms
 // Frames delivered per client per loop() pass. A busy connection (a backbone
@@ -100,12 +100,10 @@ public:
           _target_port(target_port),
           _server(nullptr),
           _num_clients(0),
-          _last_reconnect(0),
           _last_keepalive(0),
-          _reconnect_interval(TCP_IF_RECONNECT_MIN),
+          _reconnect(TCP_IF_RECONNECT_MIN, TCP_IF_RECONNECT_MAX),
           _read_timeout(TCP_IF_READ_TIMEOUT),
           _resolved_ip((uint32_t)0),
-          _consecutive_failures(0),
           _started(false)
     {
         _IN = true;
@@ -199,15 +197,13 @@ public:
 
         // Client mode reconnection (with network check + exponential backoff)
         if (_mode == TCP_IF_MODE_CLIENT && _num_clients == 0) {
-            // _reconnect_interval > TCP_IF_RECONNECT_MAX means we've given up
-            if (_reconnect_interval > TCP_IF_RECONNECT_MAX) return;
             uint32_t now = millis();
-            if (now - _last_reconnect >= _reconnect_interval) {
+            if (_reconnect.due(now)) {
                 if (WiFi.status() == WL_CONNECTED || ethernet_usb::has_address()) {
                     _connect_client();
                 } else {
                     // No network (WiFi, or the USB Ethernet cable) — skip TCP attempt, just update timer
-                    _last_reconnect = now;
+                    _reconnect.restart_wait(now);
                 }
             }
         }
@@ -608,29 +604,17 @@ private:
             _clients[0].rxlen = 0;
             _clients[0].last_activity = millis();
             _num_clients = 1;
-            _consecutive_failures = 0;
-            _reconnect_interval = TCP_IF_RECONNECT_MIN;
+            _reconnect.succeeded(millis());
             ethernet_usb::logf("[TcpIF] Connected to backbone at %s:%d\r\n",
                                _target_host, _target_port);
         } else {
-            _consecutive_failures++;
-            if (_consecutive_failures >= TCP_IF_RECONNECT_GIVEUP) {
-                ethernet_usb::logf("[TcpIF] Giving up on %s:%d after %d failures\r\n",
-                                   _target_host, _target_port, _consecutive_failures);
-                _reconnect_interval = TCP_IF_RECONNECT_MAX + 1; // signal: don't retry
-                _last_reconnect = millis();
-                return;
-            }
-            // Exponential backoff: 30s -> 60s -> 120s -> 240s -> 480s -> 600s (max)
-            _reconnect_interval = _reconnect_interval * 2;
-            if (_reconnect_interval > TCP_IF_RECONNECT_MAX) {
-                _reconnect_interval = TCP_IF_RECONNECT_MAX;
-            }
-            ethernet_usb::logf("[TcpIF] Failed to connect to %s:%d (attempt %d, next retry in %ds)\r\n",
-                               _target_host, _target_port, _consecutive_failures,
-                               _reconnect_interval / 1000);
+            // Exponential backoff: 30s -> 60s -> 120s -> 240s -> 480s -> 600s,
+            // then every 600 s for as long as it takes (Backoff.h).
+            _reconnect.failed(millis());
+            ethernet_usb::logf("[TcpIF] Failed to connect to %s:%d (attempt %lu, next retry in %lus)\r\n",
+                               _target_host, _target_port, (unsigned long)_reconnect.failures,
+                               (unsigned long)(_reconnect.interval_ms / 1000));
         }
-        _last_reconnect = millis();
     }
 
     // ─── Member variables ────────────────────────────────────────────────────
@@ -641,12 +625,10 @@ private:
     WiFiServer* _server;
     TcpClient   _clients[TCP_IF_MAX_CLIENTS];
     int         _num_clients;
-    uint32_t    _last_reconnect;
     uint32_t    _last_keepalive;
-    uint32_t    _reconnect_interval;
+    backoff::Backoff _reconnect;
     uint32_t    _read_timeout;
     IPAddress   _resolved_ip;
-    uint16_t    _consecutive_failures;
     bool        _started;
     int         _last_rx_client_idx = -1;  // v1.0.10: echo prevention — tracks which client is currently delivering an inbound frame
     RNS::Bytes  _last_rx_data;
