@@ -521,6 +521,50 @@ static void config_send_html() {
     html += F("</code></div>");
     html += F("<p class='note'>Give this address to the collector.  It is also printed in the serial log "
               "at boot when telemetry is enabled.</p>");
+#if defined(HAS_POWER_GUARD)
+    // ── Battery guard Section (PowerGuardEsp32.h) ──
+    {
+        const power_guard::Settings& pg = power_guard_current_settings();
+        char num[16];
+        html += F(
+            "<h2>&#x1f50b; Battery Guard</h2>"
+            "<p class='note'>For nodes on a solar panel. When the battery runs low the node sleeps "
+            "instead of browning out and restarting all night, and wakes on a timer to look again: "
+            "it runs once the battery is back above the second voltage. After two brownout "
+            "restarts in a row it also sleeps, 5 minutes at first, up to an hour. "
+            "The PRG button wakes it at any time. On by default; nothing happens without a battery.</p>"
+            "<label>Battery Guard</label>"
+            "<select name='pg_en'>"
+        );
+        html += F("<option value='1'");
+        if (pg.enabled) html += F(" selected");
+        html += F(">Enabled</option><option value='0'");
+        if (!pg.enabled) html += F(" selected");
+        html += F(">Disabled</option></select>");
+        html += F("<label>Sleep below (V)</label><input name='pg_off' type='number' step='0.01' min='3.00' max='3.70' value='");
+        snprintf(num, sizeof(num), "%.2f", pg.off_mv / 1000.0); html += num;
+        html += F("'><label>Wake above (V)</label><input name='pg_on' type='number' step='0.01' min='3.10' max='4.10' value='");
+        snprintf(num, sizeof(num), "%.2f", pg.on_mv / 1000.0); html += num;
+        html += F("'><label>Look every (minutes, while asleep)</label><input name='pg_check' type='number' min='5' max='240' value='");
+        html += String((int)pg.check_min);
+        html += F("'>");
+        uint16_t now_mv = power_guard_read_now();
+        const power_guard::Retained& st = power_guard_state();
+        html += F("<p class='note'>Battery now: ");
+        if (power_guard::measurable(now_mv)) { snprintf(num, sizeof(num), "%.2f V", now_mv / 1000.0); html += num; }
+        else html += F("no battery found");
+        if (st.rests) {
+            html += F(". Last sleep: ");
+            html += power_guard::reason_name((power_guard::Reason)st.reason);
+            snprintf(num, sizeof(num), " at %.2f V", st.rest_mv / 1000.0); html += num;
+            html += F(", ");
+            html += String((unsigned long)(st.slept_s / 60));
+            html += F(" min. Sleeps since power-on: ");
+            html += String((unsigned)st.rests);
+        }
+        html += F(".</p>");
+    }
+#endif
 
     // ── LoRa Radio Section ──
     html += F(
@@ -962,6 +1006,23 @@ static void config_handle_save() {
         long hours = config_server->arg("tlm_hours").toInt();
         firewall_state.telemetry_announce_hours = (hours >= 1 && hours <= 24) ? (uint8_t)hours : 0;
     }
+#if defined(HAS_POWER_GUARD)
+    // ── Battery guard (written here, committed with the rest) ──
+    if (config_server->hasArg("pg_en")) {
+        // Volts to mV; anything out of range becomes 0, which sanitize() replaces.
+        auto to_mv = [](const String& volts) -> uint16_t {
+            float v = volts.toFloat();
+            return (v > 0.0f && v < 10.0f) ? (uint16_t)(v * 1000.0f + 0.5f) : 0;
+        };
+        long minutes = config_server->arg("pg_check").toInt();
+        power_guard::Settings pg;
+        pg.enabled = config_server->arg("pg_en").toInt() != 0;
+        pg.off_mv = to_mv(config_server->arg("pg_off"));
+        pg.on_mv = to_mv(config_server->arg("pg_on"));
+        pg.check_min = (minutes > 0 && minutes < 1000) ? (uint16_t)minutes : 0;
+        power_guard_settings_store(pg);
+    }
+#endif
 
     // Save firewall config to EEPROM
     firewall_save_config();

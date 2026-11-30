@@ -201,6 +201,18 @@ void measure_temperature() {
   #endif
 }
 
+#if BOARD_MODEL == BOARD_HELTEC32_V3 || BOARD_MODEL == BOARD_HELTEC32_V4
+// One reading of the cell, in volts. measure_battery() averages these, the
+// battery guard (PowerGuardEsp32.h) takes the median of a burst of them.
+float battery_read_volts() {
+  #if BOARD_MODEL == BOARD_HELTEC32_V3
+    return (float)(analogRead(pin_vbat)) * 0.0041;
+  #else
+    return (float)(analogRead(pin_vbat)) * 0.00418;
+  #endif
+}
+#endif
+
 void measure_battery() {
   #if BOARD_MODEL == BOARD_RNODE_NG_21 || BOARD_MODEL == BOARD_LORA32_V2_1 || BOARD_MODEL == BOARD_HELTEC32_V3 || BOARD_MODEL == BOARD_HELTEC32_V4 || BOARD_MODEL == BOARD_TDECK || BOARD_MODEL == BOARD_T3S3 || BOARD_MODEL == BOARD_HELTEC_T114 || BOARD_MODEL == BOARD_TECHO
     battery_installed = true;
@@ -211,9 +223,9 @@ void measure_battery() {
     #endif
 
     #if BOARD_MODEL == BOARD_HELTEC32_V3
-      float battery_measurement = (float)(analogRead(pin_vbat)) * 0.0041;
+      float battery_measurement = battery_read_volts();
     #elif BOARD_MODEL == BOARD_HELTEC32_V4
-      float battery_measurement = (float)(analogRead(pin_vbat)) * 0.00418;
+      float battery_measurement = battery_read_volts();
     #elif BOARD_MODEL == BOARD_T3S3
       float battery_measurement = (float)(analogRead(pin_vbat)) / 4095.0*6.7828;
     #elif BOARD_MODEL == BOARD_HELTEC_T114

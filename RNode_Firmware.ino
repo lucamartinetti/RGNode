@@ -33,6 +33,7 @@
 // temporarily as a compatibility shim during cleanup.
 #ifdef FIREWALL_MODE
 #include "FirewallMode.h"
+#include "PowerGuardEsp32.h"
 #include "TcpInterface.h"
 #include "FirewallConfig.h"
 #include "Advertise.h"
@@ -498,6 +499,11 @@ static bool network_is_up() {
 #endif
 
 void setup() {
+#if defined(HAS_POWER_GUARD)
+  // On a timer wake while the battery guard has the node asleep: a look at
+  // the cell, and back to sleep if it is still low (PowerGuardEsp32.h).
+  power_guard_early();
+#endif
 #ifdef FIREWALL_MODE
   // Before anything uses USB serial: the port may still belong to the USB
   // host from before a software restart (EthernetUsb.h).
@@ -544,6 +550,11 @@ void setup() {
     boot_seq();
     EEPROM.begin(EEPROM_SIZE);
     Serial.setRxBufferSize(CONFIG_UART_BUFFER_SIZE);
+
+    #if defined(HAS_POWER_GUARD)
+      // Before the display, WiFi, Bluetooth and the radio draw current.
+      power_guard_boot();
+    #endif
 
     #if BOARD_MODEL == BOARD_TDECK
       pinMode(pin_poweron, OUTPUT);
@@ -762,6 +773,13 @@ void setup() {
     bool bootloop_detected = false;
     {
       uint32_t now = millis();
+      #if defined(HAS_POWER_GUARD)
+      // A brownout is a flat battery, not bad settings: the battery guard
+      // deals with those, and the setup portal's WiFi would only drain it.
+      if (power_guard_brownout_start()) {
+        Serial.println("[RTNode] Brownout restart: not counted as a boot loop");
+      } else
+      #endif
       if (bootloop_magic != BOOTLOOP_MAGIC) {
         // First boot or power cycle — initialize counter
         bootloop_magic = BOOTLOOP_MAGIC;
@@ -3323,6 +3341,9 @@ void loop() {
 
   #if HAS_PMU
     if (pmu_ready) update_pmu();
+  #endif
+  #if defined(HAS_POWER_GUARD)
+    power_guard_loop();
   #endif
 
   #if HAS_BLUETOOTH || HAS_BLE == true
