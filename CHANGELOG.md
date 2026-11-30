@@ -31,6 +31,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   their signature was checked, link ids, and one hash per packet passed on.
   A backbone peer could push out the LAN's entries and block its return
   traffic. Backbone packets now only refresh entries they match.
+- Network stamps: stamps for LAN devices' path requests always went before
+  the node's own announce stamps, so a steady stream of unstamped path
+  requests (one every 0.7 s from anyone on LoRa) kept the node's announces
+  unstamped, and unreachable through a backbone that requires stamps. The
+  two now take turns.
 
 - A cache request naming an announce the node had cached rebooted the node:
   the announce was replayed without an interface and the firewall's check

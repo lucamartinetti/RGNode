@@ -443,6 +443,8 @@ namespace RNS {
 		inline static void stamp_announces(bool stamp) { _stamp_announces = stamp; }
 		inline static NetStamp::Cost announce_stamp_value() { return _announce_stamp_value; }
 		inline static void announce_stamp_value(NetStamp::Cost value) { _announce_stamp_value = value; }
+		// The node's own announce stamps made so far (diagnostics, tests).
+		static uint8_t announce_stamps_ready();
 		// Requiring stamps of others (RETICULUM_BEHAVIOUR.md §8); off unless
 		// turned on. The costs are what a path request and an announce must meet.
 		inline static bool require_stamps() { return _require_stamps; }
@@ -639,7 +641,7 @@ namespace RNS {
 		static NetStamp::Cost _announce_cost;
 		static uint32_t _unstamped_dropped;
 		static bool work_on_path_request_stamp();
-		static void work_on_announce_stamp();
+		static bool work_on_announce_stamp();
 		static bool announce_stamp_material(const Bytes& destination_hash, uint8_t* material);
 
 		// CBA

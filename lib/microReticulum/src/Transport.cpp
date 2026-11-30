@@ -4017,7 +4017,16 @@ will announce it.
 // request waiting for its stamp comes before an announce stamp: someone is
 // waiting for the first, and the second takes minutes either way.
 /*static*/ void Transport::work_on_stamps() {
-	if (!work_on_path_request_stamp()) {
+	// The node's own announce stamps and LAN devices' path request stamps
+	// take turns. Path requests used to go first every time, so a steady
+	// stream of unstamped ones (about one every 0.7 s, from anyone on LoRa)
+	// kept the node's own announces from ever getting their stamps.
+	static bool announces_first = false;
+	announces_first = !announces_first;
+	if (announces_first) {
+		if (!work_on_announce_stamp()) { work_on_path_request_stamp(); }
+	}
+	else if (!work_on_path_request_stamp()) {
 		work_on_announce_stamp();
 	}
 }
@@ -4130,12 +4139,21 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 }
 
 // A slice of work on the stamp of the first destination that has none.
-/*static*/ void Transport::work_on_announce_stamp() {
+/*static*/ uint8_t Transport::announce_stamps_ready() {
+	uint8_t ready = 0;
+	for (uint8_t i = 0; i < _announce_stamp_count; i++) {
+		if (_announce_stamps[i].state == AnnounceStamp::READY) { ready++; }
+	}
+	return ready;
+}
+
+// A slice of work on the first announce stamp wanted. False when none is.
+/*static*/ bool Transport::work_on_announce_stamp() {
 	if (_announce_stamp_searching < 0) {
 		for (uint8_t i = 0; i < _announce_stamp_count && _announce_stamp_searching < 0; i++) {
 			if (_announce_stamps[i].state == AnnounceStamp::WANTED) { _announce_stamp_searching = i; }
 		}
-		if (_announce_stamp_searching < 0) { return; }
+		if (_announce_stamp_searching < 0) { return false; }
 		AnnounceStamp& entry = _announce_stamps[_announce_stamp_searching];
 		uint8_t material[NetStamp::DESTINATION_MATERIAL_LENGTH];
 		const Bytes seed = Cryptography::random(NetStamp::STAMP_LENGTH);
@@ -4147,14 +4165,14 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 			entry.announce_again = false;
 			entry.app_data.clear();
 			_announce_stamp_searching = -1;
-			return;
+			return true;
 		}
 		_announce_stamp_search_started = OS::time();
 		NOTICE("ANNOUNCE-STAMP - making one for " + entry.destination_hash.toHex().substr(0,8) + " at value " + std::to_string(_announce_stamp_value / 256.0).substr(0,5)
 			+ ", a slice per loop pass");
 	}
 
-	if (!search_for_a_slice(_announce_stamp_search)) { return; }
+	if (!search_for_a_slice(_announce_stamp_search)) { return true; }
 
 	AnnounceStamp& entry = _announce_stamps[_announce_stamp_searching];
 	memcpy(entry.stamp, _announce_stamp_search.stamp(), NetStamp::STAMP_LENGTH);
@@ -4185,6 +4203,7 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 		}
 #endif
 	}
+	return true;
 }
 
 /*static*/ uint64_t Transport::announce_emitted(const Packet& packet) {
