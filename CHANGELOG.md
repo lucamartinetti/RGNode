@@ -83,6 +83,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- Telemetry collector: a reply whose custom sensor was a number rather than a
+  list raised a TypeError that ended `serve`. Malformed replies are now
+  refused like any other reply that is not telemetry, and no error from one
+  node's reply stops the collector.
 
 ### Changed (security)
 

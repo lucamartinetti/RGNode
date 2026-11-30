@@ -6,8 +6,10 @@
 What tools/rtnode_telemetry.py gives Prometheus (a reading with the time of
 its answer, nothing of a node that left a request unanswered), what it keeps
 across a restart (when each node last answered), and when it asks again a
-node that did not answer. The requests themselves are tested against the
-node's code in tests/host_node/run_telemetry.sh.
+node that did not answer, and that a malformed reply is turned away
+(those checks need RNS's msgpack and are skipped without it). The requests
+themselves are tested against the node's code in
+tests/host_node/run_telemetry.sh.
 """
 import json
 import os
@@ -185,7 +187,35 @@ def retry_checks(work):
           fake.asked == [(0, "a"), (2, "b"), (1800, "a"), (1802, "b")], fake.asked)
 
 
+def decode_checks():
+    try:
+        from RNS.vendor import umsgpack
+    except ImportError:
+        print("skip  decode checks (no RNS in this Python)")
+        return
+    good = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{collector.VERSION_NUMBER: 0x0136}]]]}
+    check("a well-formed reply decodes", ("rtnode_info", 'version="1.54"') in collector.decode(umsgpack.packb(good)))
+    for name, sensors in [
+        ("custom sensor is a number", {collector.SENSOR_CUSTOM: 7}),
+        ("custom sensor is true", {collector.SENSOR_CUSTOM: True}),
+        ("custom sensor is a float", {collector.SENSOR_CUSTOM: 1.5}),
+        ("custom sensor is a map", {collector.SENSOR_CUSTOM: {1: 2}}),
+        ("custom sensor holds a number", {collector.SENSOR_CUSTOM: [7]}),
+        ("values are not a map", {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [7]]]}),
+        ("sensors are a list", [1, 2]),
+    ]:
+        try:
+            collector.decode(umsgpack.packb(sensors))
+            outcome = "decoded"
+        except ValueError:
+            outcome = "ValueError"
+        except Exception as e:
+            outcome = type(e).__name__
+        check("malformed reply (%s) is a ValueError" % name, outcome == "ValueError", outcome)
+
+
 with tempfile.TemporaryDirectory() as work:
+    decode_checks()
     exposition_checks()
     restart_checks(work)
     retry_checks(work)
