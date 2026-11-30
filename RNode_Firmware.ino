@@ -2073,7 +2073,13 @@ void lora_tx_service() {
   }
   // A frame that has not finished long after its airtime means the modem is
   // gone — the same fault endPacket() reports after LORA_MODEM_TIMEOUT_MS.
-  if (millis() - lora_tx_job.started_ms > LORA_MODEM_TIMEOUT_MS) {
+  // At slow settings a full frame takes longer than that (SF12 at 62.5 kHz
+  // and 4/8: about 29 s), and the fixed limit restarted the node for every
+  // long frame it sent; the limit is now at least twice a full frame's
+  // airtime (split_window_ms(): the airtime plus a second).
+  uint32_t limit_ms = (uint32_t)LORA_MODEM_TIMEOUT_MS;
+  if (2 * split_window_ms() > limit_ms) { limit_ms = 2 * split_window_ms(); }
+  if (millis() - lora_tx_job.started_ms > limit_ms) {
     lora_tx_job.active = false;
     kiss_indicate_error(ERROR_MODEM_TIMEOUT);
     kiss_indicate_error(ERROR_TXFAILED);
