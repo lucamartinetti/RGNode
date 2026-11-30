@@ -8,7 +8,8 @@
 Sideband sends them and in a few other shapes, messages that are no request,
 and content that is no message at all. `check` goes the other way: it gives
 LXMF a telemetry reply and an announce RTNode's code wrote, and fails unless
-LXMF reads them as the message and the name they are meant to be.
+LXMF reads them as the message and the name they are meant to be, and the
+collector (tools/rtnode_telemetry.py) reads every value in the telemetry.
 
 With --sideband FILE (Sideband's sbapp/sideband/sense.py; its licence keeps
 it out of this repository) `check` also has Sideband's own code read the
@@ -218,6 +219,16 @@ def check(sideband=None):
     # The announce's app data.
     expect(LXMF.display_name_from_app_data(announce) == name, "LXMF reads another name from the announce")
     expect(LXMF.stamp_cost_from_app_data(announce) is None, "LXMF reads a stamp cost from the announce")
+
+    # The collector (tools/rtnode_telemetry.py): every value under its name, scaled.
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
+    import rtnode_telemetry
+    metrics = rtnode_telemetry.decode(telemetry)
+    for number, metric, labels, kind, scale, text in rtnode_telemetry.TABLE:
+        if number in values:
+            got = metrics.get((metric, labels))
+            expect(got is not None and abs(got - values[number] * scale) < 1e-9,
+                   "the collector reads %s as %r, not %r" % (metric, got, values[number] * scale))
 
     if sideband:
         telemeter = sideband_telemeter(sideband).from_packed(telemetry)

@@ -73,6 +73,9 @@ TABLE = [
     (39, "rtnode_lora_spreading_factor", "", "gauge", 1, "LoRa spreading factor."),
     (40, "rtnode_lora_coding_rate", "", "gauge", 1, "LoRa coding rate, the 5 to 8 of 4/5 to 4/8."),
     (41, "rtnode_lora_tx_power_dbm", "", "gauge", 1, "LoRa transmit power, as configured."),
+    (45, "rtnode_battery_guard_sleeps_total", "", "counter", 1, "Times the battery guard put the node to sleep, since power was last cut."),
+    (46, "rtnode_battery_guard_last_sleep_reason", "", "gauge", 1, "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts."),
+    (47, "rtnode_battery_guard_last_sleep_volts", "", "gauge", 0.001, "Battery voltage when the battery guard last put the node to sleep."),
 ]
 
 # Number 4 is a set of bits, each a gauge that is 0 or 1.
@@ -86,6 +89,7 @@ STATE_BITS = [
     (5, "rtnode_battery_charging", "The battery is charging or full."),
     (6, "rtnode_ethernet_up", "Wired Ethernet is up."),
     (7, "rtnode_bluetooth_running", "Bluetooth is on."),
+    (8, "rtnode_battery_guard_on", "The battery guard is on (POWER_GUARD.md)."),
 ]
 
 # Number 42 is the firmware version, major * 256 + minor: the version label of rtnode_info.

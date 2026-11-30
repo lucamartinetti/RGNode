@@ -111,6 +111,9 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     if (battery_ready && charging)                state |= 1UL << Bit::BatteryCharging;
     if (firewall_state.eth_up)                    state |= 1UL << Bit::EthernetUp;
     if (firewall_state.ble_running)               state |= 1UL << Bit::BluetoothRunning;
+#if defined(HAS_POWER_GUARD)
+    if (power_guard_current_settings().enabled)   state |= 1UL << Bit::BatteryGuardOn;
+#endif
 
     // Power and health.
 #if defined(ESP32)
@@ -133,6 +136,18 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     sample.set(No::ResetReason, (int64_t)rtc_get_reset_reason(0));
     sample.set(No::HeapFreeKib, ESP.getFreeHeap() / 1024);
     sample.set(No::HeapMinFreeKib, ESP.getMinFreeHeap() / 1024);
+#endif
+#if defined(HAS_POWER_GUARD)
+    // The battery guard (POWER_GUARD.md): its record outlives its sleeps, so
+    // the first reply after one says why the node was away.
+    {
+        const power_guard::Retained& guard = power_guard_state();
+        sample.set(No::GuardSleeps, guard.rests);
+        if (guard.rests) {
+            sample.set(No::GuardLastSleepReason, guard.reason);
+            sample.set(No::GuardLastSleepMv, guard.rest_mv);
+        }
+    }
 #endif
 
     // LoRa. A level the radio has not measured yet stays at -292.

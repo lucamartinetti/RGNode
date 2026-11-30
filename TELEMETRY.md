@@ -214,6 +214,9 @@ before the radio has measured it.
 | 39 | `rtnode_lora_spreading_factor` | gauge | as it is | LoRa spreading factor. |
 | 40 | `rtnode_lora_coding_rate` | gauge | as it is | LoRa coding rate, the 5 to 8 of 4/5 to 4/8. |
 | 41 | `rtnode_lora_tx_power_dbm` | gauge | as it is | LoRa transmit power, as configured. |
+| 45 | `rtnode_battery_guard_sleeps_total` | counter | as it is | Times the battery guard put the node to sleep, since power was last cut. |
+| 46 | `rtnode_battery_guard_last_sleep_reason` | gauge | as it is | Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts. |
+| 47 | `rtnode_battery_guard_last_sleep_volts` | gauge | thousandths | Battery voltage when the battery guard last put the node to sleep. |
 | 4, bit 0 | `rtnode_lora_online` | gauge | 0 or 1 | The LoRa radio is on. |
 | 4, bit 1 | `rtnode_wifi_connected` | gauge | 0 or 1 | WiFi is connected. |
 | 4, bit 2 | `rtnode_backbone_connected` | gauge | 0 or 1 | At least one backbone connection is up. |
@@ -222,6 +225,7 @@ before the radio has measured it.
 | 4, bit 5 | `rtnode_battery_charging` | gauge | 0 or 1 | The battery is charging or full. |
 | 4, bit 6 | `rtnode_ethernet_up` | gauge | 0 or 1 | Wired Ethernet is up. |
 | 4, bit 7 | `rtnode_bluetooth_running` | gauge | 0 or 1 | Bluetooth is on. |
+| 4, bit 8 | `rtnode_battery_guard_on` | gauge | 0 or 1 | The battery guard is on (POWER_GUARD.md). |
 | 42 | `rtnode_info{version="…"}` | gauge, always 1 | major × 256 + minor | The firmware version, in the version label. |
 | — | `rtnode_up` | gauge | added by the collector | Whether the node answered the last request. |
 | — | `rtnode_battery_percent` | gauge | added by the collector | Battery charge, as the node estimates it from the voltage. |

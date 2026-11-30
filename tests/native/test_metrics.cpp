@@ -137,6 +137,19 @@ static Unpacked unpack(const uint8_t* data, size_t length) {
     return u;
 }
 
+// The largest a value can be, where what Telemetry.h sends bounds it: free
+// heap in KiB (internal RAM is 512 KB), 8-bit variables, the battery guard's
+// 8- and 16-bit record. 0 for the rest: they are taken as 32 bits wide.
+static int64_t bounded(uint8_t number) {
+    switch (number) {
+        case No::HeapFreeKib: case No::HeapMinFreeKib: return 0xFFFF;
+        case No::BluetoothPeers: case No::ResetReason: return 0xFF;
+        case No::GuardSleeps: case No::GuardLastSleepMv: return 0xFFFF;
+        case No::GuardLastSleepReason: return 0xFF;
+        default: return 0;
+    }
+}
+
 // Every value in the table at the size it can at most be sent in.
 static Sample largest_sample() {
     Sample sample;
@@ -144,7 +157,9 @@ static Sample largest_sample() {
     for (size_t i = 0; i < TABLE_SIZE; i++) {
         const std::string name = TABLE[i].name;
         // Counters and sizes are 32 bits wide on the node; signal levels are negative.
-        sample.set(TABLE[i].number, ends_with(name, "_dbm") || ends_with(name, "_db") ? -32768 : 0xFFFFFFFFLL);
+        int64_t largest = bounded(TABLE[i].number);
+        if (!largest) largest = ends_with(name, "_dbm") || ends_with(name, "_db") ? -32768 : 0xFFFFFFFFLL;
+        sample.set(TABLE[i].number, largest);
     }
     sample.set(No::FirmwareVersion, 0xFFFF);
     return sample;
@@ -241,6 +256,9 @@ static int emit() {
     sample.set(No::LoraRxBytes, 3000000000LL);
     sample.set(No::HeapFreeKib, 187);
     sample.set(No::FirmwareVersion, 0x0136);
+    sample.set(No::GuardSleeps, 3);
+    sample.set(No::GuardLastSleepReason, 2);
+    sample.set(No::GuardLastSleepMv, 3392);
     const Battery battery = { true, 87, true };
     const uint32_t utc = 1764268837;
     const double timestamp = 1764268837.5;

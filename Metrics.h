@@ -72,6 +72,10 @@ namespace No {
         LoraCodingRate         = 40,
         LoraTxPowerDbm         = 41,
         FirmwareVersion        = 42,  // major * 256 + minor
+        // 43 and 44: firmware updates (FIRMWARE_UPDATE.md)
+        GuardSleeps            = 45,  // since power was last cut
+        GuardLastSleepReason   = 46,  // power_guard::Reason
+        GuardLastSleepMv       = 47,
     };
 }
 
@@ -127,6 +131,9 @@ static const Metric TABLE[] = {
     { No::LoraSpreadingFactor,    "rtnode_lora_spreading_factor",          "",              Type::Gauge,   1,      "LoRa spreading factor." },
     { No::LoraCodingRate,         "rtnode_lora_coding_rate",               "",              Type::Gauge,   1,      "LoRa coding rate, the 5 to 8 of 4/5 to 4/8." },
     { No::LoraTxPowerDbm,         "rtnode_lora_tx_power_dbm",              "",              Type::Gauge,   1,      "LoRa transmit power, as configured." },
+    { No::GuardSleeps,            "rtnode_battery_guard_sleeps_total",     "",              Type::Counter, 1,      "Times the battery guard put the node to sleep, since power was last cut." },
+    { No::GuardLastSleepReason,   "rtnode_battery_guard_last_sleep_reason", "",             Type::Gauge,   1,      "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts." },
+    { No::GuardLastSleepMv,       "rtnode_battery_guard_last_sleep_volts", "",              Type::Gauge,   0.001,  "Battery voltage when the battery guard last put the node to sleep." },
 };
 static const size_t TABLE_SIZE = sizeof(TABLE) / sizeof(TABLE[0]);
 
@@ -147,6 +154,7 @@ namespace Bit {
         BatteryCharging    = 5,
         EthernetUp         = 6,
         BluetoothRunning   = 7,
+        BatteryGuardOn     = 8,
     };
 }
 
@@ -159,6 +167,7 @@ static const StateBit STATE_BITS[] = {
     { Bit::BatteryCharging,    "rtnode_battery_charging",     "The battery is charging or full." },
     { Bit::EthernetUp,         "rtnode_ethernet_up",          "Wired Ethernet is up." },
     { Bit::BluetoothRunning,   "rtnode_bluetooth_running",    "Bluetooth is on." },
+    { Bit::BatteryGuardOn,     "rtnode_battery_guard_on",     "The battery guard is on (POWER_GUARD.md)." },
 };
 static const size_t STATE_BITS_SIZE = sizeof(STATE_BITS) / sizeof(STATE_BITS[0]);
 
