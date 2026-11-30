@@ -33,6 +33,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   whether it was for one of the node's destinations (an exception thrown as a
   pointer, past every catch) or relayed with its MTU re-encoded (an uncaught
   exception). Such requests are now dropped, as Reticulum does.
+- A path request for a destination whose announce was waiting to be
+  rebroadcast led to a use after free when the announce was put back in the
+  announce table (heap corruption on routine traffic).
 
 ### Changed
 

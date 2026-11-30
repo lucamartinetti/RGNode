@@ -736,11 +736,15 @@ static uint32_t ingress_dropped = 0;
 							if (iter != _held_announces.end()) {
 								auto held_entry = (*iter).second;
 								_held_announces.erase(iter);
+								// destination_hash refers to the key of the entry
+								// erased next: copy it first (it was read after the
+								// erase, a use after free).
+								const Bytes held_hash = destination_hash;
 								//_announce_table[destination_hash] = held_entry;
 								//_announce_table.insert_or_assign({destination_hash, held_entry});
-								_announce_table.erase(destination_hash);
+								_announce_table.erase(held_hash);
 								// CBA ACCUMULATES
-								_announce_table.insert({destination_hash, held_entry});
+								_announce_table.insert({held_hash, held_entry});
 								DEBUG("Reinserting held announce into table");
 								// CBA Must break after erase to avoid iterator invalidation
 								// (same pattern as the other two erases above in this loop)
