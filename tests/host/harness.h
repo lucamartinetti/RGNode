@@ -203,8 +203,19 @@ public:
         reticulum.start();
     }
 
-    // Runs Transport's jobs as the main loop would, `seconds` later.
+    // Runs Transport's jobs as the main loop would.
     void jobs() { RNS::Transport::jobs(); }
+
+    // Moves the node's clock on (OS::time(), OS::ltime() and with them the
+    // ingress gate's clock).
+    void advance(double seconds) {
+        RNS::Utilities::OS::clock_shift() += (uint64_t)(seconds * 1000.0);
+    }
+
+    // Moves time on in steps, running the jobs after each.
+    void run_for(double seconds, double step = 0.25) {
+        for (double t = 0; t < seconds; t += step) { advance(step); jobs(); }
+    }
 
     MemFileSystem* fs_impl;
     RNS::FileSystem filesystem;

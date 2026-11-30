@@ -48,8 +48,11 @@ namespace RNS { namespace Utilities {
 			return ((uint64_t)high32 << 32 | low32) + _time_offset;
 		}
 #else
+		// Host builds only: milliseconds added to the clock, so that tests can
+		// move time on (tests/host/harness.h).
+		static inline uint64_t& clock_shift() { static uint64_t shift = 0; return shift; }
         // return current time in milliseconds since 00:00:00, January 1, 1970 (Unix Epoch)
-		static inline uint64_t ltime() { timeval time; ::gettimeofday(&time, NULL); return (uint64_t)(time.tv_sec * 1000) + (uint64_t)(time.tv_usec / 1000); }
+		static inline uint64_t ltime() { timeval time; ::gettimeofday(&time, NULL); return (uint64_t)time.tv_sec * 1000 + (uint64_t)(time.tv_usec / 1000) + clock_shift(); }
 #endif
 
 #ifdef ARDUINO
@@ -57,7 +60,7 @@ namespace RNS { namespace Utilities {
 		static inline double time() { return (double)(ltime() / 1000.0); }
 #else
         // return current time in float seconds since 00:00:00, January 1, 1970 (Unix Epoch)
-		static inline double time() { timeval time; ::gettimeofday(&time, NULL); return (double)time.tv_sec + ((double)time.tv_usec / 1000000); }
+		static inline double time() { timeval time; ::gettimeofday(&time, NULL); return (double)time.tv_sec + ((double)time.tv_usec / 1000000) + (double)clock_shift() / 1000.0; }
 #endif
 
 		// Microseconds and milliseconds since start, wrapping at 32 bits like
