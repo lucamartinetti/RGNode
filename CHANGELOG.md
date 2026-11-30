@@ -119,6 +119,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- Every library is pinned to an exact version in `platformio.ini`: the
+  Crypto library came from the head of a git branch, and the others from
+  ranges that pulled in whatever was newest (the display library had moved
+  to a release days old). The versions are the ones the builds already used.
+
 - The Reticulum library no longer calls Arduino's `micros()`, `millis()` or
   `Serial` directly (`OS::micros32()`, `OS::millis32()`, `OS::console()`),
   so it builds off the board.
