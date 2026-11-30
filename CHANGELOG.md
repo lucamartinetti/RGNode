@@ -28,6 +28,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- Bluetooth: when a phone raised the MTU while a packet was going out, the
+  next fragments were cut for the new MTU from positions past the end of the
+  packet, and the node sent the phone what lay in memory after it (up to
+  about 17 KB). The piece size is now fixed for the whole packet.
+
 - Firewall: a packet from the backbone whose transport id (the relay it is
   addressed to) was any address the firewall knew passed, and its destination
   was whitelisted, so that destination's backbone announces then reached the
