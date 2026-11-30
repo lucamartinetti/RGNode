@@ -14,6 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <WiFi.h>
+#include "Backoff.h"
 
 #if CONFIG_IDF_TARGET_ESP32
   #include "esp32/rom/rtc.h"
@@ -30,11 +31,17 @@
 #define WIFI_UPDATE_INTERVAL_MS 500
 #define WR_SOCKET_TIMEOUT 6
 #define WR_READ_TIMEOUT_MS 6500
-#define WR_RECONNECT_INTERVAL_MS 10000
+// While the station is not connected, the driver keeps rejoining by itself;
+// a full restart of WiFi (wifi_remote_init()) comes only after a wait that
+// doubles from 30 s to at most 5 minutes (Backoff.h). It came every 10 s,
+// which cut short any join slower than that and took the driver down and up
+// again each time.
+#define WR_REJOIN_MIN_MS  30000
+#define WR_REJOIN_MAX_MS 300000
 
 uint32_t wifi_update_interval_ms = WIFI_UPDATE_INTERVAL_MS;
 uint32_t last_wifi_update = 0;
-uint32_t wr_last_connect_try = 0;
+backoff::Backoff wr_rejoin(WR_REJOIN_MIN_MS, WR_REJOIN_MAX_MS);
 uint32_t wr_last_read = 0;
 
 WiFiClient connection;
@@ -118,7 +125,7 @@ void wifi_remote_start_sta() {
   delay(500);
   wr_wifi_status = WiFi.status(); 
   wifi_initialized = true;
-  wr_last_connect_try = millis();
+  wr_rejoin.restart_wait(millis());
 }
 
 void wifi_remote_stop() {
@@ -149,6 +156,10 @@ void wifi_remote_start() {
 }
 
 void wifi_remote_init() {
+  // The WiFi settings live in the EEPROM image and are given to the driver
+  // on every start; with persistence on, each start also erased and rewrote
+  // the driver's copy in NVS (disconnect(true, true), then begin()).
+  WiFi.persistent(false);
   memcpy(wr_hostname, bt_devname, 5);
   memcpy(wr_hostname+5, bt_devname+6, 4);
   wr_hostname[9] = 0x00;
@@ -221,10 +232,13 @@ void wifi_remote_write(uint8_t byte) { if (connection) { connection.write(byte);
 
 void wifi_update_status() {
   wr_wifi_status = WiFi.status();
-  if (wr_wifi_status == WL_CONNECTED) { wr_device_ip = WiFi.localIP(); }
+  if (wr_wifi_status == WL_CONNECTED) { wr_device_ip = WiFi.localIP(); wr_rejoin.succeeded(millis()); }
   if (wifi_mode == WR_WIFI_AP && wifi_initialized) { wr_device_ip = WiFi.softAPIP(); wr_wifi_status = WL_CONNECTED; }
   if (wifi_init_ran && wifi_mode == WR_WIFI_STA && wr_wifi_status != WL_CONNECTED) {
-    if (millis()-wr_last_connect_try >= WR_RECONNECT_INTERVAL_MS) { wifi_remote_init(); }
+    if (wr_rejoin.due(millis())) {
+      wr_rejoin.failed(millis());   // the wait for the next one doubles
+      wifi_remote_init();           // starts the wait again from the new attempt
+    }
   }
 }
 

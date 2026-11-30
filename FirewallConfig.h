@@ -1203,6 +1203,8 @@ void config_portal_start() {
     // ESPmDNS state must not survive a WiFi mode change.
     mdns_service::stop();
 
+    // The portal's access point settings need no copy in NVS.
+    WiFi.persistent(false);
     // Stop any existing WiFi
     WiFi.softAPdisconnect(true);
     WiFi.disconnect(true, true);

@@ -55,6 +55,12 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - A TCP backbone that failed to connect 12 times in a row (about 85 minutes,
   for example while its server or DNS was down) was never tried again until
   the node restarted. It now keeps trying every 10 minutes.
+- While WiFi was down, the node restarted WiFi every 10 seconds, erasing and
+  rewriting the WiFi settings in flash each time (about 17,000 times a day
+  during an outage) and cutting short any join slower than 10 seconds. The
+  driver now rejoins by itself, a full restart of WiFi follows after 30 s,
+  then at growing intervals up to 5 minutes, and the WiFi settings are no
+  longer written to flash (they are kept in the EEPROM image as before).
 
 ### Changed
 
