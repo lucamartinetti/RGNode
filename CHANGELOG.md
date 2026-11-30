@@ -45,6 +45,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   next fragments were cut for the new MTU from positions past the end of the
   packet, and the node sent the phone what lay in memory after it (up to
   about 17 KB). The piece size is now fixed for the whole packet.
+- Bluetooth: a peer that connected and never identified itself kept one of
+  the four slots until the node restarted, and so did a peer whose disconnect
+  event was lost. A peer gets 30 s to identify, and a slot whose connection
+  is gone is freed.
 
 - Firewall: a packet from the backbone whose transport id (the relay it is
   addressed to) was any address the firewall knew passed, and its destination

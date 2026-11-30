@@ -7,6 +7,7 @@
 
 #include "../../BleColumba.h"
 #include "../../BlePrns.h"
+#include "../../BleSlots.h"
 
 #include <cstdio>
 #include <cstring>
@@ -180,7 +181,23 @@ static void fragment_pieces() {
           "which fragment_piece() refuses");
 }
 
+// A slot is taken back from a peer that never identifies, and from a
+// connection the stack no longer has; never from an identified, connected one.
+static void slot_checks() {
+    using slots_policy::Action;
+    using slots_policy::check;
+    const uint32_t T = slots_policy::IDENTIFY_WITHIN_MS;
+    ::check(check(true, false, 1000 + T - 1, 1000) == Action::Keep, "an unidentified peer has its half minute");
+    ::check(check(true, false, 1000 + T, 1000) == Action::Disconnect, "then it is disconnected");
+    ::check(check(true, true, 1000 + 100 * T, 1000) == Action::Keep, "an identified peer stays however long");
+    ::check(check(false, true, 2000, 1000) == Action::Release, "a connection the stack lost frees its slot");
+    ::check(check(false, false, 2000, 1000) == Action::Release, "identified or not");
+    ::check(check(true, false, 5000, 0xFFFFFFFFu - 1000) == Action::Keep, "wrap-safe: recent across the wrap");
+    ::check(check(true, false, T, 0xFFFFFFFFu - 1000) == Action::Disconnect, "wrap-safe: long ago across the wrap");
+}
+
 int main() {
+    slot_checks();
     fragment_pieces();
     prns_welcome();
     prns_hello();

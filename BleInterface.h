@@ -64,6 +64,7 @@
 #include <NimBLEDevice.h>
 #pragma pop_macro("MTU")
 #include "BleColumba.h"
+#include "BleSlots.h"
 #include "BlePrns.h"
 
 namespace ble {
@@ -790,6 +791,33 @@ inline void loop() {
             if (notify(slot->conn, tx_char, &columba::KEEPALIVE, 1)) {
                 slot->keepalives_sent++;
                 slot->last_sent_ms = now_ms;
+            }
+        }
+    }
+
+    // Slots held for nothing: a peer that has not said who it is in time
+    // is disconnected (its disconnect event then frees the slot), and a
+    // connection the stack no longer has frees its slot now (BleSlots.h).
+    static uint32_t last_slot_check_ms = 0;
+    if (now_ms - last_slot_check_ms >= slots_policy::CHECK_EVERY_MS) {
+        last_slot_check_ms = now_ms;
+        for (int i = 0; i < SLOTS; i++) {
+            BlePeerInterface* slot = slots[i];
+            if (!slot->used) continue;
+            ble_gap_conn_desc desc;
+            bool exists = ble_gap_conn_find(slot->conn, &desc) == 0;
+            switch (slots_policy::check(exists, slot->identified, now_ms, slot->connected_ms)) {
+                case slots_policy::Action::Keep:
+                    break;
+                case slots_policy::Action::Release:
+                    Serial.printf("[BLE] %s: connection gone without a disconnect event; slot freed\r\n", slot->label().c_str());
+                    on_disconnect(slot->conn, 0);
+                    break;
+                case slots_policy::Action::Disconnect:
+                    Serial.printf("[BLE] %s: no identity after %lu s; disconnecting\r\n", slot->label().c_str(),
+                                  (unsigned long)((now_ms - slot->connected_ms) / 1000));
+                    NimBLEDevice::getServer()->disconnect(slot->conn);
+                    break;
             }
         }
     }
