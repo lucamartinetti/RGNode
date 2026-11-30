@@ -478,6 +478,21 @@ The firmware depends on [microReticulum](https://github.com/attermann/microRetic
 | `Identity.cpp` | `_known_destinations_maxsize` = 24, `cull_known_destinations()` |
 | `Type.h` | `MODE_BACKBONE` = 0x20, reduced `MAX_QUEUED_ANNOUNCES`, `MAX_RECEIPTS`, shorter timeouts |
 
+### Tests
+
+None of these needs a board; CI runs them on every push
+(`.github/workflows/tests.yml`).
+
+| Run | What it checks |
+|-----|----------------|
+| `tests/host/run.sh` | The Reticulum stack (`lib/microReticulum`) built on Linux with AddressSanitizer and UndefinedBehaviorSanitizer: a node with fake LoRa and backbone interfaces, the firewall, the tables' limits, packets that used to crash it. Fetches the libraries at pinned commits first. |
+| `tests/native/run.sh` | Code with no library behind it: LXMF and telemetry encoding, the battery guard's decisions, the announce gate, the portal's rules, reconnect backoff. |
+| `tests/collector_checks.py` | The telemetry collector. |
+| `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |
+| `tests/host_node/run.sh` | RTNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
+
+The `tests/bench_*.py` scripts need boards.
+
 ### Memory Usage (typical, V4)
 
 | Resource | Used | Available |
