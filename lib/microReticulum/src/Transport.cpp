@@ -2032,7 +2032,7 @@ static uint32_t ingress_dropped = 0;
 							);
 							// CBA ACCUMULATES
 							Bytes th = packet.getTruncatedHash();
-							flatmap_erase(_reverse_table, th); _reverse_table.push_back({th, reverse_entry});
+							remember_reverse(th, reverse_entry);
 							wl2_push(th);
 						}
 						TRACE("Transport::outbound: Sending packet to next hop...");
@@ -2190,7 +2190,7 @@ static uint32_t ingress_dropped = 0;
 									packet.receiving_interface(), outbound_interface, OS::time()
 								);
 								Bytes th = packet.getTruncatedHash();
-								flatmap_erase(_reverse_table, th); _reverse_table.push_back({th, reverse_entry});
+								remember_reverse(th, reverse_entry);
 								// Whitelist the truncated hash so the return proof
 								// from the backbone isn't blocked by the firewall.
 								wl2_push(th);
@@ -2272,7 +2272,7 @@ static uint32_t ingress_dropped = 0;
 									ReverseEntry reverse_entry(
 										packet.receiving_interface(), outbound_interface2, OS::time()
 									);
-									flatmap_erase(_reverse_table, packet.getTruncatedHash()); _reverse_table.push_back({packet.getTruncatedHash(), reverse_entry});
+									remember_reverse(packet.getTruncatedHash(), reverse_entry);
 								}
 
 								DEBUG(" Forwarding backbone packet (" + std::to_string(remaining_hops2) + " hops) to local device for " + packet.destination_hash().toHex() + " via " + outbound_interface2.toString());
@@ -4814,6 +4814,21 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	}
 }
 	
+// The reverse table holds an entry per packet passed on until its proof comes
+// back or 30 minutes pass. It had no cap, so a peer sending unique packets to
+// a reachable destination grew it at line rate. At the cap the oldest entry
+// (the table is in arrival order) makes room: a proof that late rarely comes.
+#ifndef RNS_REVERSE_TABLE_MAX
+#define RNS_REVERSE_TABLE_MAX 512
+#endif
+/*static*/ void Transport::remember_reverse(const Bytes& truncated_hash, const ReverseEntry& entry) {
+	flatmap_erase(_reverse_table, truncated_hash);
+	if (_reverse_table.size() >= RNS_REVERSE_TABLE_MAX) {
+		_reverse_table.erase(_reverse_table.begin());
+	}
+	_reverse_table.push_back({truncated_hash, entry});
+}
+
 /*static*/ uint16_t Transport::remove_reverse_entries(const std::vector<Bytes>& hashes) {
 	uint16_t count = 0;
 	for (const auto& truncated_packet_hash : hashes) {

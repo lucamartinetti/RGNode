@@ -68,6 +68,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - An entry in the reverse table (which sends a packet's proof back the way the
   packet came) stayed its full 30 minutes after the proof had gone back. It
   is now released when used, as in Reticulum.
+- The reverse table had no cap: a peer sending unique packets to a reachable
+  destination grew it at line rate. It now holds at most 512 entries
+  (`RNS_REVERSE_TABLE_MAX`), the oldest making room.
 
 ### Removed
 

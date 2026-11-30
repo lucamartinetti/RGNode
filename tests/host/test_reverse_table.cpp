@@ -48,5 +48,18 @@ int main() {
     CHECK(wan.sent.size() == back + 1, "the proof goes back to the WAN");
     CHECK(RNS::Transport::reverse_table_size() == 0, "and the entry is gone once used");
 
+    // Unique packets from the WAN, more than the table holds: it stays at its
+    // cap (it had none), and the newest packets' proofs still go back.
+    Bytes last;
+    for (int i = 0; i < 600; i++) {
+        last = data_via_node(dest, RNS::Cryptography::random(40));
+        wan.receive(last);
+        node.advance(0.01);
+    }
+    CHECK(RNS::Transport::reverse_table_size() == 512, "the table stops at its cap");
+    back = wan.sent.size();
+    lora.receive(proof_for(truncated_hash_of(last)));
+    CHECK(wan.sent.size() == back + 1, "the newest packet's proof still goes back");
+
     return host::report("test_reverse_table");
 }

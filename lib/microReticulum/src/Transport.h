@@ -473,6 +473,7 @@ namespace RNS {
 		static void exit_handler();
 
 		static uint16_t remove_reverse_entries(const std::vector<Bytes>& hashes);
+		static void remember_reverse(const Bytes& truncated_hash, const ReverseEntry& entry);
 		static uint16_t remove_links(const std::vector<Bytes>& hashes);
 		static uint16_t remove_paths(const std::vector<Bytes>& hashes);
 		static uint16_t remove_discovery_path_requests(const std::vector<Bytes>& hashes);
