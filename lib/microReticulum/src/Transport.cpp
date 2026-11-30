@@ -1826,11 +1826,12 @@ static uint32_t ingress_dropped = 0;
 					WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - WL-BLOCK hops=" + std::to_string(packet.hops()) + " sz=" + std::to_string(packet.raw().size()));
 					return;
 				}
-				// Transitive: add all addresses to WL#2 (a proof names only
-				// what is known already)
-				if (packet.packet_type() != Type::Packet::PROOF) {
-					for (auto& a : addrs) { wl_add(a, "backbone"); }
-				}
+				// Nothing new is seeded from the backbone: the addresses that
+				// matched were refreshed above (wl_known), and the rest are
+				// the sender's to choose. Seeding them (a ratchet read before
+				// the announce's signature is checked, a link id the link
+				// table already covers) let a backbone peer push out what the
+				// LAN had asked for, 200 entries being the whole list.
 				WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - WL-PASS hops=" + std::to_string(packet.hops()) + " sz=" + std::to_string(packet.raw().size()));
 			}
 			else if (is_trusted_local) {
@@ -2023,7 +2024,11 @@ static uint32_t ingress_dropped = 0;
 							// CBA ACCUMULATES
 							Bytes th = packet.getTruncatedHash();
 							remember_reverse(th, reverse_entry);
-							wl2_push(th);
+							// The proof of a LAN packet may come back from the
+							// backbone. (A backbone packet's proof comes from the
+							// LAN side, which passes anyway: seeding those let
+							// each backbone packet add an entry.)
+							if (!is_backbone_interface(packet.receiving_interface())) { wl2_push(th); }
 						}
 						TRACE("Transport::outbound: Sending packet to next hop...");
 						WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - FWD: " + outbound_interface.toString() + " (" + zone_tag(is_backbone_interface(outbound_interface)) + ") transport hops=" + std::to_string(remaining_hops));

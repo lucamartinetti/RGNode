@@ -6,6 +6,7 @@
 // then reached the path table and LoRa.
 #include "harness.h"
 #include <Cryptography/Random.h>
+#include <cstring>
 
 using RNS::Bytes;
 
@@ -61,6 +62,31 @@ int main() {
         if (p.unpack() && p.packet_type() == RNS::Type::Packet::ANNOUNCE && p.destination_hash() == r.hash()) announced_on_lora = true;
     }
     CHECK(!announced_on_lora, "and its WAN announce does not reach LoRa");
+
+    // The backbone must not be able to push out what the LAN asked for. A
+    // WAN announce for a known destination seeded its ratchet hash (read
+    // before the signature is checked) into the same list, so forged
+    // announces with random ratchets evicted the LAN's entries.
+    RNS::Identity t_identity;
+    RNS::Destination t(t_identity, RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "test", "t");
+    RNS::Transport::deregister_destination(t);
+    lora.receive(path_request(t.hash()));
+    node.run_for(2);
+    Bytes s_announce = host::announce_raw(s_identity, "test", "s");
+    for (int i = 0; i < 300; i++) {
+        Bytes forged(s_announce);
+        uint8_t* p = (uint8_t*)forged.data();
+        p[0] |= 0x20;                                     // context flag: "has a ratchet"
+        Bytes ratchet = RNS::Cryptography::random(32);
+        memcpy(p + 2 + 16 + 1 + 84, ratchet.data(), 32);  // header, destination, context
+        wan.receive(forged);
+        node.advance(0.2);
+        if (i % 50 == 0) node.jobs();
+    }
+    node.run_for(5);
+    wan.receive(host::announce_raw(t_identity, "test", "t"));
+    node.run_for(2);
+    CHECK(RNS::Transport::has_path(t.hash()), "forged WAN announces do not push out a destination the LAN asked for");
 
     return host::report("test_firewall");
 }

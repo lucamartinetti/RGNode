@@ -6,7 +6,7 @@ Every packet that reaches the firewall has its addresses extracted, checked agai
 
 | Tier | Purpose | Examples |
 |------|---------|----------|
-| **Tier 1 — seed + check** | User-facing destinations. Added to WL#2 when the packet passes. Checked for `any_known`. | `destination_hash`, `link_id`, queried destination, ratchet hash |
+| **Tier 1 — seed + check** | User-facing destinations. Added to WL#2 when a LAN packet passes; a backbone packet only refreshes those already known. Checked for `any_known`. | `destination_hash`, `link_id`, queried destination, ratchet hash |
 | **Removed** | Useless or harmful. | `getTruncatedHash()` (per-packet content hash, not an identity); `transport_id` (see below) |
 
 A packet's transport id (the relay a `HEADER_2` packet is addressed to) used
@@ -122,8 +122,10 @@ For every packet:
     PROOF answering us (destination in the reverse table, or one of our
       own receipts) → PASS, seed nothing
     any_known == false → BLOCK
-    any_known == true  → PASS, seed Tier 1 addresses into WL#2
-                         (a PROOF seeds nothing: it names only what is known)
+    any_known == true  → PASS; the addresses that matched move to the back
+                         of their list; nothing new is seeded (the sender
+                         chooses the other addresses, and seeding them let
+                         the backbone push out what the LAN had asked for)
   
   If local (LoRa, local TCP server, Bluetooth):
     Always PASS, seed Tier 1 addresses into WL#2

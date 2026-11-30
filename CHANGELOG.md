@@ -26,6 +26,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   addressed to) was any address the firewall knew passed, and its destination
   was whitelisted, so that destination's backbone announces then reached the
   path table and LoRa. Transport ids no longer let packets through.
+- Firewall: packets from the backbone added addresses to the list of what the
+  LAN had asked for (200 entries): ratchet hashes from announces before
+  their signature was checked, link ids, and one hash per packet passed on.
+  A backbone peer could push out the LAN's entries and block its return
+  traffic. Backbone packets now only refresh entries they match.
 
 - A cache request naming an announce the node had cached rebooted the node:
   the announce was replayed without an interface and the firewall's check

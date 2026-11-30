@@ -9,8 +9,9 @@
 // real costs (tests/host/deps.sh fetches the library):
 //
 //     D=tests/host/.deps
-//     c++ -std=c++17 -O2 -Ilib/microReticulum/src -I$D/Crypto -o /tmp/test_net_stamp \
+//     c++ -std=c++17 -O2 -Ilib/microReticulum/src -I$D/Crypto -o /tmp/test_net_stamp
 //         tests/host/test_net_stamp.cpp $D/Crypto/SHA256.cpp $D/Crypto/Hash.cpp $D/Crypto/Crypto.cpp
+//     (one command)
 //     /tmp/test_net_stamp --emit | python tests/native/net_stamp_vectors.py check
 //
 // (a value-25 stamp is some 33 million hashes: a few seconds on a host).
