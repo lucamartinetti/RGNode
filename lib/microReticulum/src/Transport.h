@@ -519,6 +519,8 @@ namespace RNS {
 		// Announces waiting to be rebroadcast, and ones held back for a path response.
 		inline static size_t announce_table_size() { return _announce_table.size(); }
 		inline static size_t held_announces_size() { return _held_announces.size(); }
+		// Packets passed on whose proofs may come back this way.
+		inline static size_t reverse_table_size() { return _reverse_table.size(); }
 		inline static const std::map<Bytes, LinkEntry>& get_link_table() { return _link_table; }
 
 	private:

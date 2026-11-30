@@ -2920,6 +2920,10 @@ static uint32_t ingress_dropped = 0;
 				// Check if this proof needs to be transported
 				if ((true) && flatmap_find(_reverse_table, packet.destination_hash()) != _reverse_table.end()) {
 					ReverseEntry reverse_entry = (*flatmap_find(_reverse_table, packet.destination_hash())).second;
+					// A packet is proven once: the entry goes now, whether or not
+					// the proof came in on the right interface (Python pops it).
+					// It used to stay for its full 30 minutes.
+					flatmap_erase(_reverse_table, packet.destination_hash());
 					NOTICE("[PROOF] - FROM: " + packet.receiving_interface().toString() + " (" + zone_tag(is_backbone_interface(packet.receiving_interface())) + ") - TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - FWD: " + reverse_entry._receiving_interface.toString() + " (" + zone_tag(is_backbone_interface(reverse_entry._receiving_interface)) + ") REV");
 					if (packet.receiving_interface() == reverse_entry._outbound_interface) {
 						TRACE("Proof received on correct interface, transporting it via " + reverse_entry._receiving_interface.toString());

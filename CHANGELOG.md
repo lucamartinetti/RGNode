@@ -65,6 +65,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   one a second); with more new destinations than that, the table, a whole
   packet per entry, grew without limit. Every finished entry now goes in the
   same pass.
+- An entry in the reverse table (which sends a packet's proof back the way the
+  packet came) stayed its full 30 minutes after the proof had gone back. It
+  is now released when used, as in Reticulum.
 
 ### Removed
 
