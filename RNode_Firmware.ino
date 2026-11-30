@@ -3053,7 +3053,7 @@ void tx_queue_handler() {
               bool should_flush = !lora_limit_rate && !lora_guard_rate;
               if (should_flush) { flush_queue(); } else { pop_queue(); }
               #endif
-              cw_wait_passed = 0; csma_cw = -1; difs_wait_start = -1; }
+              cw_wait_passed = 0; csma_cw = -1; difs_wait_start = -1; cw_wait_start = -1; }  // the next frame waits its own window
           }
         }
       }

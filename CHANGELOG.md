@@ -28,6 +28,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- LoRa: after each transmission the next frame skipped its random contention
+  window (its start was never reset, so all the time since the last frame
+  counted as waited), and nodes relaying the same packet transmitted
+  together. Upstream RNode has the same code.
+
 - Bluetooth: when a phone raised the MTU while a packet was going out, the
   next fragments were cut for the new MTU from positions past the end of the
   packet, and the node sent the phone what lay in memory after it (up to
