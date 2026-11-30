@@ -62,6 +62,13 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   then at growing intervals up to 5 minutes, and the WiFi settings are no
   longer written to flash (they are kept in the EEPROM image as before).
 
+### Removed
+
+- Packet logging for a few destinations named in the source (`WATCH_LOG`), a
+  development aid that was on in release builds. Its table grew with every
+  link request and ratchet announce for those destinations, before the
+  firewall's check, and was never pruned.
+
 ### Changed
 
 - The Reticulum library no longer calls Arduino's `micros()`, `millis()` or

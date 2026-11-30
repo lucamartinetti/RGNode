@@ -238,54 +238,6 @@ static bool wl2_push(const Bytes& addr) {
 	return false;
 }
 
-// ── Watched-destination logging ────────────────────────────────────────
-// Define WATCH_LOG to only log packets touching specific named destinations.
-// Comment out to restore full logging.
-#define WATCH_LOG
-#ifdef WATCH_LOG
-struct WatchedDest {
-	const char* name;
-	Bytes       hash;
-};
-static const WatchedDest _watched[] = {
-	{"Meshchat",  Bytes("\x13\xf4\xb1\x4d\xd3\x64\xa6\x72\xe8\x53\xa3\x7f\xb5\x34\x67\x8c")},
-	{"Sideband",  Bytes("\x29\xf9\xa2\x0c\xb0\x47\x60\xed\xbc\x49\x7d\x66\x8c\x25\x5a\xb7")},
-	{"Browser",   Bytes("\x03\x58\x19\x2f\x7b\x88\xb0\x78\x68\xe8\xd8\x32\xce\xa5\x1b\x7e")},
-};
-// Populated at runtime: ratchet hashes and link IDs → parent destination name
-static std::map<Bytes, const char*> _watch_aliases;
-
-static void watch_add_alias(const Bytes& alias, const char* name) {
-	if (alias && _watch_aliases.find(alias) == _watch_aliases.end()) {
-		_watch_aliases[alias] = name;
-	}
-}
-static const char* watch_resolve(const Bytes& addr) {
-	if (!addr) return nullptr;
-	for (auto& w : _watched) if (addr == w.hash) return w.name;
-	auto it = _watch_aliases.find(addr);
-	return (it != _watch_aliases.end()) ? it->second : nullptr;
-}
-// Check if a packet touches any watched destination; return name if so.
-static const char* watch_match(const Packet& packet) {
-	const char* n;
-	if ((n = watch_resolve(packet.destination_hash()))) return n;
-	if (packet.packet_type() == Type::Packet::LINKREQUEST) {
-		Bytes lid = Link::link_id_from_lr_packet(packet);
-		if ((n = watch_resolve(lid))) return n;
-	}
-	if (packet.data().size() >= Type::Identity::TRUNCATED_HASHLENGTH/8) {
-		if ((n = watch_resolve(packet.data().left(Type::Identity::TRUNCATED_HASHLENGTH/8)))) return n;
-	}
-	if (packet.packet_type() == Type::Packet::ANNOUNCE
-	    && packet.context_flag() == Type::Packet::FLAG_SET
-	    && packet.data().size() >= 116) {
-		Bytes rh = Identity::truncated_hash(packet.data().mid(84, 32));
-		if ((n = watch_resolve(rh))) return n;
-	}
-	if (packet.transport_id() && (n = watch_resolve(packet.transport_id()))) return n;
-	return nullptr;
-}
 // Helper: human-readable zone tag
 static inline const char* zone_tag(bool is_backbone) {
 	return is_backbone ? "WAN" : "LAN";
@@ -295,21 +247,12 @@ static std::string short_hash(const Bytes& h) {
 	if (!h) return "none";
 	return h.toHex().substr(0,8);
 }
-#define WLOG(pkt, msg) do { \
-	const char* _wn = watch_match(pkt); \
-	if (_wn) { \
-		Interface _rif = pkt.receiving_interface(); \
-		bool _from_bb = _rif && is_backbone_interface(_rif); \
-		OS::console("[%s] [%s] - FROM: %s (%s) - %s\n", _wn, \
-			pkt_type_name(pkt.packet_type()), \
-			_rif ? _rif.toString().c_str() : "?", \
-			zone_tag(_from_bb), \
-			std::string(msg).c_str()); \
-	} \
-} while(0)
-#else
+// The WLOG lines logged packets for a few destinations named in the source.
+// That was a development aid left on in release builds, and its alias table
+// grew with every link request and ratchet announce for those destinations,
+// before the firewall had decided anything, and was never pruned. The calls
+// stay as no-ops (the arguments are not evaluated).
 #define WLOG(fmt, ...) do {} while(0)
-#endif
 
 // FIREWALL MODE: Check if an interface is the backbone
 static bool is_backbone_interface(const Interface& iface) {
@@ -1847,25 +1790,6 @@ static uint32_t ingress_dropped = 0;
 				addrs.push_back(Identity::truncated_hash(ratchet_pubkey));
 			}
 
-			// ── Watched-destination alias tracking ────────────
-			// Populate ratchet and link aliases so WLOG resolves them.
-#ifdef WATCH_LOG
-			{
-				const char* wn = watch_resolve(packet.destination_hash());
-				if (wn) {
-					if (packet.packet_type() == Type::Packet::ANNOUNCE
-					    && packet.context_flag() == Type::Packet::FLAG_SET
-					    && packet.data().size() >= 116) {
-						Bytes rh = Identity::truncated_hash(packet.data().mid(84, 32));
-						watch_add_alias(rh, wn);
-					}
-					if (packet.packet_type() == Type::Packet::LINKREQUEST) {
-						Bytes lid = Link::link_id_from_lr_packet(packet);
-						watch_add_alias(lid, wn);
-					}
-				}
-			}
-#endif
 
 			// Tier 2: relay infrastructure (checked, NEVER seeded)
 			std::vector<Bytes> relay_addrs;
