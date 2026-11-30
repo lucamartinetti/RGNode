@@ -77,6 +77,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   pushed out (a new request is dropped instead).
 - Two unused copies of the 12 KB persistence buffer took 24 KB of internal
   RAM (it was defined `static` in a header).
+- `Cryptography::randomnum()` repeated its first random byte four times, so it
+  had 256 values; the random wait before an announce is rebroadcast had 256
+  steps. (Keys and other random bytes were not affected.)
 
 ### Changed (security)
 

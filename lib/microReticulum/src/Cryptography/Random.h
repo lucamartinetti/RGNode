@@ -18,10 +18,11 @@ namespace RNS { namespace Cryptography {
     inline uint32_t randomnum() {
         Bytes rand;
         RNG.rand(rand.writable(4), 4);
+        // All four bytes (it read the first one four times: 256 values).
         uint32_t randnum = uint32_t((unsigned char)(rand.data()[0]) << 24 |
-                                    (unsigned char)(rand.data()[0]) << 16 |
-                                    (unsigned char)(rand.data()[0]) << 8 |
-                                    (unsigned char)(rand.data()[0]));
+                                    (unsigned char)(rand.data()[1]) << 16 |
+                                    (unsigned char)(rand.data()[2]) << 8 |
+                                    (unsigned char)(rand.data()[3]));
         return randnum;
     }
 
