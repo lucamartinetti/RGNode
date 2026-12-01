@@ -152,7 +152,7 @@ Settings for the glue:
 - The library's two tasks run on core 0 at priorities 24 and 23, above WiFi
   and lwIP (18). Set them below WiFi's task and NimBLE's host task, and check
   with Bluetooth peers connected.
-- Library logs go to RTNode's log, not `printf`.
+- Library logs go to rttNode's log, not `printf`.
 
 The proof of concept's test tools (HTTP endpoints, network log, speed-test
 ports, port power switch) stay on the proof-of-concept branch.
