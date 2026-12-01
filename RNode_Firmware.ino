@@ -1147,7 +1147,9 @@ void setup() {
       // ── Firewall Mode: Load config and optionally set up WiFi + TCP ──
       HEAD("Firewall Mode: Initializing...", RNS::LOG_TRACE);
 
-      // ESP32 has only ~324KB heap. Each path entry costs ~80 bytes.
+      // ESP32 has only ~324KB heap. A destination costs about 2.9 KB of
+      // PSRAM on the V4 with everything kept for it (its routes, identity,
+      // cached announces and announce history), measured as the table filled.
       // With Reticulum's heap in PSRAM (V4) there is room for a LAN's worth:
       // at 24, a burst of new announces evicted paths still in use, and
       // links to them failed.

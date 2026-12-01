@@ -256,6 +256,15 @@ static std::string short_hash(const Bytes& h) {
 // stay as no-ops (the arguments are not evaluated).
 #define WLOG(fmt, ...) do {} while(0)
 
+// How readily a full path table lets a route go: the time since it was last
+// heard or used, times its hops (a route over 0 hops counts as 1). A route
+// one hop away can go unheard ten times as long as one ten hops away, and
+// a route just heard is never the one to go (RETICULUM_BEHAVIOUR.md §10).
+static double path_staleness(double age, uint8_t hops) {
+	if (age < 0) age = 0;
+	return age * (double)(hops < 1 ? 1 : hops);
+}
+
 // FIREWALL MODE: Check if an interface is the backbone
 static bool is_backbone_interface(const Interface& iface) {
 	return iface.is_backbone();
@@ -2634,9 +2643,18 @@ static uint32_t ingress_dropped = 0;
 						// Prepend newest entry
 						deque.push_front(new_entry);
 
-						// Cap at MAX_PATHS_PER_DEST
+						// Cap at MAX_PATHS_PER_DEST: the route other than
+						// the new one that is farthest and longest unheard
+						// goes (path_staleness()), not simply the oldest, so
+						// a near route is not pushed out by far ones.
 						while (deque.size() > MAX_PATHS_PER_DEST) {
-							deque.pop_back();
+							auto stalest = std::max_element(deque.begin() + 1, deque.end(),
+								[now](const PathEntry& a, const PathEntry& b) {
+									double sa = path_staleness(now - a.timestamp, a.hops);
+									double sb = path_staleness(now - b.timestamp, b.hops);
+									return sa != sb ? sa < sb : a.timestamp > b.timestamp;
+								});
+							deque.erase(stalest);
 						}
 
 						if (is_new_dest) {
@@ -3352,18 +3370,19 @@ Deregisters an announce handler.
 	return false;
 }
 
-/*static*/ bool Transport::path_references_packet(const Bytes& packet_hash) {
-	for (const auto& [destination_hash, deque] : _destination_table) {
-		for (const auto& entry : deque) {
-			if (entry.packet_hash == packet_hash) { return true; }
-		}
-	}
-	return false;
-}
-
+// The routes' announce hashes are gathered once and sorted. Asking the whole
+// path table about each cached announce made this quadratic in the table's
+// size, and it runs every minute.
 /*static*/ void Transport::prune_announce_cache() {
+	std::vector<Bytes> referenced;
+	for (const auto& [destination_hash, deque] : _destination_table) {
+		for (const auto& entry : deque) { referenced.push_back(entry.packet_hash); }
+	}
+	std::sort(referenced.begin(), referenced.end());
 	_announce_cache.erase(std::remove_if(_announce_cache.begin(), _announce_cache.end(),
-		[](const CachedAnnounce& cached) { return !path_references_packet(cached.packet_hash); }),
+		[&referenced](const CachedAnnounce& cached) {
+			return !std::binary_search(referenced.begin(), referenced.end(), cached.packet_hash);
+		}),
 		_announce_cache.end());
 }
 
@@ -4504,28 +4523,30 @@ TRACEF("Transport::start: buffer size %d bytes", Persistence::_buffer.size());
 		DEBUGF("Saving %d path table entries to storage...", _destination_table.size());
 
 		// Enforce maxpersist: create a trimmed copy for serialization
-		// keeping only the destinations with the best-score paths
+		// keeping only the least stale destinations (path_staleness()), the
+		// ones a full table would keep longest. By bitrate over hops alone, a
+		// neighbour unheard for most of a day was kept over one just heard
+		// a hop further away.
 		std::map<Bytes, std::deque<PathEntry>> persist_table;
 		if (_destination_table.size() <= _path_table_maxpersist) {
 			persist_table = _destination_table;
 		}
 		else {
-			// Sort destinations by best path score, keep top N
 			double now = OS::time();
 			std::vector<std::pair<Bytes, double>> scored;
 			for (auto& [dest_hash, deque] : _destination_table) {
-				double best_score = -1.0;
+				double last = -1;
+				uint8_t hops = 255;
 				for (const auto& entry : deque) {
 					if (entry.is_expired(now)) continue;
-					Interface iface = find_interface_from_hash(entry.receiving_interface);
-					double s = entry.score(iface ? iface.bitrate() : 0);
-					if (s > best_score) best_score = s;
+					if (entry.timestamp > last) last = entry.timestamp;
+					if (entry.hops < hops) hops = entry.hops;
 				}
-				if (best_score < 0) best_score = 0;
-				scored.push_back({dest_hash, best_score});
+				if (last < 0) continue;
+				scored.push_back({dest_hash, path_staleness(now - last, hops)});
 			}
 			std::sort(scored.begin(), scored.end(),
-				[](const std::pair<Bytes, double>& a, const std::pair<Bytes, double>& b) { return a.second > b.second; });
+				[](const std::pair<Bytes, double>& a, const std::pair<Bytes, double>& b) { return a.second < b.second; });
 			for (size_t i = 0; i < _path_table_maxpersist && i < scored.size(); i++) {
 				auto iter = _destination_table.find(scored[i].first);
 				if (iter != _destination_table.end()) {
@@ -4934,28 +4955,35 @@ static uint8_t path_age_bucket(double age) {
 		_destination_table.erase(dest_hash);
 	}
 
-	// Pass 2: If still over maxsize, evict the destinations heard or used
-	// least recently (an entry's timestamp is refreshed when it forwards).
-	// Evicting by score (bitrate over hops) always took LoRa destinations
-	// first, then multi-hop WAN ones, however busy they were.
+	// Pass 2: If still over maxsize, push out the destinations that are
+	// farthest and longest unheard: the largest path_staleness() of their
+	// nearest route and the last time any route was heard or used (an
+	// entry's timestamp is refreshed when it forwards). By time alone, a
+	// stream of distant destinations pushed out the node's neighbours
+	// between two of their announces; by score (bitrate over hops) alone,
+	// LoRa destinations went first however busy they were.
 	if (_destination_table.size() > _path_table_maxsize) {
-		// Build sorted list: (dest_hash, last heard or used) ascending
-		std::vector<std::pair<Bytes, double>> by_age;
+		struct Candidate { Bytes dest_hash; double last; uint8_t hops; double staleness; };
+		std::vector<Candidate> by_age;
+		by_age.reserve(_destination_table.size());
 		for (auto& [dest_hash, deque] : _destination_table) {
 			double last = 0;
+			uint8_t hops = 255;
 			for (const auto& entry : deque) {
 				if (entry.timestamp > last) last = entry.timestamp;
+				if (entry.hops < hops) hops = entry.hops;
 			}
-			by_age.push_back({dest_hash, last});
+			by_age.push_back({dest_hash, last, hops, path_staleness(now - last, hops)});
 		}
+		// Stalest first; on a tie the one heard or used longest ago.
 		std::sort(by_age.begin(), by_age.end(),
-			[](const std::pair<Bytes, double>& a, const std::pair<Bytes, double>& b) { return a.second < b.second; });
+			[](const Candidate& a, const Candidate& b) {
+				return a.staleness != b.staleness ? a.staleness > b.staleness : a.last < b.last;
+			});
 
 		uint16_t count = 0;
-		for (const auto& [dest_hash, last] : by_age) {
+		for (const auto& [dest_hash, last, hops, staleness] : by_age) {
 			if (_destination_table.size() <= _path_table_maxsize) break;
-			uint8_t hops = 255;
-			for (const auto& entry : _destination_table[dest_hash]) { if (entry.hops < hops) hops = entry.hops; }
 			VERBOSEF("[PATH-] %s hops=%u age=%us", dest_hash.toHex().substr(0,8).c_str(), (unsigned)hops, (unsigned)(now - last));
 			++_paths_evicted[path_hop_bucket(hops)];
 			_paths_evicted_age += now - last;

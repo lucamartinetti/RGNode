@@ -590,7 +590,6 @@ namespace RNS {
 			bool on_flash = false;
 		};
 		static std::vector<CachedAnnounce> _announce_cache;
-		static bool path_references_packet(const Bytes& packet_hash);
 		static void prune_announce_cache();
 		static void persist_cached_announce(const Bytes& packet_hash);
 		// Global anti-replay blob vector (capped at MAX_GLOBAL_BLOBS, linear search OK at N=8)

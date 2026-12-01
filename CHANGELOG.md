@@ -8,6 +8,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Changed
+
+- A full path table lets go of the destination farthest and longest
+  unheard: its time since heard or used times its hops
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10). It went by time
+  alone, so on a busy LoRa network, where a node hears over a hundred new
+  destinations an hour, a neighbour lost its route between two of its
+  announces. A destination's three route slots and the 12 routes saved to
+  flash follow the same rule, and identities of destinations with no route
+  are the first to go from the identity store.
+- The announce cache is cleaned with one sorted pass over the routes; it
+  asked the whole path table about each cached announce, every minute.
+
 ### Added
 
 - Firmware updates over LXMF ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md)), in
@@ -27,6 +40,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The update mode of `flash.py` and the web flasher also writes the record
   that says which app slot starts (0xe000), so that a board running from its
   second slot after an update starts the image written to the first.
+- The path table in the log: a `[PATH+]` line for each route taken, a
+  `[PATH-]` line for each destination let go, and every 10 minutes a
+  `[PATHS]` summary by distance and age (every route listed every 30).
+  `tools/path_trace.py` turns a log into a stream that
+  `tests/host/test_path_replay.cpp` replays.
 
 ## 2.0.0 (2026-12-01)
 

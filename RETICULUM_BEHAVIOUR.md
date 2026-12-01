@@ -584,3 +584,52 @@ itself, every 30 seconds ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)).
 | Requesters (setup page) | none | up to four LXMF addresses; with none listed nothing starts |
 | Announce interval (setup page) | 2 hours | 1, 2, 6, 12 or 24 |
 | `TELEMETRY_REPLY_INTERVAL_S` | 60 | seconds between two replies to one requester |
+
+## 10. Which destinations a full path table keeps
+
+*Code: `path_staleness()`, `Transport::cull_path_table()`, the route slots in
+`Transport::inbound()`, `Transport::write_path_table()`,
+`Transport::dump_paths()` and `Identity::cull_known_destinations()`; the
+table's size in `RNode_Firmware.ino`. Tests: `tests/host/test_path_eviction.cpp`,
+`tests/host/test_path_saved.cpp`, `tests/host/test_path_replay.cpp`
+(`tools/path_trace.py` turns a board's log into a stream it replays).*
+
+Reticulum keeps a path for every destination it hears. A node has room for
+a few hundred (256 on a board with PSRAM, 24 without), and one in an area
+with a busy LoRa network fills that within the hour: a hundred and more new
+destinations an hour, most of them many hops away and heard once. So the
+node has to choose which to let go.
+
+**Staleness.** A destination's staleness is the time since any of its
+routes was last heard or used (a route is used when the node forwards over
+it), times the hops of its nearest route; a route over 0 hops counts as 1.
+When a new destination finds the table full, the destination with the
+largest staleness goes; on a tie, the one heard or used longest ago. A
+neighbour one hop away can so go unheard ten times as long as a destination
+ten hops away, and a destination just heard is never the one to go.
+Choosing by time alone let a stream of distant destinations push a node's
+neighbours out between two of their announces; choosing by bitrate over
+hops alone let LoRa destinations go first however busy they were.
+
+**Route slots.** A destination keeps up to three routes. When a fourth is
+taken, the one with the largest staleness among the other three goes,
+rather than the oldest, so that newer emissions heard first over far
+routes do not push out the near one.
+
+**Saved for a restart.** The node saves only a few routes to flash (12):
+the destinations with the least staleness, those a full table would keep
+longest. It used to save those with the best bitrate over hops, so a
+neighbour unheard for most of a day was saved over one just heard a hop
+further away.
+
+**Identities.** The identities learnt from announces are kept for at least
+as many destinations as the table holds. When there are more, those of
+destinations with no route go first, oldest first: a destination the table
+keeps also keeps the identity that relaying its link proofs needs.
+
+**In the log.** Every route taken is a `[PATH+]` line (destination, hops,
+new or again, LAN or WAN side) and every destination let go a `[PATH-]`
+line (its hops and seconds since heard or used). Every 10 minutes a
+`[PATHS]` summary counts the destinations by distance and by time since
+heard or used, and what went; every 30 minutes it lists every route as
+`destination:hops:minutes`, with `W` for a route learnt on the WAN side.
