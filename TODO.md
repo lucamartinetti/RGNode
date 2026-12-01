@@ -51,7 +51,7 @@ then belong on the bench list at the end.
   - Checked by: Reticulum 1.6.1's vectors; a differential test against the
     old library; interop; QEMU (the SHA and AES units are emulated); build.
     Stamp timings need a board.
-- [ ] **6. Drop the MsgPack library** (and ArxContainer, ArxTypeTraits,
+- [x] **6. Drop the MsgPack library** (and ArxContainer, ArxTypeTraits,
   DebugLog). Only `Link.cpp`'s requests and responses use it.
   - Checked by: host, with vectors made by Reticulum's own `umsgpack`.
 - [x] **7. Drop XPowersLib from the Heltec builds** (it is for T-Beams).

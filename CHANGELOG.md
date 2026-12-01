@@ -213,6 +213,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Removed
 
+- The MsgPack library and the three it needs (ArxContainer, ArxTypeTraits,
+  DebugLog): only a link's RTT, requests and responses used it.
+  `Utilities/Pack.h` reads and writes those, as Reticulum's umsgpack writes
+  them, checking every length (`tests/host/test_pack.cpp`, and fuzzed). The
+  V4 image is 17 KB smaller.
 - RNode's console (a web page with the RNode manual, served from SPIFFS)
   from the RTNode builds: nothing in them can open it, yet it was compiled
   and linked. The V4 image is 28 KB smaller.

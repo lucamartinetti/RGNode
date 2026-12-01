@@ -18,13 +18,28 @@
 #include "Utilities/OS.h"
 
 #define MSGPACK_DEBUGLOG_ENABLE 0
-#include <MsgPack.h>
+#include "Utilities/Pack.h"
 
 #include <math.h>
 
 #include <algorithm>
 
 using namespace RNS;
+
+// A request ([time, path hash, data]) and a response ([request id, data]),
+// as Reticulum packs them (Utilities/Pack.h). False when malformed.
+static bool unpack_request(const Bytes& packed, ResourceRequest& out) {
+	Utilities::Pack::Reader r(packed);
+	size_t count = 0;
+	return r.array(count) && count == 3 && r.number(out._requested_at)
+		&& r.bin(out._path_hash) && r.bin(out._request_data);
+}
+
+static bool unpack_response(const Bytes& packed, Bytes& request_id, Bytes& response_data) {
+	Utilities::Pack::Reader r(packed);
+	size_t count = 0;
+	return r.array(count) && count == 2 && r.bin(request_id) && r.bin(response_data);
+}
 using namespace RNS::Type::Link;
 using namespace RNS::Cryptography;
 using namespace RNS::Utilities;
@@ -360,9 +375,9 @@ void Link::validate_proof(const Packet& packet) {
 						_object->_establishment_rate = _object->_establishment_cost / _object->_rtt;
 					}
 
-					MsgPack::Packer packer;
-					packer.serialize(_object->_rtt);
-					Bytes rtt_data(packer.data(), packer.size());
+					Utilities::Pack::Writer packer;
+					packer.float64(_object->_rtt);
+					Bytes rtt_data(packer.bytes());
 TRACEF("***** RTT data size: %d", rtt_data.size());
 					Packet rtt_packet(*this, rtt_data, Type::Packet::DATA, Type::Packet::LRRTT);
 TRACEF("***** RTT packet data: %s", rtt_packet.data().toHex().c_str());
@@ -436,9 +451,13 @@ const RNS::RequestReceipt Link::request(const Bytes& path, const Bytes& data /*=
 	DEBUGF("Link %s sending request", link_id().toHex().c_str());
 	const Bytes request_path_hash(Identity::truncated_hash(path));
 
-    MsgPack::Packer packer;
-	packer.to_array(OS::time(), request_path_hash, data);
-	Bytes packed_request(packer.data(), packer.size());
+	// [time, path hash, data], as Reticulum packs a request.
+	Utilities::Pack::Writer packer;
+	packer.array(3);
+	packer.float64(OS::time());
+	packer.bin(request_path_hash);
+	packer.bin_or_nil(data);
+	Bytes packed_request(packer.bytes());
 
 	if (timeout == 0.0) {
 		timeout = _object->_rtt * _object->_traffic_timeout_factor + Type::Resource::RESPONSE_MAX_GRACE_TIME * 1.125;
@@ -496,10 +515,10 @@ void Link::rtt_packet(const Packet& packet) {
 		double measured_rtt = OS::time() - _object->_request_time;
 		const Bytes plaintext(decrypt(packet.data()));
 		if (plaintext) {
-			MsgPack::Unpacker unpacker;
-			unpacker.feed(plaintext.data(), plaintext.size());
+			// The peer's RTT; if it is not a number, the one measured here stands.
+			Utilities::Pack::Reader unpacker(plaintext);
 			double rtt = 0.0;
-			unpacker.deserialize(rtt);
+			if (!unpacker.number(rtt)) rtt = 0.0;
 			_object->_rtt = std::max(measured_rtt, rtt);
 			_object->_status = Type::Link::ACTIVE;
 			_object->_activated_at = OS::time();
@@ -758,9 +777,11 @@ void Link::handle_request(const Bytes& request_id, const ResourceRequest& resour
 				Bytes response(request_handler._response_generator(request_handler._path, resource_request._request_data, request_id, _object->_link_id, _object->__remote_identity, resource_request._requested_at));
 
 				if (response) {
-					MsgPack::Packer packer;
-					packer.to_array(request_id, response);
-					Bytes packed_response(packer.data(), packer.size());
+					Utilities::Pack::Writer packer;
+					packer.array(2);
+					packer.bin(request_id);
+					packer.bin(response);
+					Bytes packed_response(packer.bytes());
 
 					if (packed_response.size() <= MDU) {
 						RNS::Packet response_packet(*this, packed_response, Type::Packet::DATA, Type::Packet::RESPONSE);
@@ -819,17 +840,11 @@ void Link::request_resource_concluded(const Resource& resource) {
 	assert(_object);
 	if (resource.status() == Type::Resource::COMPLETE) {
 		Bytes packed_request = resource.data();
-		MsgPack::Unpacker unpacker;
-		unpacker.feed(packed_request.data(), packed_request.size());
-		// CBA TODO OPTIMIZE MSGPACK
-		double requested_at;
-		MsgPack::bin_t<uint8_t> path_hash;
-		MsgPack::bin_t<uint8_t> request_data;
-		unpacker.from_array(requested_at, path_hash, request_data);
 		ResourceRequest resource_request;
-		resource_request._requested_at = requested_at;
-		resource_request._path_hash = path_hash;
-		resource_request._request_data = request_data;
+		if (!unpack_request(packed_request, resource_request)) {
+			DEBUG("Malformed request in a resource, ignored");
+			return;
+		}
 		Bytes request_id(Identity::truncated_hash(resource.data()));
 
 		handle_request(request_id, resource_request);
@@ -843,11 +858,11 @@ void Link::response_resource_concluded(const Resource& resource) {
 	assert(_object);
 	if (resource.status() == Type::Resource::COMPLETE) {
 		Bytes packed_response = resource.data();
-		MsgPack::Unpacker unpacker;
-		unpacker.feed(packed_response.data(), packed_response.size());
-		MsgPack::bin_t<uint8_t> request_id;
-		MsgPack::bin_t<uint8_t> response_data;
-		unpacker.from_array(request_id, response_data);
+		Bytes request_id, response_data;
+		if (!unpack_response(packed_response, request_id, response_data)) {
+			DEBUG("Malformed response in a resource, ignored");
+			return;
+		}
 
 		handle_response(request_id, response_data, resource.total_size(), resource.size());
 	}
@@ -965,18 +980,13 @@ void Link::receive(const Packet& packet) {
 						const Bytes request_id = packet.getTruncatedHash();
 						const Bytes packed_request = decrypt(packet.data());
 						if (packed_request) {
-							MsgPack::Unpacker unpacker;
-							unpacker.feed(packed_request.data(), packed_request.size());
-							// CBA TODO OPTIMIZE MSGPACK
-							double requested_at;
-							MsgPack::bin_t<uint8_t> path_hash;
-							MsgPack::bin_t<uint8_t> request_data;
-							unpacker.from_array(requested_at, path_hash, request_data);
 							ResourceRequest resource_request;
-							resource_request._requested_at = requested_at;
-							resource_request._path_hash = path_hash;
-							resource_request._request_data = request_data;
-							handle_request(request_id, resource_request);
+							if (unpack_request(packed_request, resource_request)) {
+								handle_request(request_id, resource_request);
+							}
+							else {
+								DEBUG("Malformed request, ignored");
+							}
 						}
 					}
 					catch (std::exception& e) {
@@ -989,15 +999,14 @@ void Link::receive(const Packet& packet) {
 					try {
 						const Bytes packed_response = decrypt(packet.data());
 						if (packed_response) {
-							MsgPack::Unpacker unpacker;
-							unpacker.feed(packed_response.data(), packed_response.size());
-							MsgPack::bin_t<uint8_t> request_id;
-							MsgPack::bin_t<uint8_t> response_data;
-							unpacker.from_array(request_id, response_data);
-							MsgPack::Packer packer;
-							packer.serialize(response_data);
-							size_t transfer_size = packer.size() - 2;
-							handle_response(Bytes(request_id.data(), request_id.size()), Bytes(response_data.data(), response_data.size()), transfer_size, transfer_size);
+							Bytes request_id, response_data;
+							if (unpack_response(packed_response, request_id, response_data)) {
+								const size_t transfer_size = response_data.size();
+								handle_response(request_id, response_data, transfer_size, transfer_size);
+							}
+							else {
+								DEBUG("Malformed response, ignored");
+							}
 						}
 					}
 					catch (std::exception& e) {

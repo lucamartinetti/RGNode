@@ -34,7 +34,8 @@ HKDF, AES-CBC and random numbers; libsodium 1.0.21 does X25519 and Ed25519;
 `attermann/Crypto` is gone from the builds. The stamp searches copy hash
 states with `psa_hash_clone()` (libsodium's SHA-256 state is a PSA operation
 in ESP-IDF's port, so it cannot be copied as memory). TF-PSA-Crypto 1.1.2
-came out on 2026-11-16; ESP-IDF does not ship it yet.
+came out on 2026-11-16; ESP-IDF does not ship it yet. MsgPack and its three
+helper libraries are gone too (`Utilities/Pack.h`).
 
 The rest of this document predates the move; where it says ESP-IDF 4.4 or
 Arduino-ESP32 2.0.17, that was the platform until then.

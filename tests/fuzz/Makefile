@@ -5,11 +5,10 @@ DEPS  := ../host/.deps
 BUILD := .build
 CXX   := clang++
 
-DEFS := -DHAS_RNS -DRNS_USE_FS -DRNS_PERSIST_PATHS -DMSGPACK_USE_BOOST=OFF -DFIREWALL_MODE
+DEFS := -DHAS_RNS -DRNS_USE_FS -DRNS_PERSIST_PATHS -DFIREWALL_MODE
 CRYPTO_CFLAGS ?= $(shell pkg-config --cflags libsodium tfpsacrypto)
 CRYPTO_LIBS   ?= $(shell pkg-config --libs libsodium tfpsacrypto)
-INC  := -I$(ROOT)/lib/microReticulum/src -I$(DEPS)/ArduinoJson/src \
-        -I$(DEPS)/MsgPack -I$(DEPS)/ArxContainer -I$(DEPS)/ArxTypeTraits -I$(DEPS)/DebugLog -I../host $(CRYPTO_CFLAGS)
+INC  := -I$(ROOT)/lib/microReticulum/src -I$(DEPS)/ArduinoJson/src -I../host $(CRYPTO_CFLAGS)
 SAN  := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 BASE := -std=gnu++17 -O1 -g $(SAN) $(DEFS) $(INC) -MMD -MP
 
@@ -28,6 +27,10 @@ $(BUILD)/rns/%.o: $(ROOT)/lib/microReticulum/src/%.cpp
 $(BUILD)/fuzz_lxmf: fuzz_lxmf.cpp
 	@mkdir -p $(BUILD)
 	$(CXX) $(BASE) -fsanitize=fuzzer -Wall -Wextra $< -o $@
+
+$(BUILD)/fuzz_pack: fuzz_pack.cpp $(RNS_OBJ)
+	@mkdir -p $(BUILD)
+	$(CXX) $(BASE) -fsanitize=fuzzer -Wall -Wextra -Wno-unused-parameter $< $(RNS_OBJ) $(CRYPTO_LIBS) -o $@
 
 $(BUILD)/fuzz_%: fuzz_%.cpp $(RNS_OBJ)
 	@mkdir -p $(BUILD)

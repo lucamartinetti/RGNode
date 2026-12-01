@@ -22,7 +22,7 @@ rm -rf "$here/.crash"
 mkdir -p "$here/.crash"
 
 status=0
-for target in inbound lxmf; do
+for target in inbound lxmf pack; do
     corpus="$here/.corpus/$target"
     log="$here/.crash/$target.log"
     rm -rf "$corpus"

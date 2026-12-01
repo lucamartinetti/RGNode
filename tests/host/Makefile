@@ -5,13 +5,12 @@ DEPS  := .deps
 BUILD := .build
 CXX   ?= c++
 
-DEFS := -DHAS_RNS -DRNS_USE_FS -DRNS_PERSIST_PATHS -DMSGPACK_USE_BOOST=OFF -DFIREWALL_MODE
+DEFS := -DHAS_RNS -DRNS_USE_FS -DRNS_PERSIST_PATHS -DFIREWALL_MODE
 # The cryptographic libraries (lib/microReticulum/src/Cryptography/Backend.h):
 # libsodium and TF-PSA-Crypto (mbedTLS 4), from pkg-config unless given.
 CRYPTO_CFLAGS ?= $(shell pkg-config --cflags libsodium tfpsacrypto)
 CRYPTO_LIBS   ?= $(shell pkg-config --libs libsodium tfpsacrypto)
-INC  := -I$(ROOT)/lib/microReticulum/src -I$(DEPS)/ArduinoJson/src \
-        -I$(DEPS)/MsgPack -I$(DEPS)/ArxContainer -I$(DEPS)/ArxTypeTraits -I$(DEPS)/DebugLog -I. $(CRYPTO_CFLAGS)
+INC  := -I$(ROOT)/lib/microReticulum/src -I$(DEPS)/ArduinoJson/src -I. $(CRYPTO_CFLAGS)
 SAN  := -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 BASE := -std=gnu++17 -O1 -g $(SAN) $(DEFS) $(INC) -MMD -MP
 

@@ -112,7 +112,8 @@ int main(int argc, char** argv) {
     {
         // A small-order peer key gives an all-zero secret: refused, as OpenSSL does.
         bool threw = false;
-        try { X25519PrivateKey::generate()->exchange(Bytes(32)); } catch (std::exception&) { threw = true; }
+        uint8_t zero[32] = {0};   // the point 0, of small order
+        try { X25519PrivateKey::generate()->exchange(Bytes(zero, sizeof(zero))); } catch (std::exception&) { threw = true; }
         CHECK(threw, "an all-zero shared secret is refused");
     }
 
