@@ -277,7 +277,7 @@ inline void telemetry_init() {
     } else {
         // As the interface discovery announce names a node without a name.
         const char* hex = (rtc_node_hash_magic == NODE_HASH_RTC_MAGIC && rtc_node_hash_hex[0] != '\0') ? rtc_node_hash_hex : "";
-        snprintf(name_buf, sizeof(name_buf), "RTNode-%.8s", hex[0] ? hex : "unknown");
+        snprintf(name_buf, sizeof(name_buf), "rttNode-%.8s", hex[0] ? hex : "unknown");
         settings.name = name_buf;
     }
     settings.announce_interval_s = (uint32_t)firewall_state.telemetry_announce_hours * 60UL * 60UL;

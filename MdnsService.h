@@ -1,9 +1,9 @@
-// MdnsService.h — mDNS / zeroconf service for RTNode
+// MdnsService.h — mDNS / zeroconf service for rttNode
 //
 // Publishes the node's STA hostname and a `_reticulum._tcp` service so peers
 // on the same LAN can discover the local TCP server without a static IP or
 // router DHCP reservation.  In config-portal AP mode publishes a fixed name
-// (`rtnode.local`) so the captive portal can be reached by name.
+// (`rttnode.local`) so the captive portal can be reached by name.
 //
 // Header-only; safe to include from multiple translation units thanks to the
 // `inline` linkage and a single static state variable per build.
@@ -36,7 +36,7 @@ inline void normalize_hostname(const char* in, char* out, size_t out_size) {
 }
 
 // Resolve the effective mDNS hostname: honor `custom` if non-empty, otherwise
-// fall back to `rtnode<XXXX>` where XXXX = `default_suffix` (typically the
+// fall back to `rttnode<XXXX>` where XXXX = `default_suffix` (typically the
 // last 4 hex chars of the device MAC).  Output is normalized.
 inline void resolve_hostname(const char* custom, const char* default_suffix,
                              char* out, size_t out_size) {
@@ -44,7 +44,7 @@ inline void resolve_hostname(const char* custom, const char* default_suffix,
         normalize_hostname(custom, out, out_size);
     } else {
         char fallback[16];
-        snprintf(fallback, sizeof(fallback), "rtnode%s",
+        snprintf(fallback, sizeof(fallback), "rttnode%s",
                  default_suffix != nullptr ? default_suffix : "");
         normalize_hostname(fallback, out, out_size);
     }
@@ -74,7 +74,7 @@ inline bool start_sta(const char* hostname, uint16_t tcp_port) {
     }
     if (tcp_port != 0) {
         MDNS.addService("reticulum", "tcp", tcp_port);
-        MDNS.addServiceTxt("reticulum", "tcp", "kind", "rtnode-heltec");
+        MDNS.addServiceTxt("reticulum", "tcp", "kind", "rttnode-heltec");
     }
     running = true;
     char msg[96];

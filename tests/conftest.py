@@ -101,7 +101,7 @@ def pytest_addoption(parser):
     )
     parser.addoption(
         "--tx-payload",
-        default="RTNode-test",
+        default="rttNode-test",
         help="ASCII payload sent by the RNode in RX-path tests",
     )
     # ── LoRa channel parameters ────────────────────────────────────────────────
@@ -240,7 +240,7 @@ def rtnode(rtnode_port, baud) -> KissSerial:
     Open a connection to the RTNode for the whole test session.
 
     Resets the device via DTR/RTS at session start so the startup log
-    (including ``[RTNode] LoRa: freq=... bw=... sf=... cr=... txp=...``)
+    (including ``[rttNode] LoRa: freq=... bw=... sf=... cr=... txp=...``)
     is always captured.  This makes ``test_channel_config`` reliable rather
     than dependent on the device having been rebooted externally.
     """

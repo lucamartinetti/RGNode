@@ -160,7 +160,7 @@ class TestRTNodeAlive:
         """
         Verify that the RTNode's active channel matches the test parameters.
 
-        The updated firmware emits ``[RTNode] LoRa: freq=... bw=... sf=...
+        The updated firmware emits ``[rttNode] LoRa: freq=... bw=... sf=...
         cr=... txp=...`` immediately after loading its EEPROM config.  If
         this line is present in the RTNode's recent log (i.e. the device
         booted while the test session was running), we parse it and compare
@@ -173,24 +173,24 @@ class TestRTNodeAlive:
         # Look for the startup channel log in recently received lines
         lora_line: str | None = None
         for line, _ts in rtnode.log_lines:
-            if "[RTNode] LoRa:" in line:
+            if "[rttNode] LoRa:" in line:
                 lora_line = line
                 break
 
         if lora_line is None:
             # Also wait a short time in case we just connected mid-boot
-            lora_line = rtnode.wait_for_log_line("[RTNode] LoRa:", timeout=3.0)
+            lora_line = rtnode.wait_for_log_line("[rttNode] LoRa:", timeout=3.0)
 
         if lora_line is None:
             pytest.skip(
-                "RTNode did not emit '[RTNode] LoRa:' during this session.\n"
+                "RTNode did not emit '[rttNode] LoRa:' during this session.\n"
                 "  The device booted before the test run started.\n"
                 "  To verify channel: reset the RTNode, then re-run the tests."
             )
 
         print(f"\n  RTNode startup channel line: {lora_line.strip()!r}")
 
-        # Parse: [RTNode] LoRa: freq=869525000 bw=250000 sf=8 cr=5 txp=14
+        # Parse: [rttNode] LoRa: freq=869525000 bw=250000 sf=8 cr=5 txp=14
         import re
         m = re.search(
             r"freq=(\d+)\s+bw=(\d+)\s+sf=(\d+)\s+cr=(\d+)\s+txp=(\d+)",
@@ -283,7 +283,7 @@ class TestLoRaReceive:
             f"  Channel: {channel_config}\n"
             "  Check:\n"
             "    1. --lora-freq/bw/sf/cr match the RTNode's EEPROM config\n"
-            "       (see test_channel_config or '[RTNode] LoRa:' in startup log)\n"
+            "       (see test_channel_config or '[rttNode] LoRa:' in startup log)\n"
             "    2. Antennas are attached to both devices\n"
             "    3. Devices are within LoRa range\n"
             "    4. Firmware has the [LoRa] RX log (rebuild + reflash if not)"
