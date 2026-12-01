@@ -5,7 +5,7 @@
 #
 # The source tree is this checkout unless another is given (run.sh --before
 # gives an older one). The libraries the firmware build fetched are used, so
-# `pio run -e rtnode_heltec_v4` has to have run once in this checkout.
+# `pio run -e rttnode_heltec_v4` has to have run once in this checkout.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -17,9 +17,9 @@ if [ $# -gt 0 ] && [ -d "$1" ]; then
     tree=$(cd "$1" && pwd)
     shift
 fi
-deps=$checkout/.pio/libdeps/rtnode_heltec_v4
+deps=$checkout/.pio/libdeps/rttnode_heltec_v4
 if [ ! -d "$deps/ArduinoJson" ]; then
-    echo "build.sh: $deps/ArduinoJson is missing; run 'pio run -e rtnode_heltec_v4' once" >&2
+    echo "build.sh: $deps/ArduinoJson is missing; run 'pio run -e rttnode_heltec_v4' once" >&2
     exit 1
 fi
 # The tree's cryptography: PSA and libsodium (Cryptography/Backend.h), or,

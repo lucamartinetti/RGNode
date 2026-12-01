@@ -1144,7 +1144,7 @@ void setup() {
       firewall_load_config();
 
 #ifdef RTNODE_BENCH
-      // Bench build only (env rtnode_heltec_v4_bench): run the load harness
+      // Bench build only (env rttnode_heltec_v4_bench): run the load harness
       // without touching saved settings. These change firewall_state in RAM;
       // nothing on this boot path writes it back, so reflashing a release
       // build restores the stored configuration unchanged.
@@ -1189,7 +1189,7 @@ void setup() {
                     firewall_state.backbones[0].host, (unsigned)firewall_state.backbones[0].port);
 #endif
 #ifdef RTNODE_BENCH_ADVERT
-      // Advert test build (env rtnode_heltec_v4_bench_advert,
+      // Advert test build (env rttnode_heltec_v4_bench_advert,
       // tests/bench_advert_ifac.py): IFAC and advertising on with throwaway
       // credentials. publish_ifac stays as saved unless RTNODE_BENCH_PUBLISH_IFAC.
       firewall_state.ifac_enabled = true;

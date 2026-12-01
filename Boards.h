@@ -418,7 +418,7 @@
       #define OCP_TUNED 0x18
 
       #if defined(HELTEC_V4_R8)
-        // V4 R8 (ESP32-S3R8, 8 MB octal PSRAM; build rtnode_heltec_v4_r8):
+        // V4 R8 (ESP32-S3R8, 8 MB octal PSRAM; build rttnode_heltec_v4_r8):
         // the octal PSRAM takes GPIO33-37, so Heltec moved Vext to GPIO40 and
         // the LED to GPIO46, and dropped the battery divider's control pin.
         // This build picks those only once its octal PSRAM is running: on a

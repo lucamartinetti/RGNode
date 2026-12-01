@@ -62,14 +62,14 @@ The Heltec V4 has two board revisions that use different front-end modules. The 
 | V4.2 | GC1109 | CSD + CPS (CTX driven by DIO2) | CSD low |
 | V4.3 | KCT8103L | CSD + CTX (CPS driven by DIO2) | CSD + CTX low |
 
-A single `rtnode_heltec_v4` binary runs correctly on both revisions.
+A single `rttnode_heltec_v4` binary runs correctly on both revisions.
 
 #### V4 R8 (8 MB PSRAM)
 
 Heltec also makes the V4 with an **ESP32-S3R8** (8 MB *octal* PSRAM). Its PSRAM
 needs a different driver, and it takes GPIO33–37, so Heltec moved the OLED power
 switch (Vext) to GPIO40 and the LED to GPIO46 and dropped the battery divider's
-control pin. The **`rtnode_heltec_v4_r8`** build has both. So far it has run on
+control pin. The **`rttnode_heltec_v4_r8`** build has both. So far it has run on
 one R8 (October 2026), where WiFi, the setup portal, Bluetooth, the firewall and
 LAN contract tests, and LoRa round trips to a second RTNode all passed
 (`CONTRACT_TESTS.md`). Its range has not been measured.
@@ -124,7 +124,7 @@ python flash.py --board v4
 python flash.py --board v4-r8   # V4 with 8 MB PSRAM (chosen automatically on an R8)
 
 # Or flash a local binary
-python flash.py --file rtnode_heltec_v4.bin
+python flash.py --file rttnode_heltec_v4.bin
 ```
 
 By default, `flash.py` uses the bundled `Release/esptool/esptool.py` for reproducible flashing and labels fetched GitHub firmware as **Beta**. Only use `--use-system-esptool` if you explicitly want to override that with a host-installed esptool.
@@ -142,33 +142,33 @@ git clone https://github.com/jrl290/RTNode-HeltecV4.git
 cd RTNode-HeltecV4
 
 # Build for V4
-pio run -e rtnode_heltec_v4
+pio run -e rttnode_heltec_v4
 
 # Build for V3
-pio run -e rtnode_heltec_v3
+pio run -e rttnode_heltec_v3
 
 # Build for V4 R8 (8 MB octal PSRAM)
-pio run -e rtnode_heltec_v4_r8
+pio run -e rttnode_heltec_v4_r8
 
 # Flash (via PlatformIO)
-pio run -e rtnode_heltec_v4 -t upload
+pio run -e rttnode_heltec_v4 -t upload
 
 # Or create a merged binary and flash with the utility
 python flash.py --merge-only    # creates merged firmware bin
 python flash.py                 # flash it (auto-detects board)
 
 # Monitor serial output (optional)
-pio device monitor -e rtnode_heltec_v4
+pio device monitor -e rttnode_heltec_v4
 ```
 
 ### Option D: Manual esptool Flash
 
-If you have the merged binary (`rtnode_heltec_v4.bin`), you can flash it with a single esptool command:
+If you have the merged binary (`rttnode_heltec_v4.bin`), you can flash it with a single esptool command:
 
 ```bash
 esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 \
   write_flash -z --flash_mode qio --flash_freq 80m --flash_size 16MB \
-  0x0 rtnode_heltec_v4.bin
+  0x0 rttnode_heltec_v4.bin
 ```
 
 Replace `/dev/ttyACM0` with your serial port (`/dev/cu.usbmodem*` on macOS, `COM3` on Windows).
@@ -465,11 +465,11 @@ Set the transport node's **Local TCP Server** to **Enabled** (port 4242).
 | `flash.py` | Python CLI flash utility — list serial ports, download from GitHub, merge & flash firmware |
 | `docs/index.html` | Browser-based web flasher — auto-detects board, two-step Detect + Flash UI, no Python required |
 | `Boards.h` | Board variant definitions for V3 and V4 |
-| `platformio.ini` | Build targets: `rtnode_heltec_v3`, `rtnode_heltec_v4`, and `rtnode_heltec_v4-local` |
+| `platformio.ini` | Build targets: `rttnode_heltec_v3`, `rttnode_heltec_v4`, and `rttnode_heltec_v4-local` |
 
 ### Library Patches
 
-The firmware depends on [microReticulum](https://github.com/attermann/microReticulum) `0.2.4`, automatically fetched by PlatformIO on first build. After the first build, the library sources under `.pio/libdeps/rtnode_heltec_v4/microReticulum/src/` need the patches described in "Routing & Memory Customizations" above. Key files modified:
+The firmware depends on [microReticulum](https://github.com/attermann/microReticulum) `0.2.4`, automatically fetched by PlatformIO on first build. After the first build, the library sources under `.pio/libdeps/rttnode_heltec_v4/microReticulum/src/` need the patches described in "Routing & Memory Customizations" above. Key files modified:
 
 | File | Changes |
 |------|---------|
@@ -493,7 +493,7 @@ main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
 | `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |
 | `tests/qemu_upgrade/run.sh` | In QEMU: a node's files, settings and identity carry over from the previous ESP32 platform to this one, and back, and between Arduino's storage libraries and the firmware's own (ESP-IDF). |
 | `tests/qemu_crypto/run.sh` | In QEMU: the stack's cryptography on the board's own libraries (ESP-IDF's PSA Crypto on the SHA and AES units, libsodium) against Reticulum's results. |
-| `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rtnode_heltec_v4_emu`) starts as far as its setup portal. |
+| `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rttnode_heltec_v4_emu`) starts as far as its setup portal. |
 | `tests/host_node/run.sh` | RTNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
 
 The `tests/bench_*.py` scripts need boards.

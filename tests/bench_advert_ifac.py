@@ -2,7 +2,7 @@
 """Does the device advertisement publish IFAC credentials only when asked?
 
 Resets a node running the advert test build (env
-rtnode_heltec_v4_bench_advert: backbones off; IFAC and advertising forced on
+rttnode_heltec_v4_bench_advert: backbones off; IFAC and advertising forced on
 in RAM with throwaway credentials), then listens on its local TCP server with
 RNS 1.5.2's own discovery handler — what any node that hears the advert runs —
 and checks whether the advert it decodes carries the IFAC network name and
@@ -69,7 +69,7 @@ def main():
     boot = time.time()
     capture = start_bench_node(args.serial, args.host, args.port, out, isolated=True)
     if not capture.wait_for("[BENCH] overrides: IFAC and advert on", boot, 5):
-        sys.exit("no advert-test mark: flash the rtnode_heltec_v4_bench_advert build")
+        sys.exit("no advert-test mark: flash the rttnode_heltec_v4_bench_advert build")
     with capture.lock:
         mark = next(text for _, text in capture.lines if "[BENCH] overrides: IFAC and advert on" in text)
     publish = re.search(r"publish_ifac=(\d)", mark).group(1) == "1"

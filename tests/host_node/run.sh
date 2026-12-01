@@ -7,7 +7,7 @@
 #
 # --before also builds the tree as it was at <commit>, for the scenarios that
 # show what a node did before the change. Needs a Python with rns 1.6.1 or
-# later (--python, default python3), and `pio run -e rtnode_heltec_v4` to
+# later (--python, default python3), and `pio run -e rttnode_heltec_v4` to
 # have fetched the firmware's libraries. Takes about a quarter of an hour.
 set -eu
 

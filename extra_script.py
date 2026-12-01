@@ -4,7 +4,7 @@ import shutil
 
 Import("env")
 
-env.Replace(PROGNAME="rtnode_%s" % env.GetProjectOption("custom_variant"))
+env.Replace(PROGNAME="rttnode_%s" % env.GetProjectOption("custom_variant"))
 print("PROGNAME:", env.subst("$PROGNAME"))
 
 #

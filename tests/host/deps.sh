@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fetches the libraries the firmware's Reticulum stack builds against, at
 # pinned commits, into tests/host/.deps (gitignored). The versions match what
-# platformio.ini resolves for the rtnode_heltec_* builds. The cryptographic
+# platformio.ini resolves for the rttnode_heltec_* builds. The cryptographic
 # libraries come from the system (libsodium, mbedtls 4.x; see Makefile).
 set -eu
 

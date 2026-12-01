@@ -81,7 +81,7 @@ APP_ADDR        = 0x10000
 # and merged binary name.
 
 # Single archive name released on GitHub — contains every board/flash-size variant.
-FIRMWARE_ARCHIVE   = "rtnode_firmware.zip"
+FIRMWARE_ARCHIVE   = "rttnode_firmware.zip"
 # Conservative default when flash size can't be detected: 8MB firmware runs on
 # any device (8MB or larger); a 16MB image on an 8MB device crashes at boot.
 DEFAULT_FLASH_SIZE = "8MB"
@@ -99,10 +99,10 @@ BOARD_PROFILES = {
         "flash_mode": "dio",
         "flash_variants": {
             "16MB": {
-                "pio_env":      "rtnode_heltec_v4",
-                "build_dir":    ".pio/build/rtnode_heltec_v4",
-                "firmware_bin": "rtnode_heltec_v4.bin",
-                "merged_bin":   "rtnode_heltec_v4_merged.bin",
+                "pio_env":      "rttnode_heltec_v4",
+                "build_dir":    ".pio/build/rttnode_heltec_v4",
+                "firmware_bin": "rttnode_heltec_v4.bin",
+                "merged_bin":   "rttnode_heltec_v4_merged.bin",
             },
         },
     },
@@ -116,10 +116,10 @@ BOARD_PROFILES = {
         "flash_mode": "dio",
         "flash_variants": {
             "16MB": {
-                "pio_env":      "rtnode_heltec_v4_r8",
-                "build_dir":    ".pio/build/rtnode_heltec_v4_r8",
-                "firmware_bin": "rtnode_heltec_v4_r8.bin",
-                "merged_bin":   "rtnode_heltec_v4_r8_merged.bin",
+                "pio_env":      "rttnode_heltec_v4_r8",
+                "build_dir":    ".pio/build/rttnode_heltec_v4_r8",
+                "firmware_bin": "rttnode_heltec_v4_r8.bin",
+                "merged_bin":   "rttnode_heltec_v4_r8_merged.bin",
             },
         },
     },
@@ -130,10 +130,10 @@ BOARD_PROFILES = {
         "flash_mode": "dio",
         "flash_variants": {
             "8MB": {
-                "pio_env":      "rtnode_heltec_v3",
-                "build_dir":    ".pio/build/rtnode_heltec_v3",
-                "firmware_bin": "rtnode_heltec_v3.bin",
-                "merged_bin":   "rtnode_heltec_v3_merged.bin",
+                "pio_env":      "rttnode_heltec_v3",
+                "build_dir":    ".pio/build/rttnode_heltec_v3",
+                "firmware_bin": "rttnode_heltec_v3.bin",
+                "merged_bin":   "rttnode_heltec_v3_merged.bin",
             },
         },
     },
@@ -686,7 +686,7 @@ def _fetch_release_info(tag=None):
 def fetch_firmware(board_key, flash_size, release_tag=None):
     """Fetch firmware from the GitHub release archive, using cache when possible.
 
-    Downloads ``rtnode_firmware.zip`` once and extracts the correct binary for
+    Downloads ``rttnode_firmware.zip`` once and extracts the correct binary for
     the given board/flash-size combination.  Falls back gracefully to the old
     per-board binary if the archive is not present in the release (backward compat).
 
