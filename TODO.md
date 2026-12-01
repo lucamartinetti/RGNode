@@ -89,7 +89,7 @@ then belong on the bench list at the end.
   `issue.txt`, `platformio.ini.bak`, `rnodethv3_firmware.bin`, the root
   `rtnode_firmware.zip` (gitignored, yet tracked).
 - [x] **14. `-Wno-format` off;** fix what it hides in first-party code.
-- [ ] **15. Heltec builds without the RNode console, SD and SPIFFS**, which
+- [x] **15. Heltec builds without the RNode console, SD and SPIFFS**, which
   they link but cannot reach.
 
 ## P4: off Arduino (PLATFORM.md, section 3)

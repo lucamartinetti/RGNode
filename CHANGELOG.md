@@ -198,6 +198,9 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Removed
 
+- RNode's console (a web page with the RNode manual, served from SPIFFS)
+  from the RTNode builds: nothing in them can open it, yet it was compiled
+  and linked. The V4 image is 28 KB smaller.
 - Development leftovers tracked at the top of the tree: serial logs
   (`crash.log`, `log.log`, `nohup.out`), a scratch note (`issue.txt`), an old
   `platformio.ini.bak`, and two binaries the `.gitignore` already lists

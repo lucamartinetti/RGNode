@@ -982,4 +982,13 @@
     #define NP_M 0.15
   #endif
 
+  // RTNode never opens RNode's console (a web page with the RNode manual,
+  // from SPIFFS and an SD card): the long press that opens it is RNode's
+  // button mapping, and the quick-reset start is skipped on boards with a
+  // button. Without this it was compiled and linked all the same.
+  #ifdef FIREWALL_MODE
+    #undef HAS_CONSOLE
+    #define HAS_CONSOLE false
+  #endif
+
 #endif
