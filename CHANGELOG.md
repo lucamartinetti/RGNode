@@ -1,10 +1,27 @@
 # Changelog
 
-This fork split from RTNode ([jrl290/RTNode-HeltecV4](https://github.com/jrl290/RTNode-HeltecV4))
-at 82ae046, its v1.0.54, and is maintained separately from here on. Changes
-are listed newest first; the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+rttNode is a derivative of RTNode ([jrl290/RTNode-HeltecV4](https://github.com/jrl290/RTNode-HeltecV4)),
+itself a derivative of the RNode firmware. It split from RTNode at 82ae046,
+RTNode's v1.0.54, and is maintained separately from here on; everything below
+is a change made after that split. Changes are listed newest first; the format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.0 (not yet released)
+
+### Changed (name and version)
+
+- Renamed to rttNode, so that it is not taken for RTNode: the setup WiFi
+  (`rttNode-Setup`), the setup page, the screen, the node's advertised name
+  (`rttNode-…`), its mDNS name (`rttnode<XXXX>.local` when none is set), the
+  log prefix (`[rttNode]`), the build environments (`rttnode_heltec_v4`, …)
+  and with them the release files. `flash.py` fetches rttNode's releases,
+  where it fetched RTNode's.
+- Version 2.0.0, following RTNode 1.0.54, so that versions keep rising for
+  nodes that ran RTNode.
+- Unchanged, so that a node updated from RTNode keeps its settings, address
+  and history: the NVS namespace `rtnode`, the "RT" settings marker, the seed
+  of the Bluetooth address, the telemetry metric names (`rtnode_*`) and the
+  collector, `tools/rtnode_telemetry.py`. `tests/kept_names.sh` checks them.
 
 ### Added
 
