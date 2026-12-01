@@ -214,7 +214,7 @@ static void reticulum_announce_reads_back() {
     check(find_announce_ext(ANNOUNCE_APP_DATA, ANNOUNCE_APP_LENGTH, stamp, link_cost), "the announce's app data ends in an extension");
     check(stamp == ANNOUNCE_APP_DATA + ANNOUNCE_APP_LENGTH - ANNOUNCE_EXT_LENGTH + 2, "its stamp follows the marker and the flags");
     check(link_cost == ANNOUNCE_LINK_COST, "its link cost is the one Reticulum announced");
-    check(ANNOUNCE_APP_LENGTH - ANNOUNCE_EXT_LENGTH == 6 && memcmp(ANNOUNCE_APP_DATA, "RTNode", 6) == 0, "the app's own data comes before it");
+    check(ANNOUNCE_APP_LENGTH - ANNOUNCE_EXT_LENGTH == 6 && memcmp(ANNOUNCE_APP_DATA, "RGNode", 6) == 0, "the app's own data comes before it");
 
     uint8_t material[DESTINATION_MATERIAL_LENGTH];
     destination_material(material, ANNOUNCE_DESTINATION, ANNOUNCE_PUBLIC_KEY, ANNOUNCE_NAME_HASH);

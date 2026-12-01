@@ -22,7 +22,8 @@
 #if defined(ESP32)
     #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 
-static const char* STAMP_STORE_NVS_NS = "rtnode";
+// "rgnode"; a node updated from RTNode had it under "rtnode" (FromRTNode.h moves it).
+static const char* STAMP_STORE_NVS_NS = "rgnode";
 
 // One key per destination: "ns" and the first 12 hex digits of its hash
 // (an NVS key holds 15 characters).

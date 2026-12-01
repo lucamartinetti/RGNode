@@ -13,10 +13,10 @@
 // (the WAN side) and the local TCP server (the LAN side). Nothing in the
 // firewall changes.
 //
-// Header-only, like MdnsService.h. Without RTNODE_ETH_USB (every board but
+// Header-only, like MdnsService.h. Without RGNODE_ETH_USB (every board but
 // the V4s) the queries below say "no cable", so call sites need no #if.
 //
-// Bench builds (RTNODE_BENCH) also send that log to TCP port 4243, for a
+// Bench builds (RGNODE_BENCH) also send that log to TCP port 4243, for a
 // bench with no serial adapter on UART0 (netlog below).
 
 #pragma once
@@ -24,9 +24,9 @@
 #include <Arduino.h>
 #include <stdarg.h>
 
-#ifdef RTNODE_ETH_USB
+#ifdef RGNODE_ETH_USB
 #include "EthernetUsbDriver.h"
-#ifdef RTNODE_BENCH
+#ifdef RGNODE_BENCH
 #include <WiFi.h>
 #include <fcntl.h>
 #include "esp_heap_caps.h"
@@ -42,7 +42,7 @@
 
 namespace ethernet_usb {
 
-#ifdef RTNODE_ETH_USB
+#ifdef RGNODE_ETH_USB
 
 struct State {
     bool host = false;           // the port became the adapter's host this boot
@@ -60,7 +60,7 @@ inline bool running() { return state().host; }
 // The cable is up with an address from DHCP.
 inline bool has_address() { return state().host && eth_usb_ipv4() != 0; }
 
-#ifdef RTNODE_BENCH
+#ifdef RGNODE_BENCH
 // Bench builds only: the mirrored log also goes to TCP port 4243, one client
 // at a time (the newest), as "<seconds since boot> <line>". The last 16 KB
 // wait in PSRAM, so a client that connects late gets what came before. A
@@ -238,12 +238,12 @@ inline void pump() {
 // so the log can't hold up loop().
 inline void uart_line(const char* text, size_t len) {
     if (state().host) eth_usb_uart_line(text, len);
-#ifdef RTNODE_BENCH
+#ifdef RGNODE_BENCH
     netlog::put(text, len);
 #endif
 }
 
-// RTNode's own log lines (on_log()), mirrored to UART0 while USB serial is
+// RGNode's own log lines (on_log()), mirrored to UART0 while USB serial is
 // gone.
 inline void mirror_log(const String& line) { uart_line(line.c_str(), line.length()); }
 
@@ -301,7 +301,7 @@ inline void begin(bool enabled, const char* hostname) {
 // Every loop(): the library's log lines into the log, a few at a time and
 // only as fast as UART0 takes them, and the wired address coming and going.
 inline void loop() {
-#ifdef RTNODE_BENCH
+#ifdef RGNODE_BENCH
     netlog::pump();
 #endif
     State& s = state();
@@ -332,7 +332,7 @@ inline void loop() {
 
 inline void get_info(eth_usb_info* out) { eth_usb_get_info(out); }
 
-#else  // !RTNODE_ETH_USB
+#else  // !RGNODE_ETH_USB
 
 inline bool running() { return false; }
 inline bool has_address() { return false; }

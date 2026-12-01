@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Noninteractive RNS proof probe for RTNode TCP <-> RNode LoRa tests."""
+"""Noninteractive RNS proof probe for RGNode TCP <-> RNode LoRa tests."""
 
 import argparse
 import os
@@ -10,7 +10,7 @@ from pathlib import Path
 import RNS
 
 
-APP_NAME = "rtnode_probe"
+APP_NAME = "rgnode_probe"
 ASPECT = "proof"
 
 
@@ -28,7 +28,7 @@ def write_config(config_dir, side, args):
 
     if side == "tcp":
         lines += [
-            "  [[RTNode TCP]]",
+            "  [[RGNode TCP]]",
             "    type = TCPClientInterface",
             "    enabled = yes",
             f"    target_host = {args.tcp_host}",

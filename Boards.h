@@ -418,7 +418,7 @@
       #define OCP_TUNED 0x18
 
       #if defined(HELTEC_V4_R8)
-        // V4 R8 (ESP32-S3R8, 8 MB octal PSRAM; build rtnode_heltec_v4_r8):
+        // V4 R8 (ESP32-S3R8, 8 MB octal PSRAM; build rgnode_heltec_v4_r8):
         // the octal PSRAM takes GPIO33-37, so Heltec moved Vext to GPIO40 and
         // the LED to GPIO46, and dropped the battery divider's control pin.
         // This build picks those only once its octal PSRAM is running: on a
@@ -982,7 +982,7 @@
     #define NP_M 0.15
   #endif
 
-  // RTNode never opens RNode's console (a web page with the RNode manual,
+  // RGNode never opens RNode's console (a web page with the RNode manual,
   // from SPIFFS and an SD card): the long press that opens it is RNode's
   // button mapping, and the quick-reset start is skipped on boards with a
   // button. Without this it was compiled and linked all the same.

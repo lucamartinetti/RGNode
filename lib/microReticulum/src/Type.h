@@ -118,7 +118,7 @@ namespace RNS { namespace Type {
 		// CBA TEST
 		//static const uint16_t PERSIST_INTERVAL = 60*60;
 		//static const uint16_t PERSIST_INTERVAL = 60;
-		// RTNode runs for months, and every save to flash stalls both cores
+		// RGNode runs for months, and every save to flash stalls both cores
 		// (0.3-1.2 s on the V4, once a minute until 2026-09-28). Paths, known
 		// identities and the packet hashlist are saved an hour after start and
 		// then daily; a power cut costs at most a day of learning, rebuilt from

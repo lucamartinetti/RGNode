@@ -81,7 +81,8 @@ inline void telemetry_note_lora_airtime(float milliseconds) {
 }
 
 #if defined(ESP32)
-static const char* TELEMETRY_NVS_NS    = "rtnode";
+// "rgnode"; a node updated from RTNode had it under "rtnode" (FromRTNode.h moves it).
+static const char* TELEMETRY_NVS_NS    = "rgnode";
 static const char* TELEMETRY_NVS_BOOTS = "tlm_boots";
 
 // telemetry::Floors in NVS (TelemetryResponder.h): per slot, the requester's
@@ -277,7 +278,7 @@ inline void telemetry_init() {
     } else {
         // As the interface discovery announce names a node without a name.
         const char* hex = (rtc_node_hash_magic == NODE_HASH_RTC_MAGIC && rtc_node_hash_hex[0] != '\0') ? rtc_node_hash_hex : "";
-        snprintf(name_buf, sizeof(name_buf), "RTNode-%.8s", hex[0] ? hex : "unknown");
+        snprintf(name_buf, sizeof(name_buf), "RGNode-%.8s", hex[0] ? hex : "unknown");
         settings.name = name_buf;
     }
     settings.announce_interval_s = (uint32_t)firewall_state.telemetry_announce_hours * 60UL * 60UL;

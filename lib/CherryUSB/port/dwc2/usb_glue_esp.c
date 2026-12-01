@@ -3,7 +3,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  *
- * Changed for RTNode, 2026: RTNODE.md at the library's root lists the changes.
+ * Changed for RTNode, then for RGNode, 2026: RTNODE.md at the library's root
+ * lists the changes.
  */
 /*
  * RTNode: host-only, ESP32-S3 only, cut down from CherryUSB

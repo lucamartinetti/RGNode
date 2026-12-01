@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds RTNode's transport and telemetry responder for the host and runs
+# Builds RGNode's transport and telemetry responder for the host and runs
 # the telemetry scenarios against Python LXMF (telemetry_interop.py;
 # CONTRACT_TESTS.md, "Telemetry over LXMF, on a host").
 #
 #   run_telemetry.sh [telemetry_interop.py options]
 #
 # Needs a Python with rns 1.6.1 and lxmf 1.3.1 or later (--python, default
-# python3), and `pio run -e rtnode_heltec_v4` to have fetched the firmware's
+# python3), and `pio run -e rgnode_heltec_v4` to have fetched the firmware's
 # libraries. Takes about ten minutes, most of it waiting for paths to go
 # stale.
 set -eu

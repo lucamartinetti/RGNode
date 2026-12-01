@@ -1,4 +1,4 @@
-# RTNode Contract Tests
+# RGNode Contract Tests
 
 Read with [CORE_PRINCIPLES.md](CORE_PRINCIPLES.md) (the firewall rules),
 [FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md) and
@@ -6,7 +6,7 @@ Read with [CORE_PRINCIPLES.md](CORE_PRINCIPLES.md) (the firewall rules),
 covers whether the node does what the apps on either side of it rely on:
 
 - **The LAN routes freely.** Announces, path discovery, links and resources
-  pass between every pair of LAN media: RTNode's local TCP server, Bluetooth
+  pass between every pair of LAN media: RGNode's local TCP server, Bluetooth
   (Prns native; Columba's protocol is covered by `tests/bench_ble_columba.py`)
   and LoRa.
 - **The WAN firewall holds.** WAN packets without a whitelisted address die
@@ -28,9 +28,9 @@ only way to find the silent one is a path request that the agent answers.
 
 | Piece | What | Notes |
 |---|---|---|
-| Node | V4.2, `rtnode_heltec_v4_bench` | backbones off, local TCP server on 4242, TX power 2 dBm; Bluetooth on (the default). For the WAN suite, build with `PLATFORMIO_BUILD_FLAGS="'-DRTNODE_BENCH_WAN_HOST=\"<Mac IP>\"' -DRTNODE_BENCH_WAN_PORT=4290"` |
+| Node | V4.2, `rgnode_heltec_v4_bench` | backbones off, local TCP server on 4242, TX power 2 dBm; Bluetooth on (the default). For the WAN suite, build with `PLATFORMIO_BUILD_FLAGS="'-DRGNODE_BENCH_WAN_HOST=\"<Mac IP>\"' -DRGNODE_BENCH_WAN_PORT=4290"` |
 | Node log | host-timestamped serial log (`<time> <line>` per line) | `--node-log`; the WAN flood and the soak read the node's own `[RES]`, `[STALL]`, table and whitelist reports from it |
-| TCP | agents on RTNode's local TCP server | `tcp`, `tcp2`, … (a trailing digit starts another agent on the same medium) |
+| TCP | agents on RGNode's local TCP server | `tcp`, `tcp2`, … (a trailing digit starts another agent on the same medium) |
 | Bluetooth | prnsd 0.3.7 on the Mac, `tests/prnsd/config`; agent on its loopback port 4270 | start prnsd from Terminal: macOS gives Bluetooth only to apps it can ask |
 | LoRa | stock RNode (Heltec V3, fw 1.86) on a serial port | 914.875 MHz, SF10, 125 kHz, CR 4/5, 2 dBm |
 | WAN | stand-in backbone: `../.venv/bin/rnsd --config tests/wan-backbone` | one TCP server on 4290 (gateway mode, no ingress control) and nothing else, so no test traffic leaves the bench; the WAN agents connect to it too |
@@ -46,7 +46,7 @@ only way to find the silent one is a path request that the agent answers.
 `bench_lora_neighbour.py` plays two LoRa devices in range of each other with
 the one RNode: first as a Reticulum endpoint that announces, then raw over
 KISS, sending what its neighbour would (a packet, a link request, a packet on
-that link — none naming a next hop) and listening for RTNode sending any of
+that link — none naming a next hop) and listening for RGNode sending any of
 them again.
 
 Results go to `tests/bench-results/<time>-contracts-<suite>/results.json`.
@@ -110,7 +110,7 @@ airtime; the two LoRa flows keep the channel about a quarter busy.
 
 Reticulum 1.6's stamps on path requests and announces
 ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §8) are checked against
-Python Reticulum without a board. `tests/host_node/run.sh` builds RTNode's
+Python Reticulum without a board. `tests/host_node/run.sh` builds RGNode's
 transport for the host (`host_node.cpp`: `lib/microReticulum`, compiled as
 the V4 firmware compiles it, with one TCP link where a board has its radio
 and one where it has its backbone) and puts it between three Python
@@ -126,7 +126,7 @@ mode. In most scenarios it and the remote require stamps (`enforce_stamps`),
 as Reticulum 1.6.2 is to do by default.
 
 ```
-pio run -e rtnode_heltec_v4        # once: fetches the libraries the host build uses
+pio run -e rgnode_heltec_v4        # once: fetches the libraries the host build uses
 tests/host_node/run.sh --before <commit> --python <python with rns 1.6.1> --old-python <python with rns 1.5.7>
 ```
 
@@ -209,16 +209,16 @@ c++ -std=c++17 -o /tmp/test_metrics tests/native/test_metrics.cpp
 /tmp/test_metrics --table | python tests/native/metrics_table.py
 ```
 
-The first has LXMF read a reply RTNode's code wrote: it validates the
+The first has LXMF read a reply RGNode's code wrote: it validates the
 signature over it, and finds the telemetry field and the name in the
 announce. With `--sideband` Sideband's own code reads the telemetry too.
 The second checks that the firmware, the collector and TELEMETRY.md hold
 the same table of values.
 
 **The node's code and the collector** (`tests/host_node/run_telemetry.sh`).
-`host_node` is RTNode's transport with `TelemetryResponder.h` on top, as
+`host_node` is RGNode's transport with `TelemetryResponder.h` on top, as
 the firmware has it, answering with made-up values. The collector is
-`tools/rtnode_telemetry.py` on Python Reticulum and LXMF; the stranger is a
+`tools/rgnode_telemetry.py` on Python Reticulum and LXMF; the stranger is a
 second one, which the node does not list. The server requires stamps.
 
 ```
@@ -230,7 +230,7 @@ host_node B --- air --- host_node A --- server --- collector
 ```
 
 ```
-pio run -e rtnode_heltec_v4        # once: fetches the libraries the host build uses
+pio run -e rgnode_heltec_v4        # once: fetches the libraries the host build uses
 tests/host_node/run_telemetry.sh --python <python with rns 1.6.1 and lxmf 1.3.1>
 ```
 
@@ -272,7 +272,7 @@ until the collector announces again or the node restarts.
 This is the node's code and nothing a board adds: no radio, no frames, no
 NVS, no heap limits, no ESP32 doing signatures. Those are in "Open".
 
-## What is not an RTNode fault
+## What is not an RGNode fault
 
 - **prnsd does not look for unknown paths in full mode.** A transport node
   forwards a request for a destination it does not know only when it arrived

@@ -1,7 +1,7 @@
 #include "FileSystem.h"
 
 // The ESP32 builds use FileSystemEsp32.cpp; this is the other boards'.
-#if defined(HAS_RNS) && !defined(RTNODE_POSIX_FS)
+#if defined(HAS_RNS) && !defined(RGNODE_POSIX_FS)
 
 #include "FileStream.h"
 #include "FileSystemType.h"

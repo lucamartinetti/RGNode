@@ -40,6 +40,7 @@ void save_before_restart();
 // temporarily as a compatibility shim during cleanup.
 #ifdef FIREWALL_MODE
 #include "FirewallMode.h"
+#include "FromRTNode.h"
 #include "PowerGuardEsp32.h"
 #include "TcpInterface.h"
 #include "FirewallConfig.h"
@@ -409,7 +410,7 @@ static void note_reset_report_boot_reason() {
 
   if (reset_report_available() && reset_report.observed_reset_reason == 0) {
     reset_report.observed_reset_reason = reset_reason;
-    Serial.printf("[RTNode] Last automatic reset: %s, observed=%s, heap=%lu, min=%lu, max_alloc=%lu\r\n",
+    Serial.printf("[RGNode] Last automatic reset: %s, observed=%s, heap=%lu, min=%lu, max_alloc=%lu\r\n",
                   reset_cause_label(reset_report.cause),
                   reset_reason_label(reset_report.observed_reset_reason),
                   reset_report.free_heap,
@@ -520,7 +521,7 @@ void save_before_restart() {
     #if MCU_VARIANT == MCU_ESP32
       esp_task_wdt_reset();
     #endif
-    Serial.println("[RTNode] Saving paths before the restart");
+    Serial.println("[RGNode] Saving paths before the restart");
     reticulum.persist_data();
   }
 #endif
@@ -806,6 +807,18 @@ void setup() {
   // ── Firewall Mode: check if config portal is needed ──
   #ifdef FIREWALL_MODE
   {
+    // A node updated from RTNode: its NVS entries, settings marker and
+    // Bluetooth address seed under RGNode's names, before anything reads them.
+    {
+      from_rtnode::NvsStore store(config_addr(ADDR_CONF_APP_MARKER0), config_addr(ADDR_CONF_APP_MARKER1));
+      from_rtnode::Result moved = from_rtnode::run(store);
+      if (moved.from_old) {
+        Serial.printf("[RGNode] Updated from RTNode's names: %u NVS entries moved, settings marker %s, Bluetooth address kept%s\r\n",
+                      (unsigned)moved.entries, moved.marker ? "rewritten" : "not there",
+                      moved.ok ? "" : " (not all of it: the next start goes on)");
+      }
+    }
+
     // Load LoRa config from EEPROM so the portal can show current values
     eeprom_conf_load();
 
@@ -823,7 +836,7 @@ void setup() {
       // A brownout is a flat battery, not bad settings: the battery guard
       // deals with those, and the setup portal's WiFi would only drain it.
       if (power_guard_brownout_start()) {
-        Serial.println("[RTNode] Brownout restart: not counted as a boot loop");
+        Serial.println("[RGNode] Brownout restart: not counted as a boot loop");
       } else
       #endif
       if (bootloop_magic != BOOTLOOP_MAGIC) {
@@ -835,7 +848,7 @@ void setup() {
         bootloop_count++;
         // Check if we're within the time window
         if (bootloop_count >= BOOTLOOP_THRESHOLD) {
-          Serial.printf("[RTNode] BOOTLOOP DETECTED: %lu reboots — forcing config portal\r\n", bootloop_count);
+          Serial.printf("[RGNode] BOOTLOOP DETECTED: %lu reboots — forcing config portal\r\n", bootloop_count);
           bootloop_detected = true;
           // Reset counter so next reboot after config portal doesn't re-trigger
           bootloop_count = 0;
@@ -856,20 +869,20 @@ void setup() {
     // Skip flag only suppresses a button-triggered re-entry, not a genuinely
     // unconfigured device.  If there's no config saved, always show the portal.
     if (skip_config && config_requested) {
-      Serial.println("[RTNode] Skipping config portal — user requested normal boot");
+      Serial.println("[RGNode] Skipping config portal — user requested normal boot");
       config_requested = false;
     }
 
     if (need_config || config_requested || bootloop_detected) {
       if (bootloop_detected) {
-        Serial.println("[RTNode] Entering config portal due to bootloop recovery");
+        Serial.println("[RGNode] Entering config portal due to bootloop recovery");
       } else if (config_requested) {
-        Serial.println("[RTNode] Config mode requested via button hold");
+        Serial.println("[RGNode] Config mode requested via button hold");
       } else if (app_marker_missing) {
-        Serial.println("[RTNode] RTNode app marker missing — previous firmware was not RTNode or config is unclaimed");
-        Serial.println("[RTNode] Starting config portal to migrate settings into RTNode");
+        Serial.println("[RGNode] Settings marker missing — previous firmware was not RTNode or RGNode, or config is unclaimed");
+        Serial.println("[RGNode] Starting config portal to migrate settings into RGNode");
       } else {
-        Serial.println("[RTNode] No configuration found — starting config portal");
+        Serial.println("[RGNode] No configuration found — starting config portal");
       }
       config_portal_start();
       // Block here: only run the config portal until user saves and device reboots
@@ -894,7 +907,7 @@ void setup() {
             uint32_t held = millis() - wcc_btn_down_at;
             wcc_btn_down = false;
             if (held >= 700 && held <= 5000) {
-              Serial.println("[RTNode] Button press in WCC mode — powering off");
+              Serial.println("[RGNode] Button press in WCC mode — powering off");
               firewall_skip_config = FIREWALL_SKIP_MAGIC;  // Skip config on next boot
               headless_led_off();
               config_portal_stop();
@@ -911,7 +924,7 @@ void setup() {
         // counter was cleared when the portal opened, so this start counts
         // from zero.
         if (config_portal_idle(need_config)) {
-          Serial.printf("[RTNode] Setup portal unused for %lu min — starting normally\r\n",
+          Serial.printf("[RGNode] Setup portal unused for %lu min — starting normally\r\n",
                         (unsigned long)(portal::IDLE_MS / 60000UL));
           config_portal_stop();
           Serial.flush();
@@ -949,7 +962,7 @@ void setup() {
         // the ESP32 BT controller is still loaded. Release its ~70KB of RAM,
         // unless Bluetooth peers are on (BleInterface.h): released memory
         // cannot come back without a reboot.
-        #if defined(RTNODE_BLE)
+        #if defined(RGNODE_BLE)
         if (firewall_ble_enabled_in_eeprom() && !firewall_ble_has_psram()) {
           Serial.write("[BLE] off: this board's PSRAM did not start, and Bluetooth keeps its memory there\r\n");
         }
@@ -958,7 +971,7 @@ void setup() {
         {
           btStop();
           esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
-          Serial.write("[RTNode] Released BT controller memory\r\n");
+          Serial.write("[RGNode] Released BT controller memory\r\n");
         }
       #endif
     #endif
@@ -1143,8 +1156,8 @@ void setup() {
       nominal_path_table_maxpersist = RNS::Transport::probe_destination_enabled();
       firewall_load_config();
 
-#ifdef RTNODE_BENCH
-      // Bench build only (env rtnode_heltec_v4_bench): run the load harness
+#ifdef RGNODE_BENCH
+      // Bench build only (env rgnode_heltec_v4_bench): run the load harness
       // without touching saved settings. These change firewall_state in RAM;
       // nothing on this boot path writes it back, so reflashing a release
       // build restores the stored configuration unchanged.
@@ -1154,49 +1167,49 @@ void setup() {
       firewall_state.ap_tcp_enabled = true;
       firewall_state.ap_tcp_port = 4242;
       Serial.write("[BENCH] overrides: backbones off, local TCP server on 4242 (saved settings untouched)\r\n");
-#ifdef RTNODE_BENCH_WIFI_ON
+#ifdef RGNODE_BENCH_WIFI_ON
       // WiFi tests on a node whose portal has WiFi off.
       firewall_state.wifi_enabled = true;
       Serial.write("[BENCH] overrides: WiFi on (saved settings untouched)\r\n");
 #endif
-#ifdef RTNODE_ETH_USB
+#ifdef RGNODE_ETH_USB
       if (ethernet_usb::netlog::take_nowifi()) {
         // The network log's "restart nowifi": cable-only tests, one boot.
         firewall_state.wifi_enabled = false;
         ethernet_usb::log_line("[BENCH] overrides: WiFi off for this boot (network log command)");
       }
 #endif
-#if defined(RTNODE_BENCH_ETH_ON) && defined(RTNODE_ETH_USB)
+#if defined(RGNODE_BENCH_ETH_ON) && defined(RGNODE_ETH_USB)
       // Ethernet tests (USB_ETHERNET_PLAN.md) on a node whose portal has it off.
       firewall_state.eth_enabled = true;
       Serial.write("[BENCH] overrides: Ethernet on (saved settings untouched)\r\n");
 #endif
-#ifdef RTNODE_BENCH_MDNS_ON
+#ifdef RGNODE_BENCH_MDNS_ON
       // mDNS tests (over WiFi and the cable) on a node whose portal has it off.
       firewall_state.mdns_enabled = true;
       Serial.write("[BENCH] overrides: mDNS on (saved settings untouched)\r\n");
 #endif
-#ifdef RTNODE_BENCH_WAN_HOST
+#ifdef RGNODE_BENCH_WAN_HOST
       // WAN contract tests (tests/bench_contracts.py wan): backbone 1 goes to
       // a stand-in backbone on the bench (tests/wan-backbone/config), never a
       // public one. Build with PLATFORMIO_BUILD_FLAGS=
-      // '-DRTNODE_BENCH_WAN_HOST=\"<bench machine>\" -DRTNODE_BENCH_WAN_PORT=4290'.
+      // '-DRGNODE_BENCH_WAN_HOST=\"<bench machine>\" -DRGNODE_BENCH_WAN_PORT=4290'.
       firewall_state.backbones[0].enabled = true;
-      strncpy(firewall_state.backbones[0].host, RTNODE_BENCH_WAN_HOST, sizeof(firewall_state.backbones[0].host) - 1);
+      strncpy(firewall_state.backbones[0].host, RGNODE_BENCH_WAN_HOST, sizeof(firewall_state.backbones[0].host) - 1);
       firewall_state.backbones[0].host[sizeof(firewall_state.backbones[0].host) - 1] = '\0';
-      firewall_state.backbones[0].port = RTNODE_BENCH_WAN_PORT;
+      firewall_state.backbones[0].port = RGNODE_BENCH_WAN_PORT;
       Serial.printf("[BENCH] overrides: backbone 1 -> %s:%u (bench stand-in backbone)\r\n",
                     firewall_state.backbones[0].host, (unsigned)firewall_state.backbones[0].port);
 #endif
-#ifdef RTNODE_BENCH_ADVERT
-      // Advert test build (env rtnode_heltec_v4_bench_advert,
+#ifdef RGNODE_BENCH_ADVERT
+      // Advert test build (env rgnode_heltec_v4_bench_advert,
       // tests/bench_advert_ifac.py): IFAC and advertising on with throwaway
-      // credentials. publish_ifac stays as saved unless RTNODE_BENCH_PUBLISH_IFAC.
+      // credentials. publish_ifac stays as saved unless RGNODE_BENCH_PUBLISH_IFAC.
       firewall_state.ifac_enabled = true;
-      strncpy(firewall_state.ifac_netname, "rtnode-bench", sizeof(firewall_state.ifac_netname) - 1);
+      strncpy(firewall_state.ifac_netname, "rgnode-bench", sizeof(firewall_state.ifac_netname) - 1);
       strncpy(firewall_state.ifac_passphrase, "bench-only-not-secret", sizeof(firewall_state.ifac_passphrase) - 1);
       firewall_state.advert_enabled = true;
-#ifdef RTNODE_BENCH_PUBLISH_IFAC
+#ifdef RGNODE_BENCH_PUBLISH_IFAC
       firewall_state.advert_publish_ifac = true;
 #endif
       Serial.printf("[BENCH] overrides: IFAC and advert on (test credentials), publish_ifac=%d\r\n",
@@ -1326,7 +1339,7 @@ void setup() {
       }
 #endif
 
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
       // Bluetooth LE peer slots: registered now, online when a peer arrives.
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
         ble::register_interfaces();
@@ -1465,7 +1478,7 @@ void setup() {
       // Telemetry over LXMF (TELEMETRY.md). A no-op unless the user has
       // enabled "Telemetry" in the captive-portal configuration.
       telemetry_init();
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
         ble::start();
       }
@@ -1702,7 +1715,7 @@ void ISR_VECT receive_callback(int packet_size) {
           // On single-threaded MCUs we cannot easily buffer a
           // side-channel delivery, so fall back to the original
           // behaviour: the in-progress split is discarded.
-          // (RTNode targets ESP32 / nRF52, so this path is
+          // (RGNode targets ESP32 / nRF52, so this path is
           //  not exercised in Firewall Mode.)
           #if MCU_VARIANT == MCU_NRF52
             int_mask = taskENTER_CRITICAL_FROM_ISR(); read_len = 0; taskEXIT_CRITICAL_FROM_ISR(int_mask);
@@ -2924,12 +2937,12 @@ void validate_status() {
       #if BOARD_MODEL == BOARD_HELTEC32_V4 || BOARD_MODEL == BOARD_HELTEC32_V3
         model = MODEL_C8;
       #endif
-      Serial.write("[RTNode] Provisioning check bypassed, modem installed\r\n");
+      Serial.write("[RGNode] Provisioning check bypassed, modem installed\r\n");
 
       // Load LoRa config from EEPROM (written by config portal)
       if (eeprom_have_conf()) {
         eeprom_conf_load();
-        Serial.write("[RTNode] Loaded LoRa config from EEPROM\r\n");
+        Serial.write("[RGNode] Loaded LoRa config from EEPROM\r\n");
       } else {
         // Use sensible defaults if no config saved yet
         lora_freq = 914875000;
@@ -2937,18 +2950,18 @@ void validate_status() {
         lora_sf   = 10;
         lora_cr   = 5;
         lora_txp  = 28;
-        Serial.write("[RTNode] No LoRa config in EEPROM, using defaults\r\n");
+        Serial.write("[RGNode] No LoRa config in EEPROM, using defaults\r\n");
       }
-#if defined(RTNODE_BENCH) && defined(RTNODE_BENCH_TXP)
+#if defined(RGNODE_BENCH) && defined(RGNODE_BENCH_TXP)
       // Bench build only: cap transmit power so load tests stay on the bench.
-      if (lora_txp > RTNODE_BENCH_TXP) {
+      if (lora_txp > RGNODE_BENCH_TXP) {
         Serial.printf("[BENCH] overrides: txp %d capped to %d (saved settings untouched)\r\n",
-                      (int)lora_txp, (int)RTNODE_BENCH_TXP);
-        lora_txp = RTNODE_BENCH_TXP;
+                      (int)lora_txp, (int)RGNODE_BENCH_TXP);
+        lora_txp = RGNODE_BENCH_TXP;
       }
 #endif
       // Always log the active channel config so tests/diagnostics can verify it
-      Serial.printf("[RTNode] LoRa: freq=%lu bw=%lu sf=%u cr=%u txp=%u\r\n",
+      Serial.printf("[RGNode] LoRa: freq=%lu bw=%lu sf=%u cr=%u txp=%u\r\n",
           (unsigned long)lora_freq, (unsigned long)lora_bw,
           (unsigned)lora_sf, (unsigned)lora_cr, (unsigned)lora_txp);
 
@@ -2960,7 +2973,7 @@ void validate_status() {
       startRadio();
     } else {
       hw_ready = false;
-      Serial.write("[RTNode] No radio module found\r\n");
+      Serial.write("[RGNode] No radio module found\r\n");
       #if HAS_DISPLAY
         if (disp_ready) {
           device_init_done = true;
@@ -3123,7 +3136,7 @@ void loop() {
     advertise_loop();
     telemetry_loop();
   }
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
   if (reticulum) {
     res::Timed res_ble(res::BLE);
     ble::loop();
@@ -3140,7 +3153,7 @@ void loop() {
   if (bootloop_magic == BOOTLOOP_MAGIC) {
     bootloop_magic = 0;
     bootloop_count = 0;
-    Serial.println("[RTNode] Boot stable — bootloop counter cleared");
+    Serial.println("[RGNode] Boot stable — bootloop counter cleared");
   }
 
   // ── Heap + WiFi watchdog ───────────────────────────────────────────────────
@@ -3383,7 +3396,7 @@ void loop() {
   }
 
   #if defined(FIREWALL_MODE)
-    // RTNode's USB serial is its log, nothing more: its replies are never
+    // RGNode's USB serial is its log, nothing more: its replies are never
     // sent (serial_write() does nothing in this build). What a host sends
     // is read and dropped. It used to go to RNode's KISS parser, where a
     // data frame went on air past the firewall and single commands stopped
@@ -3531,7 +3544,7 @@ void button_event(uint8_t event, unsigned long duration) {
       //   >700ms = sleep
       //   short = display unblank
       if (duration > 5000) {
-        Serial.println("[RTNode] Button hold >5s — rebooting into config mode");
+        Serial.println("[RGNode] Button hold >5s — rebooting into config mode");
         firewall_config_request = FIREWALL_CONFIG_MAGIC;
         save_before_restart();
         delay(100);

@@ -1,10 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Metrics.h — what RTNode reports about itself, and how a reply packs it
+//  Metrics.h — what RGNode reports about itself, and how a reply packs it
 //
 //  One table names every value once: its number in a telemetry reply, its
 //  Prometheus name and labels, whether it is a counter or a gauge, and what
 //  the number sent is multiplied by to give the unit in the name. TELEMETRY.md
-//  has the same table for people, and tools/rtnode_telemetry.py holds it for
+//  has the same table for people, and tools/rgnode_telemetry.py holds it for
 //  the collector; tests/native/metrics_table.py checks the three agree.
 //
 //  A value keeps its number for good. A node on a roof is not reflashed when
@@ -12,7 +12,7 @@
 //  number it knows: new values take new numbers, old numbers are not reused.
 //
 //  A reply carries the values as Sideband telemetry (RETICULUM_BEHAVIOUR.md
-//  §9): the time, the battery, and a custom sensor "rtnode" whose value is a
+//  §9): the time, the battery, and a custom sensor "rgnode" whose value is a
 //  map from these numbers to whole numbers.
 //
 //  No Arduino, no Reticulum types, no heap (tests/native/test_metrics.cpp).
@@ -91,49 +91,49 @@ struct Metric {
 };
 
 static const Metric TABLE[] = {
-    { No::Boots,                  "rtnode_boots_total",                    "",              Type::Counter, 1,      "Times the node has started." },
-    { No::UptimeSeconds,          "rtnode_uptime_seconds",                 "",              Type::Gauge,   1,      "Time since the node started." },
-    { No::BatteryMillivolts,      "rtnode_battery_volts",                  "",              Type::Gauge,   0.001,  "Battery voltage." },
-    { No::BluetoothPeers,         "rtnode_bluetooth_peers",                "",              Type::Gauge,   1,      "Bluetooth peers connected." },
-    { No::LoraAirtimeMs,          "rtnode_lora_airtime_seconds_total",     "",              Type::Counter, 0.001,  "Time the node has spent transmitting on LoRa." },
-    { No::LoraChannelUtilization, "rtnode_lora_channel_utilization_ratio", "",              Type::Gauge,   0.0001, "Share of the last hour the LoRa channel was in use, by anyone." },
-    { No::LoraAirtime,            "rtnode_lora_airtime_ratio",             "",              Type::Gauge,   0.0001, "Share of the last hour the node was transmitting on LoRa." },
-    { No::LoraNoiseFloorDbm,      "rtnode_lora_noise_floor_dbm",           "",              Type::Gauge,   1,      "LoRa noise floor." },
-    { No::LoraLastRssiDbm,        "rtnode_lora_last_rssi_dbm",             "",              Type::Gauge,   1,      "Signal strength of the last LoRa packet received." },
-    { No::LoraLastSnrQuarterDb,   "rtnode_lora_last_snr_db",               "",              Type::Gauge,   0.25,   "Signal to noise ratio of the last LoRa packet received." },
-    { No::LoraTxDropped,          "rtnode_lora_tx_dropped_packets_total",  "",              Type::Counter, 1,      "Packets not sent on LoRa because its queue was full." },
-    { No::LoraRxPackets,          "rtnode_interface_rx_packets_total",     "side=\"lora\"", Type::Counter, 1,      "Reticulum packets received." },
-    { No::LoraTxPackets,          "rtnode_interface_tx_packets_total",     "side=\"lora\"", Type::Counter, 1,      "Reticulum packets sent." },
-    { No::LoraRxBytes,            "rtnode_interface_rx_bytes_total",       "side=\"lora\"", Type::Counter, 1,      "Bytes of Reticulum packets received." },
-    { No::LoraTxBytes,            "rtnode_interface_tx_bytes_total",       "side=\"lora\"", Type::Counter, 1,      "Bytes of Reticulum packets sent." },
-    { No::WanRxPackets,           "rtnode_interface_rx_packets_total",     "side=\"wan\"",  Type::Counter, 1,      "Reticulum packets received." },
-    { No::WanTxPackets,           "rtnode_interface_tx_packets_total",     "side=\"wan\"",  Type::Counter, 1,      "Reticulum packets sent." },
-    { No::WanRxBytes,             "rtnode_interface_rx_bytes_total",       "side=\"wan\"",  Type::Counter, 1,      "Bytes of Reticulum packets received." },
-    { No::WanTxBytes,             "rtnode_interface_tx_bytes_total",       "side=\"wan\"",  Type::Counter, 1,      "Bytes of Reticulum packets sent." },
-    { No::LanRxPackets,           "rtnode_interface_rx_packets_total",     "side=\"lan\"",  Type::Counter, 1,      "Reticulum packets received." },
-    { No::LanTxPackets,           "rtnode_interface_tx_packets_total",     "side=\"lan\"",  Type::Counter, 1,      "Reticulum packets sent." },
-    { No::LanRxBytes,             "rtnode_interface_rx_bytes_total",       "side=\"lan\"",  Type::Counter, 1,      "Bytes of Reticulum packets received." },
-    { No::LanTxBytes,             "rtnode_interface_tx_bytes_total",       "side=\"lan\"",  Type::Counter, 1,      "Bytes of Reticulum packets sent." },
-    { No::FirewallBlocked,        "rtnode_firewall_blocked_packets_total", "",              Type::Counter, 1,      "Backbone packets the firewall dropped." },
-    { No::AnnouncesDropped,       "rtnode_announces_dropped_total",        "",              Type::Counter, 1,      "Announces dropped with the held announces full." },
-    { No::Paths,                  "rtnode_paths",                          "",              Type::Gauge,   1,      "Destinations in the path table." },
-    { No::Links,                  "rtnode_links",                          "",              Type::Gauge,   1,      "Links the node is carrying." },
-    { No::HeapFreeKib,            "rtnode_heap_free_bytes",                "",              Type::Gauge,   1024,   "Free internal heap." },
-    { No::HeapMinFreeKib,         "rtnode_heap_min_free_bytes",            "",              Type::Gauge,   1024,   "Least free internal heap since the node started." },
-    { No::BackboneConnects,       "rtnode_backbone_connects_total",        "",              Type::Counter, 1,      "Times a backbone connection came up." },
-    { No::WifiDisconnects,        "rtnode_wifi_disconnects_total",         "",              Type::Counter, 1,      "Times WiFi was lost." },
-    { No::ResetReason,            "rtnode_reset_reason",                   "",              Type::Gauge,   1,      "Why the node last started: the ESP32's reset reason code." },
-    { No::WifiRssiDbm,            "rtnode_wifi_rssi_dbm",                  "",              Type::Gauge,   1,      "WiFi signal strength." },
-    { No::TelemetryReplies,       "rtnode_telemetry_replies_total",        "",              Type::Counter, 1,      "Telemetry replies sent." },
-    { No::TelemetryRejected,      "rtnode_telemetry_rejected_total",       "",              Type::Counter, 1,      "Messages to the telemetry address that got no reply." },
-    { No::LoraFrequencyHz,        "rtnode_lora_frequency_hertz",           "",              Type::Gauge,   1,      "LoRa frequency." },
-    { No::LoraBandwidthHz,        "rtnode_lora_bandwidth_hertz",           "",              Type::Gauge,   1,      "LoRa bandwidth." },
-    { No::LoraSpreadingFactor,    "rtnode_lora_spreading_factor",          "",              Type::Gauge,   1,      "LoRa spreading factor." },
-    { No::LoraCodingRate,         "rtnode_lora_coding_rate",               "",              Type::Gauge,   1,      "LoRa coding rate, the 5 to 8 of 4/5 to 4/8." },
-    { No::LoraTxPowerDbm,         "rtnode_lora_tx_power_dbm",              "",              Type::Gauge,   1,      "LoRa transmit power, as configured." },
-    { No::GuardSleeps,            "rtnode_battery_guard_sleeps_total",     "",              Type::Counter, 1,      "Times the battery guard put the node to sleep, since power was last cut." },
-    { No::GuardLastSleepReason,   "rtnode_battery_guard_last_sleep_reason", "",             Type::Gauge,   1,      "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts." },
-    { No::GuardLastSleepMv,       "rtnode_battery_guard_last_sleep_volts", "",              Type::Gauge,   0.001,  "Battery voltage when the battery guard last put the node to sleep." },
+    { No::Boots,                  "rgnode_boots_total",                    "",              Type::Counter, 1,      "Times the node has started." },
+    { No::UptimeSeconds,          "rgnode_uptime_seconds",                 "",              Type::Gauge,   1,      "Time since the node started." },
+    { No::BatteryMillivolts,      "rgnode_battery_volts",                  "",              Type::Gauge,   0.001,  "Battery voltage." },
+    { No::BluetoothPeers,         "rgnode_bluetooth_peers",                "",              Type::Gauge,   1,      "Bluetooth peers connected." },
+    { No::LoraAirtimeMs,          "rgnode_lora_airtime_seconds_total",     "",              Type::Counter, 0.001,  "Time the node has spent transmitting on LoRa." },
+    { No::LoraChannelUtilization, "rgnode_lora_channel_utilization_ratio", "",              Type::Gauge,   0.0001, "Share of the last hour the LoRa channel was in use, by anyone." },
+    { No::LoraAirtime,            "rgnode_lora_airtime_ratio",             "",              Type::Gauge,   0.0001, "Share of the last hour the node was transmitting on LoRa." },
+    { No::LoraNoiseFloorDbm,      "rgnode_lora_noise_floor_dbm",           "",              Type::Gauge,   1,      "LoRa noise floor." },
+    { No::LoraLastRssiDbm,        "rgnode_lora_last_rssi_dbm",             "",              Type::Gauge,   1,      "Signal strength of the last LoRa packet received." },
+    { No::LoraLastSnrQuarterDb,   "rgnode_lora_last_snr_db",               "",              Type::Gauge,   0.25,   "Signal to noise ratio of the last LoRa packet received." },
+    { No::LoraTxDropped,          "rgnode_lora_tx_dropped_packets_total",  "",              Type::Counter, 1,      "Packets not sent on LoRa because its queue was full." },
+    { No::LoraRxPackets,          "rgnode_interface_rx_packets_total",     "side=\"lora\"", Type::Counter, 1,      "Reticulum packets received." },
+    { No::LoraTxPackets,          "rgnode_interface_tx_packets_total",     "side=\"lora\"", Type::Counter, 1,      "Reticulum packets sent." },
+    { No::LoraRxBytes,            "rgnode_interface_rx_bytes_total",       "side=\"lora\"", Type::Counter, 1,      "Bytes of Reticulum packets received." },
+    { No::LoraTxBytes,            "rgnode_interface_tx_bytes_total",       "side=\"lora\"", Type::Counter, 1,      "Bytes of Reticulum packets sent." },
+    { No::WanRxPackets,           "rgnode_interface_rx_packets_total",     "side=\"wan\"",  Type::Counter, 1,      "Reticulum packets received." },
+    { No::WanTxPackets,           "rgnode_interface_tx_packets_total",     "side=\"wan\"",  Type::Counter, 1,      "Reticulum packets sent." },
+    { No::WanRxBytes,             "rgnode_interface_rx_bytes_total",       "side=\"wan\"",  Type::Counter, 1,      "Bytes of Reticulum packets received." },
+    { No::WanTxBytes,             "rgnode_interface_tx_bytes_total",       "side=\"wan\"",  Type::Counter, 1,      "Bytes of Reticulum packets sent." },
+    { No::LanRxPackets,           "rgnode_interface_rx_packets_total",     "side=\"lan\"",  Type::Counter, 1,      "Reticulum packets received." },
+    { No::LanTxPackets,           "rgnode_interface_tx_packets_total",     "side=\"lan\"",  Type::Counter, 1,      "Reticulum packets sent." },
+    { No::LanRxBytes,             "rgnode_interface_rx_bytes_total",       "side=\"lan\"",  Type::Counter, 1,      "Bytes of Reticulum packets received." },
+    { No::LanTxBytes,             "rgnode_interface_tx_bytes_total",       "side=\"lan\"",  Type::Counter, 1,      "Bytes of Reticulum packets sent." },
+    { No::FirewallBlocked,        "rgnode_firewall_blocked_packets_total", "",              Type::Counter, 1,      "Backbone packets the firewall dropped." },
+    { No::AnnouncesDropped,       "rgnode_announces_dropped_total",        "",              Type::Counter, 1,      "Announces dropped with the held announces full." },
+    { No::Paths,                  "rgnode_paths",                          "",              Type::Gauge,   1,      "Destinations in the path table." },
+    { No::Links,                  "rgnode_links",                          "",              Type::Gauge,   1,      "Links the node is carrying." },
+    { No::HeapFreeKib,            "rgnode_heap_free_bytes",                "",              Type::Gauge,   1024,   "Free internal heap." },
+    { No::HeapMinFreeKib,         "rgnode_heap_min_free_bytes",            "",              Type::Gauge,   1024,   "Least free internal heap since the node started." },
+    { No::BackboneConnects,       "rgnode_backbone_connects_total",        "",              Type::Counter, 1,      "Times a backbone connection came up." },
+    { No::WifiDisconnects,        "rgnode_wifi_disconnects_total",         "",              Type::Counter, 1,      "Times WiFi was lost." },
+    { No::ResetReason,            "rgnode_reset_reason",                   "",              Type::Gauge,   1,      "Why the node last started: the ESP32's reset reason code." },
+    { No::WifiRssiDbm,            "rgnode_wifi_rssi_dbm",                  "",              Type::Gauge,   1,      "WiFi signal strength." },
+    { No::TelemetryReplies,       "rgnode_telemetry_replies_total",        "",              Type::Counter, 1,      "Telemetry replies sent." },
+    { No::TelemetryRejected,      "rgnode_telemetry_rejected_total",       "",              Type::Counter, 1,      "Messages to the telemetry address that got no reply." },
+    { No::LoraFrequencyHz,        "rgnode_lora_frequency_hertz",           "",              Type::Gauge,   1,      "LoRa frequency." },
+    { No::LoraBandwidthHz,        "rgnode_lora_bandwidth_hertz",           "",              Type::Gauge,   1,      "LoRa bandwidth." },
+    { No::LoraSpreadingFactor,    "rgnode_lora_spreading_factor",          "",              Type::Gauge,   1,      "LoRa spreading factor." },
+    { No::LoraCodingRate,         "rgnode_lora_coding_rate",               "",              Type::Gauge,   1,      "LoRa coding rate, the 5 to 8 of 4/5 to 4/8." },
+    { No::LoraTxPowerDbm,         "rgnode_lora_tx_power_dbm",              "",              Type::Gauge,   1,      "LoRa transmit power, as configured." },
+    { No::GuardSleeps,            "rgnode_battery_guard_sleeps_total",     "",              Type::Counter, 1,      "Times the battery guard put the node to sleep, since power was last cut." },
+    { No::GuardLastSleepReason,   "rgnode_battery_guard_last_sleep_reason", "",             Type::Gauge,   1,      "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts." },
+    { No::GuardLastSleepMv,       "rgnode_battery_guard_last_sleep_volts", "",              Type::Gauge,   0.001,  "Battery voltage when the battery guard last put the node to sleep." },
 };
 static const size_t TABLE_SIZE = sizeof(TABLE) / sizeof(TABLE[0]);
 
@@ -159,19 +159,19 @@ namespace Bit {
 }
 
 static const StateBit STATE_BITS[] = {
-    { Bit::LoraOnline,         "rtnode_lora_online",          "The LoRa radio is on." },
-    { Bit::WifiConnected,      "rtnode_wifi_connected",       "WiFi is connected." },
-    { Bit::BackboneConnected,  "rtnode_backbone_connected",   "At least one backbone connection is up." },
-    { Bit::LanClientConnected, "rtnode_lan_client_connected", "A device is connected to the local TCP server." },
-    { Bit::LoraAirtimeLocked,  "rtnode_lora_airtime_locked",  "LoRa sending is paused by an airtime limit." },
-    { Bit::BatteryCharging,    "rtnode_battery_charging",     "The battery is charging or full." },
-    { Bit::EthernetUp,         "rtnode_ethernet_up",          "Wired Ethernet is up." },
-    { Bit::BluetoothRunning,   "rtnode_bluetooth_running",    "Bluetooth is on." },
-    { Bit::BatteryGuardOn,     "rtnode_battery_guard_on",     "The battery guard is on (POWER_GUARD.md)." },
+    { Bit::LoraOnline,         "rgnode_lora_online",          "The LoRa radio is on." },
+    { Bit::WifiConnected,      "rgnode_wifi_connected",       "WiFi is connected." },
+    { Bit::BackboneConnected,  "rgnode_backbone_connected",   "At least one backbone connection is up." },
+    { Bit::LanClientConnected, "rgnode_lan_client_connected", "A device is connected to the local TCP server." },
+    { Bit::LoraAirtimeLocked,  "rgnode_lora_airtime_locked",  "LoRa sending is paused by an airtime limit." },
+    { Bit::BatteryCharging,    "rgnode_battery_charging",     "The battery is charging or full." },
+    { Bit::EthernetUp,         "rgnode_ethernet_up",          "Wired Ethernet is up." },
+    { Bit::BluetoothRunning,   "rgnode_bluetooth_running",    "Bluetooth is on." },
+    { Bit::BatteryGuardOn,     "rgnode_battery_guard_on",     "The battery guard is on (POWER_GUARD.md)." },
 };
 static const size_t STATE_BITS_SIZE = sizeof(STATE_BITS) / sizeof(STATE_BITS[0]);
 
-// No::FirmwareVersion becomes the labels of rtnode_info, whose value is 1.
+// No::FirmwareVersion becomes the labels of rgnode_info, whose value is 1.
 
 // ─── A sample: the values of one reply ──────────────────────────────────────
 // Values are packed in the order they were set, and when a reply has no room
@@ -208,7 +208,9 @@ struct Battery {
 static const uint8_t SENSOR_TIME    = 0x01;
 static const uint8_t SENSOR_BATTERY = 0x04;
 static const uint8_t SENSOR_CUSTOM  = 0xFF;
-static const char    CUSTOM_LABEL[] = "rtnode";
+// RTNode's firmware labels its values "rtnode", and RGNode did before 2.0.0;
+// the collector reads both (tools/rgnode_telemetry.py).
+static const char    CUSTOM_LABEL[] = "rgnode";
 
 // Packs a sample as Sideband telemetry: a map from sensor number to the
 // sensor's data. Returns the length, or 0 when even the fixed part does not

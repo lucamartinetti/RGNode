@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bench load harness for RTNode (PERFORMANCE_STRATEGY.md, "The load harness").
+"""Bench load harness for RGNode (PERFORMANCE_STRATEGY.md, "The load harness").
 
 Resets the node, waits for the bench build's boot marks, lets it settle, then
 runs one scenario while capturing the serial log, a 5-per-second ping, and —
@@ -158,7 +158,7 @@ def start_bench_node(serial_port, host, port, out, isolated):
     if isolated:
         if not capture.wait_for("[BENCH] overrides: backbones off", reset_at, 5):
             sys.exit("no 'backbones off' mark: refusing to test a node that may be connected to a public backbone")
-        # A WAN contract build (RTNODE_BENCH_WAN_HOST) turns one backbone back
+        # A WAN contract build (RGNODE_BENCH_WAN_HOST) turns one backbone back
         # on, to a stand-in on the bench; it must stay on the bench network.
         stand_in = "[BENCH] overrides: backbone 1 -> "
         if capture.wait_for(stand_in, reset_at, 1):
@@ -231,9 +231,9 @@ def summarise(args, serial_lines, ping_lines, flood_lines, window_start, window_
                            "flash_ms": int(match.group(4)), "flash_ops": int(match.group(5)),
                            "tcp_ms": int(match.group(6)), "tcp_ops": int(match.group(7)),
                            "other_ms": int(match.group(8) or 0)})
-        elif "[RTNode] TXCFG" in text:
+        elif "[RGNode] TXCFG" in text:
             tx_start = t
-        elif "[RTNode] TXDONE" in text and tx_start is not None:
+        elif "[RGNode] TXDONE" in text and tx_start is not None:
             tx_windows.append((tx_start, t))
             tx_start = None
         elif text.startswith("[FLASH]"):

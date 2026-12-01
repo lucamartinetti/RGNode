@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Asks RTNodes for their telemetry over LXMF and gives it out for Prometheus.
+"""Asks RGNode nodes for their telemetry over LXMF and gives it out for Prometheus.
 
-    rtnode_telemetry.py address                      this collector's LXMF address, for the nodes' setup pages
-    rtnode_telemetry.py pull NAME=ADDRESS ...        ask each node once and print the answers
-    rtnode_telemetry.py serve NAME=ADDRESS ...       keep asking, and serve the answers at /metrics
-    rtnode_telemetry.py table [--markdown]           the table of values
+    rgnode_telemetry.py address                      this collector's LXMF address, for the nodes' setup pages
+    rgnode_telemetry.py pull NAME=ADDRESS ...        ask each node once and print the answers
+    rgnode_telemetry.py serve NAME=ADDRESS ...       keep asking, and serve the answers at /metrics
+    rgnode_telemetry.py table [--markdown]           the table of values
 
 A node answers only the LXMF addresses listed in its setup page ("Telemetry"),
 so the first step is `address`, and entering what it prints on each node.
@@ -13,11 +13,14 @@ ADDRESS is the node's telemetry address, shown on the same page. Needs the
 running rnsd is used if there is one, else the interfaces in --rns-config.
 
 The collector keeps its identity in --storage (default
-~/.rtnode-telemetry). Lose that directory and the collector has a new
+~/.rgnode-telemetry; a ~/.rtnode-telemetry left by the collector's RTNode
+name is moved there). Lose that directory and the collector has a new
 address, to be entered on every node again. `serve` also keeps there when
 each node last answered, so that a restart does not forget it.
 
-TELEMETRY.md in the RTNode repository describes all of it.
+It also reads nodes that still run RTNode's firmware, whose replies carry
+the label "rtnode" where RGNode's carry "rgnode"; the metrics are the same.
+TELEMETRY.md in the RGNode repository describes all of it.
 """
 
 import argparse
@@ -33,87 +36,88 @@ import time
 # firmware (tests/native/metrics_table.py checks). A number keeps its
 # meaning for good.
 TABLE = [
-    (1, "rtnode_boots_total", "", "counter", 1, "Times the node has started."),
-    (2, "rtnode_uptime_seconds", "", "gauge", 1, "Time since the node started."),
-    (3, "rtnode_battery_volts", "", "gauge", 0.001, "Battery voltage."),
-    (5, "rtnode_bluetooth_peers", "", "gauge", 1, "Bluetooth peers connected."),
-    (6, "rtnode_lora_airtime_seconds_total", "", "counter", 0.001, "Time the node has spent transmitting on LoRa."),
-    (7, "rtnode_lora_channel_utilization_ratio", "", "gauge", 0.0001, "Share of the last hour the LoRa channel was in use, by anyone."),
-    (8, "rtnode_lora_airtime_ratio", "", "gauge", 0.0001, "Share of the last hour the node was transmitting on LoRa."),
-    (9, "rtnode_lora_noise_floor_dbm", "", "gauge", 1, "LoRa noise floor."),
-    (10, "rtnode_lora_last_rssi_dbm", "", "gauge", 1, "Signal strength of the last LoRa packet received."),
-    (11, "rtnode_lora_last_snr_db", "", "gauge", 0.25, "Signal to noise ratio of the last LoRa packet received."),
-    (12, "rtnode_lora_tx_dropped_packets_total", "", "counter", 1, "Packets not sent on LoRa because its queue was full."),
-    (13, "rtnode_interface_rx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets received."),
-    (14, "rtnode_interface_tx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets sent."),
-    (15, "rtnode_interface_rx_bytes_total", 'side="lora"', "counter", 1, "Bytes of Reticulum packets received."),
-    (16, "rtnode_interface_tx_bytes_total", 'side="lora"', "counter", 1, "Bytes of Reticulum packets sent."),
-    (17, "rtnode_interface_rx_packets_total", 'side="wan"', "counter", 1, "Reticulum packets received."),
-    (18, "rtnode_interface_tx_packets_total", 'side="wan"', "counter", 1, "Reticulum packets sent."),
-    (19, "rtnode_interface_rx_bytes_total", 'side="wan"', "counter", 1, "Bytes of Reticulum packets received."),
-    (20, "rtnode_interface_tx_bytes_total", 'side="wan"', "counter", 1, "Bytes of Reticulum packets sent."),
-    (21, "rtnode_interface_rx_packets_total", 'side="lan"', "counter", 1, "Reticulum packets received."),
-    (22, "rtnode_interface_tx_packets_total", 'side="lan"', "counter", 1, "Reticulum packets sent."),
-    (23, "rtnode_interface_rx_bytes_total", 'side="lan"', "counter", 1, "Bytes of Reticulum packets received."),
-    (24, "rtnode_interface_tx_bytes_total", 'side="lan"', "counter", 1, "Bytes of Reticulum packets sent."),
-    (25, "rtnode_firewall_blocked_packets_total", "", "counter", 1, "Backbone packets the firewall dropped."),
-    (26, "rtnode_announces_dropped_total", "", "counter", 1, "Announces dropped with the held announces full."),
-    (27, "rtnode_paths", "", "gauge", 1, "Destinations in the path table."),
-    (28, "rtnode_links", "", "gauge", 1, "Links the node is carrying."),
-    (29, "rtnode_heap_free_bytes", "", "gauge", 1024, "Free internal heap."),
-    (30, "rtnode_heap_min_free_bytes", "", "gauge", 1024, "Least free internal heap since the node started."),
-    (31, "rtnode_backbone_connects_total", "", "counter", 1, "Times a backbone connection came up."),
-    (32, "rtnode_wifi_disconnects_total", "", "counter", 1, "Times WiFi was lost."),
-    (33, "rtnode_reset_reason", "", "gauge", 1, "Why the node last started: the ESP32's reset reason code."),
-    (34, "rtnode_wifi_rssi_dbm", "", "gauge", 1, "WiFi signal strength."),
-    (35, "rtnode_telemetry_replies_total", "", "counter", 1, "Telemetry replies sent."),
-    (36, "rtnode_telemetry_rejected_total", "", "counter", 1, "Messages to the telemetry address that got no reply."),
-    (37, "rtnode_lora_frequency_hertz", "", "gauge", 1, "LoRa frequency."),
-    (38, "rtnode_lora_bandwidth_hertz", "", "gauge", 1, "LoRa bandwidth."),
-    (39, "rtnode_lora_spreading_factor", "", "gauge", 1, "LoRa spreading factor."),
-    (40, "rtnode_lora_coding_rate", "", "gauge", 1, "LoRa coding rate, the 5 to 8 of 4/5 to 4/8."),
-    (41, "rtnode_lora_tx_power_dbm", "", "gauge", 1, "LoRa transmit power, as configured."),
-    (45, "rtnode_battery_guard_sleeps_total", "", "counter", 1, "Times the battery guard put the node to sleep, since power was last cut."),
-    (46, "rtnode_battery_guard_last_sleep_reason", "", "gauge", 1, "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts."),
-    (47, "rtnode_battery_guard_last_sleep_volts", "", "gauge", 0.001, "Battery voltage when the battery guard last put the node to sleep."),
+    (1, "rgnode_boots_total", "", "counter", 1, "Times the node has started."),
+    (2, "rgnode_uptime_seconds", "", "gauge", 1, "Time since the node started."),
+    (3, "rgnode_battery_volts", "", "gauge", 0.001, "Battery voltage."),
+    (5, "rgnode_bluetooth_peers", "", "gauge", 1, "Bluetooth peers connected."),
+    (6, "rgnode_lora_airtime_seconds_total", "", "counter", 0.001, "Time the node has spent transmitting on LoRa."),
+    (7, "rgnode_lora_channel_utilization_ratio", "", "gauge", 0.0001, "Share of the last hour the LoRa channel was in use, by anyone."),
+    (8, "rgnode_lora_airtime_ratio", "", "gauge", 0.0001, "Share of the last hour the node was transmitting on LoRa."),
+    (9, "rgnode_lora_noise_floor_dbm", "", "gauge", 1, "LoRa noise floor."),
+    (10, "rgnode_lora_last_rssi_dbm", "", "gauge", 1, "Signal strength of the last LoRa packet received."),
+    (11, "rgnode_lora_last_snr_db", "", "gauge", 0.25, "Signal to noise ratio of the last LoRa packet received."),
+    (12, "rgnode_lora_tx_dropped_packets_total", "", "counter", 1, "Packets not sent on LoRa because its queue was full."),
+    (13, "rgnode_interface_rx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets received."),
+    (14, "rgnode_interface_tx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets sent."),
+    (15, "rgnode_interface_rx_bytes_total", 'side="lora"', "counter", 1, "Bytes of Reticulum packets received."),
+    (16, "rgnode_interface_tx_bytes_total", 'side="lora"', "counter", 1, "Bytes of Reticulum packets sent."),
+    (17, "rgnode_interface_rx_packets_total", 'side="wan"', "counter", 1, "Reticulum packets received."),
+    (18, "rgnode_interface_tx_packets_total", 'side="wan"', "counter", 1, "Reticulum packets sent."),
+    (19, "rgnode_interface_rx_bytes_total", 'side="wan"', "counter", 1, "Bytes of Reticulum packets received."),
+    (20, "rgnode_interface_tx_bytes_total", 'side="wan"', "counter", 1, "Bytes of Reticulum packets sent."),
+    (21, "rgnode_interface_rx_packets_total", 'side="lan"', "counter", 1, "Reticulum packets received."),
+    (22, "rgnode_interface_tx_packets_total", 'side="lan"', "counter", 1, "Reticulum packets sent."),
+    (23, "rgnode_interface_rx_bytes_total", 'side="lan"', "counter", 1, "Bytes of Reticulum packets received."),
+    (24, "rgnode_interface_tx_bytes_total", 'side="lan"', "counter", 1, "Bytes of Reticulum packets sent."),
+    (25, "rgnode_firewall_blocked_packets_total", "", "counter", 1, "Backbone packets the firewall dropped."),
+    (26, "rgnode_announces_dropped_total", "", "counter", 1, "Announces dropped with the held announces full."),
+    (27, "rgnode_paths", "", "gauge", 1, "Destinations in the path table."),
+    (28, "rgnode_links", "", "gauge", 1, "Links the node is carrying."),
+    (29, "rgnode_heap_free_bytes", "", "gauge", 1024, "Free internal heap."),
+    (30, "rgnode_heap_min_free_bytes", "", "gauge", 1024, "Least free internal heap since the node started."),
+    (31, "rgnode_backbone_connects_total", "", "counter", 1, "Times a backbone connection came up."),
+    (32, "rgnode_wifi_disconnects_total", "", "counter", 1, "Times WiFi was lost."),
+    (33, "rgnode_reset_reason", "", "gauge", 1, "Why the node last started: the ESP32's reset reason code."),
+    (34, "rgnode_wifi_rssi_dbm", "", "gauge", 1, "WiFi signal strength."),
+    (35, "rgnode_telemetry_replies_total", "", "counter", 1, "Telemetry replies sent."),
+    (36, "rgnode_telemetry_rejected_total", "", "counter", 1, "Messages to the telemetry address that got no reply."),
+    (37, "rgnode_lora_frequency_hertz", "", "gauge", 1, "LoRa frequency."),
+    (38, "rgnode_lora_bandwidth_hertz", "", "gauge", 1, "LoRa bandwidth."),
+    (39, "rgnode_lora_spreading_factor", "", "gauge", 1, "LoRa spreading factor."),
+    (40, "rgnode_lora_coding_rate", "", "gauge", 1, "LoRa coding rate, the 5 to 8 of 4/5 to 4/8."),
+    (41, "rgnode_lora_tx_power_dbm", "", "gauge", 1, "LoRa transmit power, as configured."),
+    (45, "rgnode_battery_guard_sleeps_total", "", "counter", 1, "Times the battery guard put the node to sleep, since power was last cut."),
+    (46, "rgnode_battery_guard_last_sleep_reason", "", "gauge", 1, "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts."),
+    (47, "rgnode_battery_guard_last_sleep_volts", "", "gauge", 0.001, "Battery voltage when the battery guard last put the node to sleep."),
 ]
 
 # Number 4 is a set of bits, each a gauge that is 0 or 1.
 STATE_NUMBER = 4
 STATE_BITS = [
-    (0, "rtnode_lora_online", "The LoRa radio is on."),
-    (1, "rtnode_wifi_connected", "WiFi is connected."),
-    (2, "rtnode_backbone_connected", "At least one backbone connection is up."),
-    (3, "rtnode_lan_client_connected", "A device is connected to the local TCP server."),
-    (4, "rtnode_lora_airtime_locked", "LoRa sending is paused by an airtime limit."),
-    (5, "rtnode_battery_charging", "The battery is charging or full."),
-    (6, "rtnode_ethernet_up", "Wired Ethernet is up."),
-    (7, "rtnode_bluetooth_running", "Bluetooth is on."),
-    (8, "rtnode_battery_guard_on", "The battery guard is on (POWER_GUARD.md)."),
+    (0, "rgnode_lora_online", "The LoRa radio is on."),
+    (1, "rgnode_wifi_connected", "WiFi is connected."),
+    (2, "rgnode_backbone_connected", "At least one backbone connection is up."),
+    (3, "rgnode_lan_client_connected", "A device is connected to the local TCP server."),
+    (4, "rgnode_lora_airtime_locked", "LoRa sending is paused by an airtime limit."),
+    (5, "rgnode_battery_charging", "The battery is charging or full."),
+    (6, "rgnode_ethernet_up", "Wired Ethernet is up."),
+    (7, "rgnode_bluetooth_running", "Bluetooth is on."),
+    (8, "rgnode_battery_guard_on", "The battery guard is on (POWER_GUARD.md)."),
 ]
 
-# Number 42 is the firmware version, major * 256 + minor: the version label of rtnode_info.
+# Number 42 is the firmware version, major * 256 + minor: the version label of rgnode_info.
 VERSION_NUMBER = 42
 INFO_HELP = "The firmware version, in the version label."
 
 # What the collector adds, per node.
 COLLECTOR_METRICS = [
-    ("rtnode_up", "gauge", "Whether the node answered the last request."),
-    ("rtnode_battery_percent", "gauge", "Battery charge, as the node estimates it from the voltage."),
-    ("rtnode_telemetry_last_reply_timestamp_seconds", "gauge", "When the node last answered, on the collector's clock."),
-    ("rtnode_telemetry_reply_duration_seconds", "gauge", "How long the last answer took, from request to reply."),
-    ("rtnode_telemetry_requests_total", "counter", "Requests the collector has sent to the node."),
-    ("rtnode_telemetry_answers_total", "counter", "Requests the node answered."),
+    ("rgnode_up", "gauge", "Whether the node answered the last request."),
+    ("rgnode_battery_percent", "gauge", "Battery charge, as the node estimates it from the voltage."),
+    ("rgnode_telemetry_last_reply_timestamp_seconds", "gauge", "When the node last answered, on the collector's clock."),
+    ("rgnode_telemetry_reply_duration_seconds", "gauge", "How long the last answer took, from request to reply."),
+    ("rgnode_telemetry_requests_total", "counter", "Requests the collector has sent to the node."),
+    ("rgnode_telemetry_answers_total", "counter", "Requests the node answered."),
 ]
 
-# LXMF and Sideband's numbers (RETICULUM_BEHAVIOUR.md §9 in the RTNode repository).
+# LXMF and Sideband's numbers (RETICULUM_BEHAVIOUR.md §9 in the RGNode repository).
 FIELD_TELEMETRY = 0x02
 FIELD_COMMANDS = 0x09
 COMMAND_TELEMETRY_REQUEST = 0x01
 SENSOR_TIME = 0x01
 SENSOR_BATTERY = 0x04
 SENSOR_CUSTOM = 0xFF
-CUSTOM_LABEL = "rtnode"
+CUSTOM_LABEL = "rgnode"
+OLD_CUSTOM_LABEL = "rtnode"   # RTNode's firmware, and RGNode before 2.0.0
 
 ANNOUNCE_INTERVAL = 2 * 60 * 60
 # How often a path is asked for again while a request waits for one. Reticulum
@@ -133,7 +137,7 @@ def table_lines():
         lines.append("%d\t%s\t%g\t%s%s\t%s" % (number, kind, scale, name, "{%s}" % labels if labels else "", text))
     for bit, name, text in STATE_BITS:
         lines.append("%d.%d\tgauge\t1\t%s\t%s" % (STATE_NUMBER, bit, name, text))
-    lines.append("%d\tinfo\t1\trtnode_info\t%s" % (VERSION_NUMBER, INFO_HELP))
+    lines.append("%d\tinfo\t1\trgnode_info\t%s" % (VERSION_NUMBER, INFO_HELP))
     return lines
 
 
@@ -145,7 +149,7 @@ def table_markdown():
         rows.append("| %d | `%s%s` | %s | %s | %s |" % (number, name, "{%s}" % labels if labels else "", kind, units[scale], text))
     for bit, name, text in STATE_BITS:
         rows.append("| %d, bit %d | `%s` | gauge | 0 or 1 | %s |" % (STATE_NUMBER, bit, name, text))
-    rows.append("| %d | `rtnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + minor | %s |" % (VERSION_NUMBER, INFO_HELP))
+    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + minor | %s |" % (VERSION_NUMBER, INFO_HELP))
     for name, kind, text in COLLECTOR_METRICS:
         rows.append("| — | `%s` | %s | added by the collector | %s |" % (name, kind, text))
     return rows
@@ -164,7 +168,7 @@ def decode(telemetry):
     values = None
     custom = sensors.get(SENSOR_CUSTOM)
     for entry in custom if isinstance(custom, list) else []:
-        if isinstance(entry, list) and len(entry) == 2 and entry[0] == CUSTOM_LABEL \
+        if isinstance(entry, list) and len(entry) == 2 and entry[0] in (CUSTOM_LABEL, OLD_CUSTOM_LABEL) \
                 and isinstance(entry[1], list) and len(entry[1]) >= 1 and isinstance(entry[1][0], dict):
             values = entry[1][0]
     if values is None:
@@ -182,10 +186,10 @@ def decode(telemetry):
             metrics[(name, "")] = (values[STATE_NUMBER] >> bit) & 1
     if whole(values.get(VERSION_NUMBER)):
         version = values[VERSION_NUMBER]
-        metrics[("rtnode_info", 'version="%d.%d"' % (version >> 8, version & 0xFF))] = 1
+        metrics[("rgnode_info", 'version="%d.%d"' % (version >> 8, version & 0xFF))] = 1
     battery = sensors.get(SENSOR_BATTERY)
     if isinstance(battery, list) and len(battery) >= 1 and isinstance(battery[0], (int, float)) and not isinstance(battery[0], bool):
-        metrics[("rtnode_battery_percent", "")] = battery[0]
+        metrics[("rgnode_battery_percent", "")] = battery[0]
     return metrics
 
 
@@ -259,7 +263,7 @@ def exposition(nodes, stale_after=None, now=None):
     Prometheus then stores a reading once, at that time, however often it
     scrapes, and never takes an old reading for a new one. A reading is given
     out until the node leaves a request unanswered, or is older than
-    stale_after seconds. What the collector counts itself (rtnode_up, the
+    stale_after seconds. What the collector counts itself (rgnode_up, the
     time of the last answer, requests and answers) carries no time: it is
     current at every scrape."""
     now = time.time() if now is None else now
@@ -270,7 +274,7 @@ def exposition(nodes, stale_after=None, now=None):
 
     helps = {name: (kind, text) for number, name, labels, kind, scale, text in TABLE}
     helps.update({name: ("gauge", text) for bit, name, text in STATE_BITS})
-    helps["rtnode_info"] = ("gauge", INFO_HELP)
+    helps["rgnode_info"] = ("gauge", INFO_HELP)
     helps.update({name: (kind, text) for name, kind, text in COLLECTOR_METRICS})
 
     for node in nodes:
@@ -280,13 +284,13 @@ def exposition(nodes, stale_after=None, now=None):
             at = int(round(node.last_reply * 1000))
             for (name, labels), value in node.metrics.items():
                 add(name, *helps[name], label + ("," + labels if labels else ""), value, at)
-            add("rtnode_telemetry_reply_duration_seconds", *helps["rtnode_telemetry_reply_duration_seconds"], label, node.duration, at)
+            add("rgnode_telemetry_reply_duration_seconds", *helps["rgnode_telemetry_reply_duration_seconds"], label, node.duration, at)
         if node.up is not None:
-            add("rtnode_up", *helps["rtnode_up"], label, 1 if node.up else 0)
+            add("rgnode_up", *helps["rgnode_up"], label, 1 if node.up else 0)
         if node.last_reply is not None:
-            add("rtnode_telemetry_last_reply_timestamp_seconds", *helps["rtnode_telemetry_last_reply_timestamp_seconds"], label, node.last_reply)
-        add("rtnode_telemetry_requests_total", *helps["rtnode_telemetry_requests_total"], label, node.requests)
-        add("rtnode_telemetry_answers_total", *helps["rtnode_telemetry_answers_total"], label, node.answers)
+            add("rgnode_telemetry_last_reply_timestamp_seconds", *helps["rgnode_telemetry_last_reply_timestamp_seconds"], label, node.last_reply)
+        add("rgnode_telemetry_requests_total", *helps["rgnode_telemetry_requests_total"], label, node.requests)
+        add("rgnode_telemetry_answers_total", *helps["rgnode_telemetry_answers_total"], label, node.answers)
 
     lines = []
     for name in sorted(families):
@@ -302,7 +306,7 @@ def exposition(nodes, stale_after=None, now=None):
 class Collector:
     """An LXMF address that asks nodes for telemetry and takes their replies."""
 
-    def __init__(self, storage, rns_config=None, name="RTNode telemetry collector", log=None, reticulum=None):
+    def __init__(self, storage, rns_config=None, name="RGNode telemetry collector", log=None, reticulum=None):
         import LXMF
         import RNS
         self.LXMF = LXMF
@@ -473,11 +477,21 @@ def serve(collector, nodes, listen, interval, timeout, stale_after, retry_after=
     rounds(collector, nodes, interval, timeout, retry_after, state_path)
 
 
+def default_storage(log):
+    """~/.rgnode-telemetry; a ~/.rtnode-telemetry from before the rename is moved there, keeping the address."""
+    storage = os.path.expanduser("~/.rgnode-telemetry")
+    old = os.path.expanduser("~/.rtnode-telemetry")
+    if not os.path.exists(storage) and os.path.isdir(old):
+        os.rename(old, storage)
+        log("moved %s to %s (the collector's identity, so its address stays)" % (old, storage))
+    return storage
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("address", "pull", "serve", "table"))
     parser.add_argument("nodes", nargs="*", metavar="NAME=ADDRESS")
-    parser.add_argument("--storage", default=os.path.expanduser("~/.rtnode-telemetry"), help="where the collector keeps its identity")
+    parser.add_argument("--storage", default=None, help="where the collector keeps its identity (default ~/.rgnode-telemetry)")
     parser.add_argument("--rns-config", default=None, help="Reticulum's configuration directory (default: Reticulum's own default)")
     parser.add_argument("--timeout", type=float, default=120, help="seconds to wait for a node's reply (default 120)")
     parser.add_argument("--interval", type=float, default=1800, help="serve: seconds between rounds of requests (default 1800)")
@@ -498,6 +512,8 @@ def main():
     def log(text):
         print(time.strftime("%H:%M:%S ") + text, file=sys.stderr, flush=True)
 
+    if arguments.storage is None:
+        arguments.storage = default_storage(log)
     collector = Collector(arguments.storage, arguments.rns_config, log=log)
     if arguments.command == "address":
         print(collector.address.hex())

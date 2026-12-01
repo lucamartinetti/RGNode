@@ -2,7 +2,7 @@
 """Does the device advertisement publish IFAC credentials only when asked?
 
 Resets a node running the advert test build (env
-rtnode_heltec_v4_bench_advert: backbones off; IFAC and advertising forced on
+rgnode_heltec_v4_bench_advert: backbones off; IFAC and advertising forced on
 in RAM with throwaway credentials), then listens on its local TCP server with
 RNS 1.5.2's own discovery handler — what any node that hears the advert runs —
 and checks whether the advert it decodes carries the IFAC network name and
@@ -11,7 +11,7 @@ passphrase.
     ../.venv/bin/python tests/bench_advert_ifac.py --serial /dev/cu.usbmodem101 \\
         --host 192.168.2.125 --expect absent
 
-    # built with PLATFORMIO_BUILD_FLAGS=-DRTNODE_BENCH_PUBLISH_IFAC=1:
+    # built with PLATFORMIO_BUILD_FLAGS=-DRGNODE_BENCH_PUBLISH_IFAC=1:
     ../.venv/bin/python tests/bench_advert_ifac.py ... --expect present
 
 The first advert goes out about 60 s after boot. The handler requires stamp
@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_load import HERE, start_bench_node  # noqa: E402
 
-NETNAME = "rtnode-bench"                 # RNode_Firmware.ino, RTNODE_BENCH_ADVERT
+NETNAME = "rgnode-bench"                 # RNode_Firmware.ino, RGNODE_BENCH_ADVERT
 PASSPHRASE = "bench-only-not-secret"
 DEFAULT_REQUIRED_VALUE = 16              # RNS 1.5.2 InterfaceAnnouncer.DEFAULT_STAMP_VALUE
 ADVERT_WITHIN = 180                      # s after boot: 60 s delay, then the stamp
@@ -45,7 +45,7 @@ def write_config(directory, host, port):
             "[logging]\n"
             "  loglevel = 2\n"
             "[interfaces]\n"
-            "  [[RTNode local TCP]]\n"
+            "  [[RGNode local TCP]]\n"
             "    type = TCPClientInterface\n"
             "    enabled = yes\n"
             "    ingress_control = No\n"
@@ -69,7 +69,7 @@ def main():
     boot = time.time()
     capture = start_bench_node(args.serial, args.host, args.port, out, isolated=True)
     if not capture.wait_for("[BENCH] overrides: IFAC and advert on", boot, 5):
-        sys.exit("no advert-test mark: flash the rtnode_heltec_v4_bench_advert build")
+        sys.exit("no advert-test mark: flash the rgnode_heltec_v4_bench_advert build")
     with capture.lock:
         mark = next(text for _, text in capture.lines if "[BENCH] overrides: IFAC and advert on" in text)
     publish = re.search(r"publish_ifac=(\d)", mark).group(1) == "1"
@@ -92,7 +92,7 @@ def main():
         def received_announce(self, destination_hash, announced_identity, app_data):
             arrived.append(time.time())
 
-    work = tempfile.mkdtemp(prefix="rtnode-advert-ifac-")
+    work = tempfile.mkdtemp(prefix="rgnode-advert-ifac-")
     write_config(os.path.join(work, "listener"), args.host, args.port)
     RNS.Reticulum(os.path.join(work, "listener"))
     RNS.Transport.register_announce_handler(

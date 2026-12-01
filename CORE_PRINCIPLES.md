@@ -46,7 +46,7 @@ LAN-side packets should not be blocked just because they reference unknown desti
 
 Once a destination is whitelisted, WAN-side packets for that destination may cross the firewall regardless of whether they arrive as announces, path requests, proofs, or ordinary messages. The packet-type-specific handling still happens afterwards, but the whitelist decision is always keyed to the destination the LAN actually mentioned.
 
-LAN-side trust applies to endpoint traffic. A LAN-connected Reticulum node that is itself running transport mode can relay WAN-scale announces and routed packets into RTNode through the LAN interface. That traffic must be treated as a topology hazard, even if it arrives on a local TCP connection, because it can recreate the same unbounded routing workload that `MODE_BACKBONE` is designed to prevent on the WAN side.
+LAN-side trust applies to endpoint traffic. A LAN-connected Reticulum node that is itself running transport mode can relay WAN-scale announces and routed packets into RGNode through the LAN interface. That traffic must be treated as a topology hazard, even if it arrives on a local TCP connection, because it can recreate the same unbounded routing workload that `MODE_BACKBONE` is designed to prevent on the WAN side.
 
 Local TCP clients should therefore be configured as clients/endpoints, not transport nodes, unless the firmware has an explicit policy for bounded LAN-side transport peers.
 
@@ -68,4 +68,4 @@ In `FIREWALL_MODE`, the transport layer must preserve these invariants:
 - WAN announces are heavily filtered, may only live in bounded holding state when unsolicited, and are never allowed to become an unbounded announce, cache, or rebroadcast workload.
 - The firewall must protect internal heap and watchdog health on ESP32-class devices.
 
-Any change that weakens these rules risks turning RTNode into an unbounded backbone router, which is not the purpose of this firmware mode.
+Any change that weakens these rules risks turning RGNode into an unbounded backbone router, which is not the purpose of this firmware mode.

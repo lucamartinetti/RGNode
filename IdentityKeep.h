@@ -80,12 +80,13 @@ inline bool keep(Copy& copy) {
 
 namespace identity_keep {
 
-// NVS namespace "rtnode" (shared with telemetry, stamps and the advert
-// stamp, under other keys).
+// NVS namespace "rgnode" (shared with telemetry, stamps and the advert
+// stamp, under other keys); a node updated from RTNode had it under "rtnode"
+// (FromRTNode.h moves it).
 struct NvsCopy : Copy {
     RNS::Bytes get() override {
         Preferences prefs;
-        if (!prefs.begin("rtnode", true)) return RNS::Bytes();
+        if (!prefs.begin("rgnode", true)) return RNS::Bytes();
         RNS::Bytes out;
         if (prefs.getBytesLength("transport_id") == KEY_SIZE) {
             uint8_t buf[KEY_SIZE];
@@ -96,7 +97,7 @@ struct NvsCopy : Copy {
     }
     bool put(const RNS::Bytes& key) override {
         Preferences prefs;
-        if (!prefs.begin("rtnode", false)) return false;
+        if (!prefs.begin("rgnode", false)) return false;
         const bool ok = prefs.putBytes("transport_id", key.data(), key.size()) == key.size();
         prefs.end();
         return ok;

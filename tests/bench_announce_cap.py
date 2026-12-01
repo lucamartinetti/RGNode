@@ -7,7 +7,7 @@ is never blocked from them, but slow interfaces may rate-limit it. On LoRa
 had tx_time / 2% to clear; the rest wait in a queue. A path request from a
 LAN-side device always goes out, and one from the backbone waits for the cap.
 
-Two contract agents (contract_agent.py), one on RTNode's local TCP server and
+Two contract agents (contract_agent.py), one on RGNode's local TCP server and
 one on the stand-in backbone (tests/wan-backbone), with a bench build whose
 backbone 1 is that stand-in:
 

@@ -1,4 +1,13 @@
-# RTNode-HeltecV4 — Reticulum Transport Node for Heltec WiFi LoRa 32 V4 (with support for V3)
+# RGNode — Reticulum Gateway Node for Heltec WiFi LoRa 32 V4 (with support for V3)
+
+> **RGNode (Reticulum Gateway Node) is a derivative firmware, not RTNode.** It is derived from
+> [RTNode](https://github.com/jrl290/RTNode-HeltecV4) by jrl290, which is itself
+> derived from the [RNode firmware](https://github.com/markqvist/RNode_Firmware)
+> by Mark Qvist. RGNode split from RTNode at RTNode's v1.0.54 (November 2026)
+> and is developed separately; it is not made or supported by the authors of
+> RTNode or RNode, so report its problems here, not to them. What has changed
+> since the split is in [CHANGELOG.md](CHANGELOG.md). A node running RTNode
+> 1.0.54 can be updated to RGNode and keeps its settings, address and paths.
 
 A custom firmware for the **Heltec WiFi LoRa 32 V4** (ESP32-S3 + SX1262) that operates as a **Transport Node** — bridging a local LoRa radio network with a remote TCP/IP backbone (such as [rmap.world](https://rmap.world)) over WiFi.
 
@@ -18,7 +27,7 @@ For tooling compatibility, version tags can stay numeric (for example `v1.0.30`)
   └──────────┘                │                                rmap.world)
                          LoRa Radio                                ▲
                               │            ┌──────────────┐  WiFi  │
-                       ◄── RF mesh ──────► │ RTNode-HV4  │ ◄─TCP──┘
+                       ◄── RF mesh ──────► │   RGNode    │ ◄─TCP──┘
                               │            │Transport Node│    ▲
                         Other RNodes       └──────────────┘    │
                                                            ┌───┴───┐
@@ -38,7 +47,7 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **Battery guard for solar nodes** — sleeps when the battery runs low or after brownouts in a row, instead of restarting all night, and wakes on a timer to look again ([POWER_GUARD.md](POWER_GUARD.md))
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
-- **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rtnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
+- **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rgnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
 
 ## Hardware
 
@@ -62,14 +71,14 @@ The Heltec V4 has two board revisions that use different front-end modules. The 
 | V4.2 | GC1109 | CSD + CPS (CTX driven by DIO2) | CSD low |
 | V4.3 | KCT8103L | CSD + CTX (CPS driven by DIO2) | CSD + CTX low |
 
-A single `rtnode_heltec_v4` binary runs correctly on both revisions.
+A single `rgnode_heltec_v4` binary runs correctly on both revisions.
 
 #### V4 R8 (8 MB PSRAM)
 
 Heltec also makes the V4 with an **ESP32-S3R8** (8 MB *octal* PSRAM). Its PSRAM
 needs a different driver, and it takes GPIO33–37, so Heltec moved the OLED power
 switch (Vext) to GPIO40 and the LED to GPIO46 and dropped the battery divider's
-control pin. The **`rtnode_heltec_v4_r8`** build has both. So far it has run on
+control pin. The **`rgnode_heltec_v4_r8`** build has both. So far it has run on
 one R8 (October 2026), where WiFi, the setup portal, Bluetooth, the firewall and
 LAN contract tests, and LoRa round trips to a second RTNode all passed
 (`CONTRACT_TESTS.md`). Its range has not been measured.
@@ -92,7 +101,9 @@ range from it; v1.0.52 fixes this.
 
 ### Option A: Web Flasher (easiest — no tools required)
 
-Open **[jrl290.github.io/RTNode-HeltecV4](https://jrl290.github.io/RTNode-HeltecV4/)** in Chrome or Edge, connect your RTNode via USB, and follow the two-step flow:
+RGNode's web flasher comes with its first release (2.0.0); until then use option B or C. RTNode's web flasher (jrl290.github.io/RTNode-HeltecV4) installs RTNode, not RGNode.
+
+Once it is there, open it in Chrome or Edge, connect your node via USB, and follow the two-step flow:
 
 1. **Detect** — click *Detect* and select your device from the browser's serial port picker. The flasher identifies the board (V3 or V4) automatically using PSRAM detection.
 2. **Flash** — choose *Update firmware* (app only, settings preserved) or *Full install* (erases everything — use for first-time installs), then click *Flash Firmware*.
@@ -108,8 +119,8 @@ The easiest way to flash from the command line. You only need Python 3 and a USB
 
 ```bash
 # Clone this repo (or download just flash.py + the firmware binary)
-git clone https://github.com/jrl290/RTNode-HeltecV4.git
-cd RTNode-HeltecV4
+git clone https://github.com/lucamartinetti/RGNode.git
+cd RGNode
 
 # Download the latest Beta firmware from GitHub Releases and flash
 # (auto-detects V3 vs V4 from flash size)
@@ -124,7 +135,7 @@ python flash.py --board v4
 python flash.py --board v4-r8   # V4 with 8 MB PSRAM (chosen automatically on an R8)
 
 # Or flash a local binary
-python flash.py --file rtnode_heltec_v4.bin
+python flash.py --file rgnode_heltec_v4.bin
 ```
 
 By default, `flash.py` uses the bundled `Release/esptool/esptool.py` for reproducible flashing and labels fetched GitHub firmware as **Beta**. Only use `--use-system-esptool` if you explicitly want to override that with a host-installed esptool.
@@ -138,37 +149,37 @@ For development or customization:
 ```bash
 # Prerequisites: PlatformIO installed (VS Code extension or CLI)
 
-git clone https://github.com/jrl290/RTNode-HeltecV4.git
-cd RTNode-HeltecV4
+git clone https://github.com/lucamartinetti/RGNode.git
+cd RGNode
 
 # Build for V4
-pio run -e rtnode_heltec_v4
+pio run -e rgnode_heltec_v4
 
 # Build for V3
-pio run -e rtnode_heltec_v3
+pio run -e rgnode_heltec_v3
 
 # Build for V4 R8 (8 MB octal PSRAM)
-pio run -e rtnode_heltec_v4_r8
+pio run -e rgnode_heltec_v4_r8
 
 # Flash (via PlatformIO)
-pio run -e rtnode_heltec_v4 -t upload
+pio run -e rgnode_heltec_v4 -t upload
 
 # Or create a merged binary and flash with the utility
 python flash.py --merge-only    # creates merged firmware bin
 python flash.py                 # flash it (auto-detects board)
 
 # Monitor serial output (optional)
-pio device monitor -e rtnode_heltec_v4
+pio device monitor -e rgnode_heltec_v4
 ```
 
 ### Option D: Manual esptool Flash
 
-If you have the merged binary (`rtnode_heltec_v4.bin`), you can flash it with a single esptool command:
+If you have the merged binary (`rgnode_heltec_v4.bin`), you can flash it with a single esptool command:
 
 ```bash
 esptool.py --chip esp32s3 --port /dev/ttyACM0 --baud 921600 \
   write_flash -z --flash_mode qio --flash_freq 80m --flash_size 16MB \
-  0x0 rtnode_heltec_v4.bin
+  0x0 rgnode_heltec_v4.bin
 ```
 
 Replace `/dev/ttyACM0` with your serial port (`/dev/cu.usbmodem*` on macOS, `COM3` on Windows).
@@ -183,7 +194,7 @@ The config portal activates automatically on:
 - **First boot** — when no saved configuration exists
 - **Button hold >5 seconds** — hold the PRG button for 5+ seconds, the device reboots into config mode
 
-When active, the device creates a WiFi access point named **`RTNode-Setup`** (open network). A captive portal should appear automatically when you connect; if not, browse to `http://192.168.4.1`.
+When active, the device creates a WiFi access point named **`RGNode-Setup`** (open network). A captive portal should appear automatically when you connect; if not, browse to `http://192.168.4.1`.
 
 ### Config Page Options
 
@@ -242,7 +253,7 @@ Optional: announce this node and its parameters on the Reticulum network so exte
 When enabled, the firmware periodically (~every 6 hours, matching the Reticulum default) emits an interface-discovery announce as described in the [Reticulum manual](https://reticulum.network/manual/interfaces.html). The announce is sent on the destination `rnstransport.discovery.interface` and contains:
 
 - Interface type (`RNodeInterface`) and the node's transport-identity hash
-- Discovery name (`RTNode-<short-hash>`)
+- Discovery name (`RGNode-<short-hash>`)
 - Latitude, longitude and height (decimal degrees / metres)
 - Operating LoRa parameters (frequency, bandwidth, spreading factor, coding rate)
 - IFAC network name and key — only when **Publish Network Access (IFAC)** is set to Yes (default No), as in Reticulum's `publish_ifac`
@@ -264,7 +275,7 @@ Optional: let a collector ask this node how it is doing (battery, uptime, airtim
 | Field | Description |
 |-------|-------------|
 | **Telemetry** | Enable/Disable. Enabled, the node has an LXMF address and announces it |
-| **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rtnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
+| **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rgnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
 | **Announce the telemetry address every** | 1 to 24 hours (default 2) |
 | **Telemetry Address** | Shown, not set: this node's LXMF address, to give to the collector. Available after the first normal boot |
 
@@ -296,7 +307,7 @@ The 128×64 OLED is split into two panels:
 ### Right Panel — Device Info (64×64)
 
 ```
- ▓▓ RTNode-HV4 ▓▓  ← title bar (inverted)
+ ▓▓  RGNode    ▓▓  ← title bar (inverted)
  867.200MHz       ← LoRa frequency
  SF7 125k         ← spreading factor & bandwidth
  ────────────────  ← separator
@@ -340,7 +351,7 @@ is configured.
 
 When both WiFi and the local TCP server are enabled, a TCP server on the WiFi network allows local Reticulum nodes to connect. Announces are forwarded freely to and from local TCP clients (matching standard Reticulum transport node behaviour). Also registered as a local-client interface so Transport forwards announces, link packets, and proofs to connected clients.
 
-Local TCP clients should be endpoint clients, not transport routers. If an application such as Meshchat is configured with Reticulum transport mode enabled, it can relay WAN-scale traffic into RTNode through the LAN side, even when RTNode's own WAN/backbone interface is disabled. That defeats the firewall model and can fill routing/cache state from the trusted side. Disable transport mode on Meshchat/Reticulum clients connected to the Local TCP Server unless you are intentionally testing bounded LAN-side transport behavior.
+Local TCP clients should be endpoint clients, not transport routers. If an application such as Meshchat is configured with Reticulum transport mode enabled, it can relay WAN-scale traffic into RGNode through the LAN side, even when RGNode's own WAN/backbone interface is disabled. That defeats the firewall model and can fill routing/cache state from the trusted side. Disable transport mode on Meshchat/Reticulum clients connected to the Local TCP Server unless you are intentionally testing bounded LAN-side transport behavior.
 
 **Implementation details:**
 - Each TCP interface must have a **unique name** to produce a unique interface hash — the backbone uses `"TcpInterface"` and the local server uses `"LocalTcpInterface"`. Without distinct names, both interfaces produce the same hash, causing the interface map lookup to fail when routing packets.
@@ -353,7 +364,7 @@ The ESP32-S3 has limited RAM compared to a desktop Reticulum node. Several custo
 
 ### Table Size Limits
 
-| Table | Default (Desktop) | RTNode-HeltecV4 | Rationale |
+| Table | Default (Desktop) | RGNode | Rationale |
 |-------|-------------------|-----------|-----------|
 | Path table (`_destination_table`) | Unbounded | **24 entries**; **256** with the Reticulum heap in PSRAM (V4) | Prevents unbounded growth; the least recently heard or used path is evicted first |
 | Hash list (`_hashlist`) | 1,000,000 | **100** | Packet dedup list; small is fine for low-throughput LoRa |
@@ -364,7 +375,7 @@ The ESP32-S3 has limited RAM compared to a desktop Reticulum node. Several custo
 
 ### Timeout Reductions
 
-| Setting | Default | RTNode-HeltecV4 | Rationale |
+| Setting | Default | RGNode | Rationale |
 |---------|---------|-----------|-----------|
 | Destination timeout | 7 days | **1 day** | Free memory faster; stale paths re-resolve automatically |
 | Pathfinder expiry | 7 days | **1 day** | Same as above |
@@ -465,11 +476,11 @@ Set the transport node's **Local TCP Server** to **Enabled** (port 4242).
 | `flash.py` | Python CLI flash utility — list serial ports, download from GitHub, merge & flash firmware |
 | `docs/index.html` | Browser-based web flasher — auto-detects board, two-step Detect + Flash UI, no Python required |
 | `Boards.h` | Board variant definitions for V3 and V4 |
-| `platformio.ini` | Build targets: `rtnode_heltec_v3`, `rtnode_heltec_v4`, and `rtnode_heltec_v4-local` |
+| `platformio.ini` | Build targets: `rgnode_heltec_v3`, `rgnode_heltec_v4`, and `rgnode_heltec_v4-local` |
 
 ### Library Patches
 
-The firmware depends on [microReticulum](https://github.com/attermann/microReticulum) `0.2.4`, automatically fetched by PlatformIO on first build. After the first build, the library sources under `.pio/libdeps/rtnode_heltec_v4/microReticulum/src/` need the patches described in "Routing & Memory Customizations" above. Key files modified:
+The firmware depends on [microReticulum](https://github.com/attermann/microReticulum) `0.2.4`, automatically fetched by PlatformIO on first build. After the first build, the library sources under `.pio/libdeps/rgnode_heltec_v4/microReticulum/src/` need the patches described in "Routing & Memory Customizations" above. Key files modified:
 
 | File | Changes |
 |------|---------|
@@ -493,8 +504,8 @@ main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
 | `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |
 | `tests/qemu_upgrade/run.sh` | In QEMU: a node's files, settings and identity carry over from the previous ESP32 platform to this one, and back, and between Arduino's storage libraries and the firmware's own (ESP-IDF). |
 | `tests/qemu_crypto/run.sh` | In QEMU: the stack's cryptography on the board's own libraries (ESP-IDF's PSA Crypto on the SHA and AES units, libsodium) against Reticulum's results. |
-| `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rtnode_heltec_v4_emu`) starts as far as its setup portal. |
-| `tests/host_node/run.sh` | RTNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
+| `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rgnode_heltec_v4_emu`) starts as far as its setup portal. |
+| `tests/host_node/run.sh` | RGNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
 
 The `tests/bench_*.py` scripts need boards.
 
@@ -512,16 +523,18 @@ This project is licensed under the **GNU General Public License v3.0** — see [
 
 Two files implement other projects' Bluetooth LE protocols and keep those projects' licenses, which GPL-3.0 allows:
 - [`BlePrns.h`](BlePrns.h) — the native protocol of [Prns](https://github.com/KenAKAFrosty/Prns), the work of The Prns Authors (MIT OR Apache-2.0, see [licenses/Prns-LICENSE-MIT](licenses/Prns-LICENSE-MIT) and [licenses/Prns-LICENSE-APACHE](licenses/Prns-LICENSE-APACHE)).
-- [`BleColumba.h`](BleColumba.h) — the protocol of [ble-reticulum](https://github.com/torlando-tech/ble-reticulum) by torlando-tech (MIT, see [licenses/ble-reticulum-LICENSE](licenses/ble-reticulum-LICENSE)), as [Columba](https://github.com/torlando-tech/columba) speaks it. RTNode also follows Columba's 15-second keepalive; no Columba code is used.
+- [`BleColumba.h`](BleColumba.h) — the protocol of [ble-reticulum](https://github.com/torlando-tech/ble-reticulum) by torlando-tech (MIT, see [licenses/ble-reticulum-LICENSE](licenses/ble-reticulum-LICENSE)), as [Columba](https://github.com/torlando-tech/columba) speaks it. RGNode also follows Columba's 15-second keepalive; no Columba code is used.
 
 Based on:
-- [RNode Firmware](https://github.com/markqvist/RNode_Firmware) by Mark Qvist (GPL-3.0)
+- [RTNode](https://github.com/jrl290/RTNode-HeltecV4) by jrl290 (GPL-3.0), from which RGNode split at
+  RTNode's v1.0.54; the changes since are listed in [CHANGELOG.md](CHANGELOG.md)
+- [RNode Firmware](https://github.com/markqvist/RNode_Firmware) by Mark Qvist (GPL-3.0), on which RTNode is built
 - [microReticulum](https://github.com/attermann/microReticulum) by Chad Attermann (Apache-2.0, see
-  [lib/microReticulum/LICENSE](lib/microReticulum/LICENSE)). RTNode carries a modified copy; each file
+  [lib/microReticulum/LICENSE](lib/microReticulum/LICENSE)). RGNode carries a modified copy; each file
   we changed says so at the top.
 
-RTNode works with [Reticulum](https://reticulum.network/) nodes, but nothing we added is translated
-from the Python reference implementation, which is under the Reticulum License. Where RTNode needs
+RGNode works with [Reticulum](https://reticulum.network/) nodes, but nothing we added is translated
+from the Python reference implementation, which is under the Reticulum License. Where RGNode needs
 to behave as a Reticulum node does, the behaviour is described in
 [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) and the code is written from that description.
 

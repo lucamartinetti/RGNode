@@ -1,10 +1,44 @@
 # Changelog
 
-This fork split from RTNode ([jrl290/RTNode-HeltecV4](https://github.com/jrl290/RTNode-HeltecV4))
-at 82ae046, its v1.0.54, and is maintained separately from here on. Changes
-are listed newest first; the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+RGNode is a derivative of RTNode ([jrl290/RTNode-HeltecV4](https://github.com/jrl290/RTNode-HeltecV4)),
+itself a derivative of the RNode firmware. It split from RTNode at 82ae046,
+RTNode's v1.0.54, and is maintained separately from here on; everything below
+is a change made after that split. Changes are listed newest first; the format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.0 (not yet released)
+
+### Changed (name and version)
+
+- Renamed to RGNode (Reticulum Gateway Node), so that it is not taken for RTNode: the setup WiFi
+  (`RGNode-Setup`), the setup page, the screen, the node's advertised name
+  (`RGNode-…`), its mDNS name (`rgnode<XXXX>.local` when none is set), the
+  log prefix (`[RGNode]`), the build environments (`rgnode_heltec_v4`, …)
+  and with them the release files. `flash.py` fetches RGNode's releases,
+  where it fetched RTNode's.
+- The build flags are `RGNODE_*` (`RGNODE_BLE`, `RGNODE_ETH_USB`,
+  `RGNODE_BENCH_WAN_HOST`, …), where they were `RTNODE_*`. A build given an
+  old one stops and names the new one, rather than leaving out what the
+  flag turned on.
+- The bench and test names say RGNode too: the bench build's IFAC network
+  `rgnode-bench`, the LoRa suite's options (`--rgnode-port`,
+  `--rgnode-host`, `--rgnode-tcp-port`), and the app names the bench and
+  interop scripts announce (`rgnodebench`, `rgnodestamps`, `rgnode_probe`).
+- Version 2.0.0, following RTNode 1.0.54, so that versions keep rising for
+  nodes that ran RTNode.
+- What a node keeps has RGNode's names too: the NVS namespace `rgnode`, the
+  settings marker "RG", the Bluetooth address seed `rgnode-ble`. A node
+  updated from RTNode moves its own at its first start (`FromRTNode.h`): the
+  namespace's entries are copied and the old ones erased, the marker is
+  rewritten, and the node keeps its Bluetooth address, which phones know
+  (only nodes set up new use the new seed). A power cut during it is finished
+  by the next start. Going back to a firmware from before 2.0.0 afterwards
+  opens the setup portal.
+- Telemetry: the metrics are `rgnode_*`, the custom label `rgnode`, the
+  collector `tools/rgnode_telemetry.py`. The collector reads replies labelled
+  `rtnode` too, from nodes still on RTNode's firmware; TELEMETRY.md says how a
+  dashboard keeps the history under the old names. `tests/old_names.sh` checks
+  that the old names are used nowhere else.
 
 ### Added
 
@@ -12,7 +46,7 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   and the node stamps its own announces and path requests, the stamps found in
   the background and kept in NVS (RETICULUM_BEHAVIOUR.md §8).
 - Telemetry over LXMF: a node answers a listed collector with its battery,
-  uptime, airtime and traffic; `tools/rtnode_telemetry.py` collects for
+  uptime, airtime and traffic; `tools/rgnode_telemetry.py` collects for
   Prometheus (TELEMETRY.md).
 - Battery guard for solar nodes: deep sleep below 3.40 V, back above 3.55 V,
   and growing pauses after repeated brownouts (POWER_GUARD.md).
@@ -30,7 +64,7 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   request; and on the LXMF reader.
 - QEMU tests: `tests/qemu_upgrade` (a node's files and settings across the
   platform change) and `tests/qemu_firmware` (the whole V4 firmware starts,
-  in the emulator build `rtnode_heltec_v4_emu`), with `tests/qemu_power`, in
+  in the emulator build `rgnode_heltec_v4_emu`), with `tests/qemu_power`, in
   CI.
 - PLATFORM.md: what the firmware depends on, which libraries to keep or
   replace, and a step-by-step way off Arduino onto plain ESP-IDF.
@@ -231,6 +265,12 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   list raised a TypeError that ended `serve`. Malformed replies are now
   refused like any other reply that is not telemetry, and no error from one
   node's reply stops the collector.
+- microReticulum is Apache-2.0, which asks that each changed file say so. Ten
+  files changed since the split said nothing, and two had lost RTNode's
+  notice when their cryptography was replaced. Every file changed since the
+  split now says it was changed for RGNode (after RTNode, where RTNode had
+  changed it too), and so does the one changed CherryUSB file, whose change
+  `lib/CherryUSB/RTNODE.md` now lists.
 
 ### Changed (security)
 

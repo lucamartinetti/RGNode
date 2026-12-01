@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A real Columba phone, reached only through RTNode's Bluetooth interface.
+"""A real Columba phone, reached only through RGNode's Bluetooth interface.
 
 A Reticulum + LXMF client here, on the node's local TCP server, asks for a
 path to the phone's LXMF delivery destination — which only the phone can
@@ -14,7 +14,7 @@ Columba logs its delivery destination at start ("Ratchets enabled on
 
 With --listen SECONDS the client then announces itself, so the phone can
 reply, and stays up that long printing whatever arrives: the reply comes
-back phone -> Bluetooth -> RTNode -> TCP.
+back phone -> Bluetooth -> RGNode -> TCP.
 """
 import argparse
 import os
@@ -43,20 +43,20 @@ def main():
     import RNS
     import LXMF
 
-    work = tempfile.mkdtemp(prefix="rtnode-ble-columba-")
+    work = tempfile.mkdtemp(prefix="rgnode-ble-columba-")
     os.makedirs(os.path.join(work, "rns"))
     with open(os.path.join(work, "rns", "config"), "w") as f:
         f.write("[reticulum]\n  enable_transport = No\n  share_instance = No\n[logging]\n  loglevel = 2\n"
-                "[interfaces]\n  [[RTNode TCP]]\n    type = TCPClientInterface\n    enabled = yes\n"
+                "[interfaces]\n  [[RGNode TCP]]\n    type = TCPClientInterface\n    enabled = yes\n"
                 f"    ingress_control = No\n    target_host = {args.host}\n    target_port = {args.port}\n")
     RNS.Reticulum(os.path.join(work, "rns"))
     identity = RNS.Identity()
     router = LXMF.LXMRouter(identity=identity, storagepath=os.path.join(work, "lxmf"))
-    source = router.register_delivery_identity(identity, display_name="RTNode bench")
+    source = router.register_delivery_identity(identity, display_name="RGNode bench")
     replies = []
     router.register_delivery_callback(lambda m: replies.append((time.time(), m)))
     time.sleep(3)  # the TCP connection
-    print(f"   this client is {RNS.prettyhexrep(source.hash)} (\"RTNode bench\")", flush=True)
+    print(f"   this client is {RNS.prettyhexrep(source.hash)} (\"RGNode bench\")", flush=True)
 
     phone = bytes.fromhex(args.destination)
     failures = []
@@ -74,9 +74,9 @@ def main():
     print(f"   the phone asks for stamp cost {router.get_outbound_stamp_cost(phone)}", flush=True)
     outcome = {}
     message = LXMF.LXMessage(recipient, source,
-                             f"RTNode Bluetooth test, {time.strftime('%H:%M:%S')}: sent over TCP to RTNode, "
+                             f"RGNode Bluetooth test, {time.strftime('%H:%M:%S')}: sent over TCP to RGNode, "
                              "then Bluetooth to this phone.",
-                             title="RTNode BLE test", desired_method=LXMF.LXMessage.DIRECT)
+                             title="RGNode BLE test", desired_method=LXMF.LXMessage.DIRECT)
     message.register_delivery_callback(lambda m: outcome.setdefault("delivered", time.time()))
     message.register_failed_callback(lambda m: outcome.setdefault("failed", time.time()))
     sent = time.time()
@@ -107,7 +107,7 @@ def main():
     for failure in failures:
         print("FAIL: " + failure, flush=True)
     if not failures:
-        print("PASS: path and direct LXMF delivery to Columba through RTNode's Bluetooth"
+        print("PASS: path and direct LXMF delivery to Columba through RGNode's Bluetooth"
               + (", and the phone's reply came back" if args.listen else ""), flush=True)
     os._exit(1 if failures else 0)
 

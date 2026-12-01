@@ -141,10 +141,10 @@ void wifi_remote_start() {
   else                               { wifi_remote_stop(); }
 
 #ifdef FIREWALL_MODE
-  // RTNode runs Reticulum itself, and LAN clients use its local TCP server
+  // RGNode runs Reticulum itself, and LAN clients use its local TCP server
   // (TcpInterface). RNode's WiFi host port (7633) would give any device on
-  // the LAN the radio's KISS controls with no password, so RTNode never
-  // opens it (James, 2026-10-01).
+  // the LAN the radio's KISS controls with no password, so RGNode, like RTNode,
+  // never opens it (James, 2026-10-01).
   remote_listener.end(); wr_state = WR_STATE_OFF;
 #else
   if (wifi_initialized == true) {

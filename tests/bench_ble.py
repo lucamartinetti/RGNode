@@ -20,7 +20,7 @@ The control file (default tests/bench-results/ble-peer/control.json) holds
 traffic), {"mode": "off"} (disconnected) or {"mode": "relay"}; it is read
 every second. Records go to tests/bench-results/ble-peer/log.jsonl.
 
-Relay mode is for the RTNode Bluetooth interface (BleInterface.h): the peer
+Relay mode is for the RGNode Bluetooth interface (BleInterface.h): the peer
 acts as a ble-reticulum v2.2 central, as Columba does — reads the node's
 identity, subscribes to TX, writes its own 16-byte identity to RX, sends a
 0x00 keepalive every 15 s — and bridges whole Reticulum packets to and from
@@ -30,7 +30,7 @@ fragments, and packets reassembled from notifications go to udp_out (default
 through the node (tests/bench_ble_rns.py). "chunk" caps fragment payloads to
 exercise reassembly.
 
-Needs the spike build (env rtnode_heltec_v4_bench_ble) and Bluetooth access
+Needs the spike build (env rgnode_heltec_v4_bench_ble) and Bluetooth access
 for the app running it. macOS asks once in Terminal; it refuses without
 asking for tools run from the Claude app.
 """

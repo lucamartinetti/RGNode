@@ -5,7 +5,7 @@ A flooding client (F) announces five fresh destinations a second for 70 s,
 then stays connected and silent. An observer (B), connected first on its own
 TCP connection, records when it hears each of F's destinations.
 
-In RTNode's ingress control (RETICULUM_BEHAVIOUR.md §1) the burst ends once
+In RGNode's ingress control (RETICULUM_BEHAVIOUR.md §1) the burst ends once
 the rate is back under the threshold and has not reached it for 15 s; held
 announces are released from then on, one every 5 s, fewest hops first (all
 of F's have the same hops, so oldest first), by a job that runs every 5 s.
@@ -67,7 +67,7 @@ def write_config(directory, host, port):
             "[logging]\n"
             "  loglevel = 2\n"
             "[interfaces]\n"
-            "  [[RTNode local TCP]]\n"
+            "  [[RGNode local TCP]]\n"
             "    type = TCPClientInterface\n"
             "    enabled = yes\n"
             # B must hear what the node sends when it sends it, not hold it
@@ -103,7 +103,7 @@ def main():
     time.sleep(10)
 
     import RNS
-    work = tempfile.mkdtemp(prefix="rtnode-ingress-release-")
+    work = tempfile.mkdtemp(prefix="rgnode-ingress-release-")
     write_config(os.path.join(work, "observer"), args.host, args.port)
     RNS.Reticulum(os.path.join(work, "observer"))
     observer = Observer()

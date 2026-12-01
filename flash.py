@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-RTNode-HeltecV4 Flash Utility
+RGNode Flash Utility
 
-Flash the RTNode-HeltecV4 transport node firmware to a Heltec WiFi LoRa 32 V3 or V4.
+Flash the RGNode transport node firmware to a Heltec WiFi LoRa 32 V3 or V4.
 No PlatformIO required — just Python 3 and a USB cable.
 
 By default, downloads the latest Beta firmware from GitHub Releases (if newer than
@@ -63,7 +63,7 @@ RELEASE_NOTE    = "lightly tested unless explicitly marked stable"
 CHIP            = "esp32s3"
 FLASH_MODE      = "qio"    # Global default; overridden by board profile
 FLASH_FREQ      = "80m"
-GITHUB_REPO     = "jrl290/RTNode-HeltecV4"
+GITHUB_REPO     = "lucamartinetti/RGNode"
 
 # Runtime state (set automatically during main())
 _flash_mode_override = None    # CLI --flash-mode sets this; otherwise board profile wins
@@ -81,7 +81,7 @@ APP_ADDR        = 0x10000
 # and merged binary name.
 
 # Single archive name released on GitHub — contains every board/flash-size variant.
-FIRMWARE_ARCHIVE   = "rtnode_firmware.zip"
+FIRMWARE_ARCHIVE   = "rgnode_firmware.zip"
 # Conservative default when flash size can't be detected: 8MB firmware runs on
 # any device (8MB or larger); a 16MB image on an 8MB device crashes at boot.
 DEFAULT_FLASH_SIZE = "8MB"
@@ -99,10 +99,10 @@ BOARD_PROFILES = {
         "flash_mode": "dio",
         "flash_variants": {
             "16MB": {
-                "pio_env":      "rtnode_heltec_v4",
-                "build_dir":    ".pio/build/rtnode_heltec_v4",
-                "firmware_bin": "rtnode_heltec_v4.bin",
-                "merged_bin":   "rtnode_heltec_v4_merged.bin",
+                "pio_env":      "rgnode_heltec_v4",
+                "build_dir":    ".pio/build/rgnode_heltec_v4",
+                "firmware_bin": "rgnode_heltec_v4.bin",
+                "merged_bin":   "rgnode_heltec_v4_merged.bin",
             },
         },
     },
@@ -116,10 +116,10 @@ BOARD_PROFILES = {
         "flash_mode": "dio",
         "flash_variants": {
             "16MB": {
-                "pio_env":      "rtnode_heltec_v4_r8",
-                "build_dir":    ".pio/build/rtnode_heltec_v4_r8",
-                "firmware_bin": "rtnode_heltec_v4_r8.bin",
-                "merged_bin":   "rtnode_heltec_v4_r8_merged.bin",
+                "pio_env":      "rgnode_heltec_v4_r8",
+                "build_dir":    ".pio/build/rgnode_heltec_v4_r8",
+                "firmware_bin": "rgnode_heltec_v4_r8.bin",
+                "merged_bin":   "rgnode_heltec_v4_r8_merged.bin",
             },
         },
     },
@@ -130,10 +130,10 @@ BOARD_PROFILES = {
         "flash_mode": "dio",
         "flash_variants": {
             "8MB": {
-                "pio_env":      "rtnode_heltec_v3",
-                "build_dir":    ".pio/build/rtnode_heltec_v3",
-                "firmware_bin": "rtnode_heltec_v3.bin",
-                "merged_bin":   "rtnode_heltec_v3_merged.bin",
+                "pio_env":      "rgnode_heltec_v3",
+                "build_dir":    ".pio/build/rgnode_heltec_v3",
+                "firmware_bin": "rgnode_heltec_v3.bin",
+                "merged_bin":   "rgnode_heltec_v3_merged.bin",
             },
         },
     },
@@ -686,7 +686,7 @@ def _fetch_release_info(tag=None):
 def fetch_firmware(board_key, flash_size, release_tag=None):
     """Fetch firmware from the GitHub release archive, using cache when possible.
 
-    Downloads ``rtnode_firmware.zip`` once and extracts the correct binary for
+    Downloads ``rgnode_firmware.zip`` once and extracts the correct binary for
     the given board/flash-size combination.  Falls back gracefully to the old
     per-board binary if the archive is not present in the release (backward compat).
 
@@ -1228,7 +1228,7 @@ def _monitor_boot(port, timeout=8):
                     ser.close()
                     return False, output
                 # Any application output means boot succeeded
-                if "[RTNode]" in output or "Node" in output or "WiFi" in output:
+                if "[RGNode]" in output or "Node" in output or "WiFi" in output:
                     ser.close()
                     return True, output
     except Exception:
@@ -1252,7 +1252,7 @@ def _monitor_boot(port, timeout=8):
 def main():
     global _board, _detected_flash_size
     parser = argparse.ArgumentParser(
-        description="RTNode-HeltecV4 Flash Utility — flash transport node firmware to Heltec V3/V4",
+        description="RGNode Flash Utility — flash transport node firmware to Heltec V3/V4",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -1384,7 +1384,7 @@ Examples:
 
     print()
     print("╔══════════════════════════════════════════╗")
-    print("║    RTNode-HeltecV4 Flash Utility         ║")
+    print("║    RGNode Flash Utility                  ║")
     print(f"║  {bp['name']:^40s}  ║")
     print("╚══════════════════════════════════════════╝")
     print()

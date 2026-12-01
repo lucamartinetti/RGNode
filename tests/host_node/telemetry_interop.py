@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Telemetry over LXMF between RTNode's code and Python LXMF, on a host.
+"""Telemetry over LXMF between RGNode's code and Python LXMF, on a host.
 
     phone --- host_node --- server --- collector, stranger
         LAN side       backbone
@@ -9,9 +9,9 @@ and, for a node that has LoRa only:
     host_node B --- air --- host_node A --- server --- collector
               LAN side of both       backbone
 
-host_node is RTNode's transport and its telemetry responder built for the
+host_node is RGNode's transport and its telemetry responder built for the
 host (host_node.cpp, TelemetryResponder.h), answering with made-up values.
-The collector is tools/rtnode_telemetry.py, on Python Reticulum and LXMF
+The collector is tools/rgnode_telemetry.py, on Python Reticulum and LXMF
 (telemetry_agent.py); the stranger is another one, which the node does not
 list. The server is a Python transport node that requires stamps, as
 Reticulum 1.6.2 is to do by default; the phone and the air are plain Python
@@ -44,16 +44,16 @@ STALE_AFTER = 72            # Transport's PATH_STALE_THRESHOLD, seconds
 
 # What host_node.cpp makes up, as the collector should give it out.
 MADE_UP = {
-    "rtnode_boots_total": 7,
-    "rtnode_uptime_seconds": 4242,
-    "rtnode_battery_volts": 3.987,
-    "rtnode_battery_percent": 87,
-    "rtnode_lora_online": 1,
-    "rtnode_wifi_connected": 0,
-    "rtnode_battery_charging": 0,
-    "rtnode_lora_noise_floor_dbm": -112,
-    "rtnode_lora_last_snr_db": -9.25,
-    'rtnode_info{version="1.54"}': 1,
+    "rgnode_boots_total": 7,
+    "rgnode_uptime_seconds": 4242,
+    "rgnode_battery_volts": 3.987,
+    "rgnode_battery_percent": 87,
+    "rgnode_lora_online": 1,
+    "rgnode_wifi_connected": 0,
+    "rgnode_battery_charging": 0,
+    "rgnode_lora_noise_floor_dbm": -112,
+    "rgnode_lora_last_snr_db": -9.25,
+    'rgnode_info{version="1.54"}': 1,
 }
 
 
@@ -134,7 +134,7 @@ class Report:
 
 
 def values_as_made_up(metrics, backbone):
-    expected = dict(MADE_UP, rtnode_backbone_connected=1 if backbone else 0)
+    expected = dict(MADE_UP, rgnode_backbone_connected=1 if backbone else 0)
     wrong = ["%s is %r, not %r" % (name, metrics.get(name), value) for name, value in expected.items()
              if metrics.get(name) is None or abs(metrics[name] - value) > 1e-9]
     # The counters of the node's links are real. The request came in, and the
@@ -143,7 +143,7 @@ def values_as_made_up(metrics, backbone):
     counted = [("wan", "rx"), ("wan", "tx"), ("lora", "tx")] if backbone else [("lora", "rx"), ("lora", "tx")]
     for side, way in counted:
         for what in ("packets", "bytes"):
-            name = 'rtnode_interface_%s_%s_total{side="%s"}' % (way, what, side)
+            name = 'rgnode_interface_%s_%s_total{side="%s"}' % (way, what, side)
             if not metrics.get(name, 0) > 0:
                 wrong.append("%s is %r" % (name, metrics.get(name)))
     if not backbone and any('side="wan"' in name for name in metrics):
@@ -186,8 +186,8 @@ def gateway(binary, python, work, port, report):
             return
         wrong = values_as_made_up(first["metrics"], backbone=True)
         report.check("values", not wrong, "; ".join(wrong))
-        report.check("counts-its-replies", first["metrics"].get("rtnode_telemetry_replies_total") == replies,
-                     "says %r before this one" % first["metrics"].get("rtnode_telemetry_replies_total"))
+        report.check("counts-its-replies", first["metrics"].get("rgnode_telemetry_replies_total") == replies,
+                     "says %r before this one" % first["metrics"].get("rgnode_telemetry_replies_total"))
         replies += 1
 
         # One reply to a requester in REPLY_INTERVAL seconds.
@@ -195,12 +195,12 @@ def gateway(binary, python, work, port, report):
         report.check("too-soon", not at_once["answered"], "asked again at once: %s" % ("answered" if at_once["answered"] else "no answer"))
         time.sleep(REPLY_INTERVAL + 2)
         later = collector.pull(address, 30)
-        report.check("after-the-interval", later["answered"] and later["metrics"].get("rtnode_telemetry_replies_total") == replies
-                     and later["metrics"].get("rtnode_telemetry_rejected_total", 0) >= 1,
-                     "replies before it %r, messages not answered %r" % (later["metrics"].get("rtnode_telemetry_replies_total"),
-                                                                        later["metrics"].get("rtnode_telemetry_rejected_total")))
+        report.check("after-the-interval", later["answered"] and later["metrics"].get("rgnode_telemetry_replies_total") == replies
+                     and later["metrics"].get("rgnode_telemetry_rejected_total", 0) >= 1,
+                     "replies before it %r, messages not answered %r" % (later["metrics"].get("rgnode_telemetry_replies_total"),
+                                                                        later["metrics"].get("rgnode_telemetry_rejected_total")))
         replies += 1 if later["answered"] else 0
-        rejected = later["metrics"].get("rtnode_telemetry_rejected_total", 0)
+        rejected = later["metrics"].get("rgnode_telemetry_rejected_total", 0)
 
         # Someone the node does not list, and someone using a listed address.
         unlisted = stranger.pull(address, 25)
@@ -222,11 +222,11 @@ def gateway(binary, python, work, port, report):
         # None of that was answered, and all of it was counted.
         time.sleep(REPLY_INTERVAL + 2)
         after = collector.pull(address, 30)
-        report.check("only-the-listed", after["answered"] and after["metrics"].get("rtnode_telemetry_replies_total") == replies
-                     and after["metrics"].get("rtnode_telemetry_rejected_total", 0) > rejected,
+        report.check("only-the-listed", after["answered"] and after["metrics"].get("rgnode_telemetry_replies_total") == replies
+                     and after["metrics"].get("rgnode_telemetry_rejected_total", 0) > rejected,
                      "replies before it %r (expected %d), messages not answered %r (before: %r)"
-                     % (after["metrics"].get("rtnode_telemetry_replies_total"), replies,
-                        after["metrics"].get("rtnode_telemetry_rejected_total"), rejected))
+                     % (after["metrics"].get("rgnode_telemetry_replies_total"), replies,
+                        after["metrics"].get("rgnode_telemetry_rejected_total"), rejected))
         replies += 1 if after["answered"] else 0
 
         # The path back to the collector is by now older than Transport
@@ -242,7 +242,7 @@ def gateway(binary, python, work, port, report):
         node.stop()
         node.start()
         restarted = collector.pull(address, 120)
-        report.check("node-restarted", restarted["answered"] and restarted["metrics"].get("rtnode_telemetry_replies_total") == 0,
+        report.check("node-restarted", restarted["answered"] and restarted["metrics"].get("rgnode_telemetry_replies_total") == 0,
                      "%.1f s" % restarted["seconds"] if restarted["answered"] else "no answer")
 
         # The collector restarts, with its identity kept.
@@ -320,7 +320,7 @@ def main():
     args = parser.parse_args()
 
     only = [name.strip() for name in args.only.split(",")] if args.only else None
-    work_root = tempfile.mkdtemp(prefix="rtnode-telemetry-")
+    work_root = tempfile.mkdtemp(prefix="rgnode-telemetry-")
     print("logs in %s" % work_root, flush=True)
 
     report = Report()

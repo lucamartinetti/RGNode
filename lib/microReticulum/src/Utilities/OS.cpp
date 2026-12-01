@@ -1,6 +1,7 @@
 // microReticulum, by Chad Attermann, Apache-2.0 (lib/microReticulum/LICENSE).
-// Changed for RTNode (https://github.com/jrl290/RTNode-HeltecV4); the changes
-// are in RTNode's git history.
+// Changed for RTNode (https://github.com/jrl290/RTNode-HeltecV4), then for
+// RGNode (https://github.com/lucamartinetti/RGNode); the changes are in
+// RGNode's git history, which includes RTNode's.
 
 #include "OS.h"
 
@@ -145,7 +146,7 @@ static void tlsf_create_pool() {
 #if defined(ESP32)
 	_new_in_psram = ESP.getPsramSize() > 0;
 #endif
-#ifdef RTNODE_BENCH_NO_PSRAM
+#ifdef RGNODE_BENCH_NO_PSRAM
 	// Bench only: run as a board whose PSRAM did not start (a V4 with octal
 	// PSRAM under the quad build, issue #44).
 	_new_in_psram = false;

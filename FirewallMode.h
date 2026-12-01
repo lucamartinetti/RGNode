@@ -21,7 +21,7 @@
 //   - WAN→LAN traffic is filtered unless a LAN device has "punched a hole"
 //     by referencing the source or a LAN device has been referenced first.
 //
-// RTNode operates with a LoRa mesh interface plus up to four
+// RGNode operates with a LoRa mesh interface plus up to four
 // TCP backbone client interfaces:
 //
 //   1. LoRaInterface (MODE_GATEWAY) — radio side, handles LoRa mesh
@@ -81,9 +81,9 @@
 #define ADDR_CONF_IFAC_EN   0xD6  // IFAC enable flag (1 byte, 0x73 = enabled)
 #define ADDR_CONF_IFAC_NAME 0xD7  // Network name (33 bytes, null-terminated)
 #define ADDR_CONF_IFAC_PASS 0xF8  // Passphrase (33 bytes, null-terminated)
-#define ADDR_CONF_APP_MARKER0 0x119 // RTNode app marker byte 0
-#define ADDR_CONF_APP_MARKER1 0x11A // RTNode app marker byte 1
-#define ADDR_CONF_APP_VERSION 0x11B // RTNode app config version
+#define ADDR_CONF_APP_MARKER0 0x119 // app marker byte 0
+#define ADDR_CONF_APP_MARKER1 0x11A // app marker byte 1
+#define ADDR_CONF_APP_VERSION 0x11B // app config version
 // Device advertisement settings (advertise this node's parameters and
 // optional GPS coordinates to the Reticulum network so external maps such
 // as rmap.world can pin it). Stored after the app version markers so the
@@ -124,8 +124,10 @@
 // Total: 0x281 (642 bytes — still within the extended CONFIG area used on ESP32)
 
 #define FIREWALL_ENABLE_BYTE 0x73
+// "RG". RTNode's was "RT": FromRTNode.h rewrites it on a node updated from
+// RTNode before this is checked, so that the node does not open the portal.
 #define FIREWALL_APP_MARKER0 0x52
-#define FIREWALL_APP_MARKER1 0x54
+#define FIREWALL_APP_MARKER1 0x47
 #define FIREWALL_APP_VERSION 0x01
 
 // ─── Firewall Mode Runtime State ─────────────────────────────────────────────
@@ -182,7 +184,7 @@ struct FirewallState {
     // mDNS / Bonjour service.  When disabled the device publishes nothing on
     // multicast and is only reachable by IP.  Enabled by default.
     bool     mdns_enabled;
-    // Custom mDNS hostname.  Empty string = auto-generated `rtnode<XXXX>` from
+    // Custom mDNS hostname.  Empty string = auto-generated `rgnode<XXXX>` from
     // the last 4 hex chars of the device MAC.  Validated to RFC-952 plus
     // hyphen/digit at save time.
     char     mdns_hostname[33];
@@ -296,7 +298,7 @@ inline bool firewall_ble_enabled_in_eeprom() {
 // PSRAM (ESP32-S3R8) today's quad-PSRAM build starts none (issue #44), and
 // Bluetooth would fail its first allocation and restart the node every boot.
 inline bool firewall_ble_has_psram() {
-#ifdef RTNODE_BENCH_NO_PSRAM
+#ifdef RGNODE_BENCH_NO_PSRAM
     return false;   // bench only: as a board whose PSRAM did not start
 #endif
     return ESP.getPsramSize() > 0;

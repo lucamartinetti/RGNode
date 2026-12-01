@@ -40,7 +40,7 @@ target_version = major_version+"."+minor_version
 release_hashes = {}
 
 # Scan PlatformIO build output directories for merged firmware binaries.
-# The release archive (rtnode_firmware.zip) is built from these merged files.
+# The release archive (rgnode_firmware.zip) is built from these merged files.
 pio_build_dir = ".pio/build"
 if os.path.isdir(pio_build_dir):
     for env_name in sorted(os.listdir(pio_build_dir)):

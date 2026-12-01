@@ -2,7 +2,7 @@
 """A telemetry collector for the telemetry interop run (telemetry_interop.py).
 
 Starts Reticulum on the config file it is given, and on it the collector of
-tools/rtnode_telemetry.py, with its identity kept in --storage. Takes JSON
+tools/rgnode_telemetry.py, with its identity kept in --storage. Takes JSON
 commands on stdin, one per line, and answers each with a JSON event that
 carries the command's `id`.
 
@@ -38,7 +38,7 @@ import LXMF
 import RNS
 from RNS.vendor import umsgpack
 
-import rtnode_telemetry
+import rgnode_telemetry
 
 
 def emit(**event):
@@ -59,7 +59,7 @@ def main():
     shutil.copy(args.config, os.path.join(args.workdir, "config"))
     reticulum = RNS.Reticulum(args.workdir, loglevel=RNS.LOG_EXTREME, logdest=RNS.LOG_FILE)
     log = open(os.path.join(args.workdir, "collector.log"), "a")
-    collector = rtnode_telemetry.Collector(args.storage, name=args.name, reticulum=reticulum,
+    collector = rgnode_telemetry.Collector(args.storage, name=args.name, reticulum=reticulum,
                                            log=lambda text: (log.write(text + "\n"), log.flush()))
     time.sleep(1.5)  # the interfaces coming up
     collector.announce()
@@ -91,7 +91,7 @@ def main():
             timestamp = time.time()
             if kind == "old":
                 timestamp = last["timestamp"] - 30
-            fields = {rtnode_telemetry.FIELD_COMMANDS: [{rtnode_telemetry.COMMAND_TELEMETRY_REQUEST: [timestamp, False]}]}
+            fields = {rgnode_telemetry.FIELD_COMMANDS: [{rgnode_telemetry.COMMAND_TELEMETRY_REQUEST: [timestamp, False]}]}
             packed = umsgpack.packb([timestamp, b"", b"", fields])
             source = bytes.fromhex(command["as"]) if kind == "forged" else collector.address
             hashed = address + source + packed
@@ -124,7 +124,7 @@ def main():
             continue
         cmd = command.get("cmd")
         if cmd == "pull":
-            node = rtnode_telemetry.Node("node", bytes.fromhex(command["address"]))
+            node = rgnode_telemetry.Node("node", bytes.fromhex(command["address"]))
             started = time.time()
             answered = collector.pull(node, command.get("timeout", 60))
             metrics = {name + ("{%s}" % labels if labels else ""): value for (name, labels), value in node.metrics.items()}

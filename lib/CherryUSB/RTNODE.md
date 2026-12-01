@@ -14,8 +14,9 @@ Its files keep their copyright notices:
   `port/dwc2/usb_glue_esp.c`;
 - Loogg: `platform/idf/usbh_net.c`.
 
-Each file RTNode changed says so in its header. The changes are listed
-below. `rtnode/` is RTNode's own code, under RTNode's licence (GNU GPL v3,
+Each file RTNode or RGNode changed says so in its header. The changes are
+listed below, RTNode's first, then RGNode's. `rtnode/` is RTNode's own
+code, under RTNode's licence (GNU GPL v3,
 `LICENSE` at the repository root), and so is `library.json`.
 
 ## What is included
@@ -129,3 +130,18 @@ The aims are the ones `USB_ETHERNET_PLAN.md` sets out:
   - the library's log queue, and the log on UART0 while USB serial is gone.
 - `eth_usb_state.h` is the state the network glue records for RTNode's
   status.
+
+## RGNode's changes
+
+RGNode split from RTNode at RTNode's v1.0.54 (`CHANGELOG.md` at the
+repository root) and moved to ESP-IDF 6.1, which needed two changes here.
+
+### `port/dwc2/usb_glue_esp.c`
+
+- The PHY's pin setting is `otg_io_conf`, ESP-IDF 5's name for `gpio_conf`.
+
+### `rtnode/eth_usb.c`
+
+- Handing the port back to USB serial sets the PHY registers itself, as
+  ESP-IDF 4.4's `usb_phy_ll_int_jtag_enable()` did; ESP-IDF 6 has no such
+  helper.

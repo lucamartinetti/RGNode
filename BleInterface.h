@@ -1,10 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  BleInterface.h — Bluetooth LE peers for RTNode (PERFORMANCE_STRATEGY.md,
-//  order of work step 7). V4 firewall builds with RTNODE_BLE.
+//  BleInterface.h — Bluetooth LE peers for RGNode (PERFORMANCE_STRATEGY.md,
+//  order of work step 7). V4 firewall builds with RGNODE_BLE.
 //
 //  A GATT peripheral speaking two protocols on one service, and advertising
 //  ble-reticulum v0.3.0's peripheral-only flag so that centrals connect to
-//  us and RTNode never has to connect out. The protocols are other
+//  us and RGNode never has to connect out. The protocols are other
 //  projects' work, each in its own file under its authors' license:
 //
 //    BleColumba.h  ble-reticulum's protocol, as Columba phones speak it
@@ -47,7 +47,7 @@
 #ifndef BLE_INTERFACE_H
 #define BLE_INTERFACE_H
 
-#if defined(FIREWALL_MODE) && defined(RTNODE_BLE)
+#if defined(FIREWALL_MODE) && defined(RGNODE_BLE)
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
@@ -58,6 +58,7 @@
 #include <Identity.h>
 #include <Log.h>
 #include "ResourceMonitor.h"
+#include "FromRTNode.h"
 // Config.h defines MTU (508), which NimBLE's headers use as a parameter name.
 #pragma push_macro("MTU")
 #undef MTU
@@ -376,7 +377,10 @@ inline void start() {
         uint8_t mac[6];
         esp_read_mac(mac, ESP_MAC_BT);
         RNS::Bytes seed(mac, sizeof(mac));
-        seed.append((const uint8_t*)"rtnode-ble", 10);
+        // "rgnode-ble". A node set up under RTNode keeps the address of
+        // RTNode's seed, which phones know (FromRTNode.h).
+        const char* seed_text = from_rtnode::keeps_old_ble_seed() ? from_rtnode::OLD_BLE_SEED : "rgnode-ble";
+        seed.append((const uint8_t*)seed_text, strlen(seed_text));
         RNS::Bytes digest = RNS::Identity::full_hash(seed);
         memcpy(our_address, digest.data(), sizeof(our_address));
         our_address[0] |= 0xC0;
@@ -643,9 +647,9 @@ static bool send_next_fragment(BlePeerInterface* slot) {
     const BlePeerInterface::Packet& packet = slot->tx[slot->tx_head];
     size_t usable = slot->att_mtu > 3 ? slot->att_mtu - 3 : 20;
     if (usable > VALUE_MAX) usable = VALUE_MAX;
-#ifdef RTNODE_BLE_CHUNK_MAX
+#ifdef RGNODE_BLE_CHUNK_MAX
     // Bench only: small fragments, to exercise a peer's reassembly.
-    if (usable > RTNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER) usable = RTNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER;
+    if (usable > RGNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER) usable = RGNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER;
 #endif
     // The piece size is fixed when the packet starts: the peer can raise the
     // MTU between fragments, and a size recomputed per fragment ran past the
@@ -831,5 +835,5 @@ inline void loop() {
 
 }  // namespace ble
 
-#endif // FIREWALL_MODE && RTNODE_BLE
+#endif // FIREWALL_MODE && RGNODE_BLE
 #endif // BLE_INTERFACE_H

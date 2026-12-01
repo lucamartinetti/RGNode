@@ -4,12 +4,12 @@
     lxmf_vectors.py make > lxmf_vectors.h    fresh vectors (needs lxmf 1.3.1 or later)
     lxmf_vectors.py check < lines            check what `test_metrics --emit` printed
 
-`make` has LXMF pack the messages RTNode has to read: telemetry requests as
+`make` has LXMF pack the messages RGNode has to read: telemetry requests as
 Sideband sends them and in a few other shapes, messages that are no request,
 and content that is no message at all. `check` goes the other way: it gives
-LXMF a telemetry reply and an announce RTNode's code wrote, and fails unless
+LXMF a telemetry reply and an announce RGNode's code wrote, and fails unless
 LXMF reads them as the message and the name they are meant to be, and the
-collector (tools/rtnode_telemetry.py) reads every value in the telemetry.
+collector (tools/rgnode_telemetry.py) reads every value in the telemetry.
 
 With --sideband FILE (Sideband's sbapp/sideband/sense.py; its licence keeps
 it out of this repository) `check` also has Sideband's own code read the
@@ -198,7 +198,7 @@ def check(sideband=None):
     # The telemetry, as MessagePack.
     unpacked = umsgpack.unpackb(telemetry)
     expect(unpacked == {0x01: utc, 0x04: [int(lines["percent"]), lines["charging"] == "1", None],
-                        0xFF: [["rtnode", [values, None]]]},
+                        0xFF: [["rgnode", [values, None]]]},
            "the telemetry unpacks to something else: %r" % (unpacked,))
 
     # The reply, as LXMF reads a message it received: signed by the node,
@@ -220,11 +220,11 @@ def check(sideband=None):
     expect(LXMF.display_name_from_app_data(announce) == name, "LXMF reads another name from the announce")
     expect(LXMF.stamp_cost_from_app_data(announce) is None, "LXMF reads a stamp cost from the announce")
 
-    # The collector (tools/rtnode_telemetry.py): every value under its name, scaled.
+    # The collector (tools/rgnode_telemetry.py): every value under its name, scaled.
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
-    import rtnode_telemetry
-    metrics = rtnode_telemetry.decode(telemetry)
-    for number, metric, labels, kind, scale, text in rtnode_telemetry.TABLE:
+    import rgnode_telemetry
+    metrics = rgnode_telemetry.decode(telemetry)
+    for number, metric, labels, kind, scale, text in rgnode_telemetry.TABLE:
         if number in values:
             got = metrics.get((metric, labels))
             expect(got is not None and abs(got - values[number] * scale) < 1e-9,
@@ -239,7 +239,7 @@ def check(sideband=None):
             expect(read.get("battery") == {"charge_percent": int(lines["percent"]), "charging": lines["charging"] == "1",
                                            "temperature": None},
                    "Sideband reads another battery: %r" % (read.get("battery"),))
-            expect(read.get("custom") == {"rtnode": [values, None]}, "Sideband reads other values: %r" % (read.get("custom"),))
+            expect(read.get("custom") == {"rgnode": [values, None]}, "Sideband reads other values: %r" % (read.get("custom"),))
 
     for failure in failures:
         print("FAIL: " + failure, file=sys.stderr)

@@ -11,7 +11,7 @@
 using RNS::Bytes;
 
 int main() {
-    char root_template[] = "/tmp/rtnode-posixfs-XXXXXX";
+    char root_template[] = "/tmp/rgnode-posixfs-XXXXXX";
     const char* root = mkdtemp(root_template);
     CHECK(root != nullptr, "a temporary directory");
     PosixFileSystem fs(root);

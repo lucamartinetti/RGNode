@@ -16,6 +16,7 @@ Espressif's QEMU on one 16 MB flash with the firmware's partition table:
      leaves a node) reads them back;
   4. the old build again (going back) reads what the new one ran over;
   5. the new build on blank flash, twice.
+  6. RTNode's names (the old build) moved to RGNode's by FromRTNode.h.
 
 The mount is the firmware's (LittleFS.begin on the "spiffs" partition, base
 path ""), but without formatting while there is data, so a filesystem the
@@ -156,7 +157,7 @@ def main():
     report.check(wrote(boot(args.qemu, flash, log)), "the old build writes a node's files and settings again")
     flash_build(flash, storage)
     lines = boot(args.qemu, flash, log)
-    report.check(lines is not None and "storage rtnode" in lines, "the storage build runs the firmware's own storage code")
+    report.check(lines is not None and "storage rgnode" in lines, "the storage build runs the firmware's own storage code")
     report.check(kept(lines), "it reads what Arduino's libraries wrote: files, EEPROM image, Preferences")
     blank(flash)
     flash_build(flash, storage)
@@ -165,6 +166,28 @@ def main():
     report.check(kept(boot(args.qemu, flash, log)), "and the old build's Arduino libraries read what it wrote")
     flash_build(flash, new)
     report.check(kept(boot(args.qemu, flash, log)), "so do the new build's")
+
+    # FromRTNode.h on NVS: what RTNode's build left under its names (the old
+    # platform's Preferences and EEPROM), moved by RGNode's code at start.
+    seed, migrate = build(args.pio, "seed"), build(args.pio, "migrate")
+    blank(flash)
+    flash_build(flash, seed)
+    lines = boot(args.qemu, flash, log)
+    report.check(lines is not None and "seeded" in lines, "RTNode's names written on the old platform: an NVS namespace and the marker")
+    flash_build(flash, migrate)
+    lines = boot(args.qemu, flash, log) or []
+    report.check("run from_old=1 entries=4 marker=1 ok=1" in lines, "RGNode's first start moves the 4 entries and rewrites the marker")
+    report.check("rgnode same" in lines and "rtnode entries 0" in lines, "the entries are under rgnode with their types and values, and gone from rtnode")
+    report.check("pguard same" in lines and "marker RG" in lines and "old seed yes" in lines,
+                 "another namespace untouched, the marker RG, and the Bluetooth address of the old seed kept")
+    lines = boot(args.qemu, flash, log) or []
+    report.check("run from_old=0 entries=0 marker=0 ok=1" in lines and "rgnode same" in lines and "old seed yes" in lines,
+                 "the next start has nothing to do and keeps all of it")
+    blank(flash)
+    flash_build(flash, migrate)
+    lines = boot(args.qemu, flash, log) or []
+    report.check("run from_old=0 entries=0 marker=0 ok=1" in lines and "rgnode missing" in lines and "old seed no" in lines,
+                 "a new node: nothing to move, and the new seed")
 
     log.close()
     print("%d checks failed; log in %s" % (report.failed, os.path.join(work, "qemu.log")))

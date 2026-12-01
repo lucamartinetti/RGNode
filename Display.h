@@ -790,7 +790,7 @@ void draw_stat_area() {
     stat_area.setCursor(10, 6);
     stat_area.print(radio_online ? "LORA" : "lora");
 
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
     // Row 1, second column — BLE: filled with a peer connected, hollow while
     // waiting for one, hidden when Bluetooth is off or cannot run (like LAN)
     if (firewall_state.ble_running) {
@@ -816,7 +816,7 @@ void draw_stat_area() {
       stat_area.print("wifi");
     }
 
-#ifdef RTNODE_ETH_USB
+#ifdef RGNODE_ETH_USB
     // Row 2, second column — ETH, under BLE: filled with a wired address,
     // hollow while the port is the adapter's host without one, hidden when
     // Ethernet is off or the port stayed USB serial this boot
@@ -955,7 +955,7 @@ void draw_disp_area() {
       if (firewall_state.node_name[0] != '\0') {
         disp_area.print(firewall_state.node_name);
       } else {
-        disp_area.print("RTNode");
+        disp_area.print("RGNode");
       }
 
       disp_area.setTextColor(SSD1306_WHITE);

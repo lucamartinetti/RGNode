@@ -1,6 +1,6 @@
 # Telemetry over LXMF
 
-An RTNode on a roof can be checked from afar with `rnprobe`: it is there, and
+An RGNode on a roof can be checked from afar with `rnprobe`: it is there, and
 this is the round trip. How its battery is doing, how much airtime it has
 used, how long it has been up and what it carries are on its display and
 its serial log, and nowhere else.
@@ -20,10 +20,10 @@ asked by the addresses its operator listed and by nobody else. How often is
 the collector's business, set in one place, not on a roof.
 
 The request is Sideband's telemetry request and the answer is Sideband's
-telemetry format, so nothing here is a protocol of RTNode's own
+telemetry format, so nothing here is a protocol of RGNode's own
 ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9 has the formats). The
 values themselves are named and typed for Prometheus, and
-`tools/rtnode_telemetry.py` is a collector that asks a list of nodes and
+`tools/rgnode_telemetry.py` is a collector that asks a list of nodes and
 serves what they say at `/metrics`.
 
 **Run on two boards so far** (2026-11-28, Heltec V4.2): one with WiFi and
@@ -43,11 +43,11 @@ the node's code and the collector are also tested on a host against LXMF
    running `rnsd` is used if there is one):
 
    ```
-   tools/rtnode_telemetry.py address
+   tools/rgnode_telemetry.py address
    ```
 
    prints an LXMF address. The collector keeps the identity behind it in
-   `~/.rtnode-telemetry` (`--storage`). Keep that directory: without it the
+   `~/.rgnode-telemetry` (`--storage`). Keep that directory: without it the
    collector has a new address, to be entered on every node again.
 
 2. **Each node.** In the configuration portal, under "Telemetry (LXMF)":
@@ -58,7 +58,7 @@ the node's code and the collector are also tested on a host against LXMF
 3. **Ask.**
 
    ```
-   tools/rtnode_telemetry.py pull roof=<the node's telemetry address>
+   tools/rgnode_telemetry.py pull roof=<the node's telemetry address>
    ```
 
    prints the node's values in the Prometheus text format, or nothing for a
@@ -71,7 +71,7 @@ the node's code and the collector are also tested on a host against LXMF
 4. **Keep asking.**
 
    ```
-   tools/rtnode_telemetry.py serve roof=<address> shed=<address> --interval 1800
+   tools/rgnode_telemetry.py serve roof=<address> shed=<address> --interval 1800
    ```
 
    asks every node every half hour and serves the latest answers at
@@ -79,7 +79,7 @@ the node's code and the collector are also tested on a host against LXMF
 
    ```yaml
    scrape_configs:
-     - job_name: rtnode
+     - job_name: rgnode
        scrape_interval: 2m
        static_configs:
          - targets: ["127.0.0.1:9469"]
@@ -89,7 +89,7 @@ the node's code and the collector are also tested on a host against LXMF
    line. What a node reported comes with the time its answer arrived, so
    Prometheus stores a reading once, at that time, and never takes an old
    reading for a new one. A node that leaves a request unanswered has
-   `rtnode_up` at 0 and its values left out until it answers again. It is
+   `rgnode_up` at 0 and its values left out until it answers again. It is
    asked again in the same round, 2, 5 and 10 minutes after each request it
    left unanswered (`--retry-after`), as long as that fits before the next
    round: a request lost to a path that was not there yet, or to a node
@@ -110,19 +110,19 @@ the node's code and the collector are also tested on a host against LXMF
 - **A reading is one sample, at the time the node answered.** The collector
   gives each of a node's values that time, so scraping more often adds
   nothing to them: with nodes asked every half hour, a series has a sample
-  every half hour. For a plain `rtnode_battery_volts` Prometheus looks back
+  every half hour. For a plain `rgnode_battery_volts` Prometheus looks back
   5 minutes only, so ask for the last reading within a little more than an
   interval:
 
   ```
-  last_over_time(rtnode_battery_volts[40m])                        # the current reading, with nodes asked every half hour
+  last_over_time(rgnode_battery_volts[40m])                        # the current reading, with nodes asked every half hour
   ```
 
   A node that missed a request then shows as a gap, not as a flat line.
   Prometheus refuses samples about an hour old, with a warning in its log at
   every scrape, so a reading is given out for 50 minutes at most
   (`--stale-after`).
-- **Scrape every two minutes or so.** `rtnode_up`, the time of the last
+- **Scrape every two minutes or so.** `rgnode_up`, the time of the last
   answer and the request counters are the collector's own and carry no
   time. Prometheus takes a series it has not seen for five minutes to be
   gone, and two minutes is the slowest that gets through one failed scrape.
@@ -132,9 +132,9 @@ the node's code and the collector are also tested on a host against LXMF
   two intervals. With nodes asked every half hour:
 
   ```
-  irate(rtnode_interface_rx_packets_total{side="lora"}[70m]) * 3600   # LoRa packets an hour, between the last two answers
-  irate(rtnode_interface_tx_bytes_total{side="wan"}[70m])             # bytes a second to the backbone
-  last_over_time(rtnode_lora_airtime_ratio[40m])                      # the node's own figure for the last hour
+  irate(rgnode_interface_rx_packets_total{side="lora"}[70m]) * 3600   # LoRa packets an hour, between the last two answers
+  irate(rgnode_interface_tx_bytes_total{side="wan"}[70m])             # bytes a second to the backbone
+  last_over_time(rgnode_lora_airtime_ratio[40m])                      # the node's own figure for the last hour
   ```
 
   With two or three samples in the window, `rate()` and `increase()` guess
@@ -144,25 +144,44 @@ the node's code and the collector are also tested on a host against LXMF
 - **Is a node there, and is its path good?**
 
   ```
-  rtnode_up == 0                                                   # did not answer the last request
-  time() - rtnode_telemetry_last_reply_timestamp_seconds           # seconds since it last answered
-  sum by (node) (increase(rtnode_telemetry_answers_total[6h]))
-    / sum by (node) (increase(rtnode_telemetry_requests_total[6h])) # share of requests answered
+  rgnode_up == 0                                                   # did not answer the last request
+  time() - rgnode_telemetry_last_reply_timestamp_seconds           # seconds since it last answered
+  sum by (node) (increase(rgnode_telemetry_answers_total[6h]))
+    / sum by (node) (increase(rgnode_telemetry_requests_total[6h])) # share of requests answered
   ```
 
   A retry is a request too, so a node that is silent for a round counts
   four unanswered ones, not one.
 
-- **A fall of `rtnode_uptime_seconds`**, or a step in `rtnode_boots_total`,
-  is a restart; `rtnode_reset_reason` then says what kind.
+- **A fall of `rgnode_uptime_seconds`**, or a step in `rgnode_boots_total`,
+  is a restart; `rgnode_reset_reason` then says what kind.
 - **Counters start again** when a node restarts (and the collector's two when
   the collector does). `rate()` and `increase()` allow for that.
+
+### From RTNode's names
+
+Before 2.0.0 the metrics were `rtnode_*`, the collector
+`tools/rtnode_telemetry.py`, its default storage `~/.rtnode-telemetry`, and a
+reply's custom label `rtnode`. Nothing else changed: the numbers, units and
+labels are the same.
+
+- The collector reads replies with either label, so nodes still on RTNode's
+  firmware are collected as before, under the new names.
+- Started without `--storage`, it moves `~/.rtnode-telemetry` to
+  `~/.rgnode-telemetry`. Its identity, and with it the address the nodes list,
+  stays the same.
+- History stays under the old names. A query reads both, the new where there
+  is one, with `or`; the series match, since only their names differ:
+
+  ```promql
+  last_over_time(rgnode_battery_volts[40m]) or last_over_time(rtnode_battery_volts[40m])
+  ```
 
 ## The values
 
 The firmware names every value once, in `Metrics.h`: its number in a reply,
 its Prometheus name, its type, and what the number sent is in. The table
-below is the same one (`tools/rtnode_telemetry.py table --markdown` prints
+below is the same one (`tools/rgnode_telemetry.py table --markdown` prints
 it, and `tests/native/metrics_table.py` checks that the firmware, the
 collector and this page agree). A value keeps its number for good, so a
 collector can be newer or older than a node.
@@ -171,88 +190,88 @@ A node sends a value only when it has one: no battery values on a board
 that does not read its battery, no WiFi signal without WiFi, no noise floor
 before the radio has measured it.
 
-<!-- table: tools/rtnode_telemetry.py table --markdown -->
+<!-- table: tools/rgnode_telemetry.py table --markdown -->
 | No. | Prometheus metric | Type | The number sent | What it is |
 |---|---|---|---|---|
-| 1 | `rtnode_boots_total` | counter | as it is | Times the node has started. |
-| 2 | `rtnode_uptime_seconds` | gauge | as it is | Time since the node started. |
-| 3 | `rtnode_battery_volts` | gauge | thousandths | Battery voltage. |
-| 5 | `rtnode_bluetooth_peers` | gauge | as it is | Bluetooth peers connected. |
-| 6 | `rtnode_lora_airtime_seconds_total` | counter | thousandths | Time the node has spent transmitting on LoRa. |
-| 7 | `rtnode_lora_channel_utilization_ratio` | gauge | ten-thousandths | Share of the last hour the LoRa channel was in use, by anyone. |
-| 8 | `rtnode_lora_airtime_ratio` | gauge | ten-thousandths | Share of the last hour the node was transmitting on LoRa. |
-| 9 | `rtnode_lora_noise_floor_dbm` | gauge | as it is | LoRa noise floor. |
-| 10 | `rtnode_lora_last_rssi_dbm` | gauge | as it is | Signal strength of the last LoRa packet received. |
-| 11 | `rtnode_lora_last_snr_db` | gauge | quarters | Signal to noise ratio of the last LoRa packet received. |
-| 12 | `rtnode_lora_tx_dropped_packets_total` | counter | as it is | Packets not sent on LoRa because its queue was full. |
-| 13 | `rtnode_interface_rx_packets_total{side="lora"}` | counter | as it is | Reticulum packets received. |
-| 14 | `rtnode_interface_tx_packets_total{side="lora"}` | counter | as it is | Reticulum packets sent. |
-| 15 | `rtnode_interface_rx_bytes_total{side="lora"}` | counter | as it is | Bytes of Reticulum packets received. |
-| 16 | `rtnode_interface_tx_bytes_total{side="lora"}` | counter | as it is | Bytes of Reticulum packets sent. |
-| 17 | `rtnode_interface_rx_packets_total{side="wan"}` | counter | as it is | Reticulum packets received. |
-| 18 | `rtnode_interface_tx_packets_total{side="wan"}` | counter | as it is | Reticulum packets sent. |
-| 19 | `rtnode_interface_rx_bytes_total{side="wan"}` | counter | as it is | Bytes of Reticulum packets received. |
-| 20 | `rtnode_interface_tx_bytes_total{side="wan"}` | counter | as it is | Bytes of Reticulum packets sent. |
-| 21 | `rtnode_interface_rx_packets_total{side="lan"}` | counter | as it is | Reticulum packets received. |
-| 22 | `rtnode_interface_tx_packets_total{side="lan"}` | counter | as it is | Reticulum packets sent. |
-| 23 | `rtnode_interface_rx_bytes_total{side="lan"}` | counter | as it is | Bytes of Reticulum packets received. |
-| 24 | `rtnode_interface_tx_bytes_total{side="lan"}` | counter | as it is | Bytes of Reticulum packets sent. |
-| 25 | `rtnode_firewall_blocked_packets_total` | counter | as it is | Backbone packets the firewall dropped. |
-| 26 | `rtnode_announces_dropped_total` | counter | as it is | Announces dropped with the held announces full. |
-| 27 | `rtnode_paths` | gauge | as it is | Destinations in the path table. |
-| 28 | `rtnode_links` | gauge | as it is | Links the node is carrying. |
-| 29 | `rtnode_heap_free_bytes` | gauge | units of 1024 | Free internal heap. |
-| 30 | `rtnode_heap_min_free_bytes` | gauge | units of 1024 | Least free internal heap since the node started. |
-| 31 | `rtnode_backbone_connects_total` | counter | as it is | Times a backbone connection came up. |
-| 32 | `rtnode_wifi_disconnects_total` | counter | as it is | Times WiFi was lost. |
-| 33 | `rtnode_reset_reason` | gauge | as it is | Why the node last started: the ESP32's reset reason code. |
-| 34 | `rtnode_wifi_rssi_dbm` | gauge | as it is | WiFi signal strength. |
-| 35 | `rtnode_telemetry_replies_total` | counter | as it is | Telemetry replies sent. |
-| 36 | `rtnode_telemetry_rejected_total` | counter | as it is | Messages to the telemetry address that got no reply. |
-| 37 | `rtnode_lora_frequency_hertz` | gauge | as it is | LoRa frequency. |
-| 38 | `rtnode_lora_bandwidth_hertz` | gauge | as it is | LoRa bandwidth. |
-| 39 | `rtnode_lora_spreading_factor` | gauge | as it is | LoRa spreading factor. |
-| 40 | `rtnode_lora_coding_rate` | gauge | as it is | LoRa coding rate, the 5 to 8 of 4/5 to 4/8. |
-| 41 | `rtnode_lora_tx_power_dbm` | gauge | as it is | LoRa transmit power, as configured. |
-| 45 | `rtnode_battery_guard_sleeps_total` | counter | as it is | Times the battery guard put the node to sleep, since power was last cut. |
-| 46 | `rtnode_battery_guard_last_sleep_reason` | gauge | as it is | Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts. |
-| 47 | `rtnode_battery_guard_last_sleep_volts` | gauge | thousandths | Battery voltage when the battery guard last put the node to sleep. |
-| 4, bit 0 | `rtnode_lora_online` | gauge | 0 or 1 | The LoRa radio is on. |
-| 4, bit 1 | `rtnode_wifi_connected` | gauge | 0 or 1 | WiFi is connected. |
-| 4, bit 2 | `rtnode_backbone_connected` | gauge | 0 or 1 | At least one backbone connection is up. |
-| 4, bit 3 | `rtnode_lan_client_connected` | gauge | 0 or 1 | A device is connected to the local TCP server. |
-| 4, bit 4 | `rtnode_lora_airtime_locked` | gauge | 0 or 1 | LoRa sending is paused by an airtime limit. |
-| 4, bit 5 | `rtnode_battery_charging` | gauge | 0 or 1 | The battery is charging or full. |
-| 4, bit 6 | `rtnode_ethernet_up` | gauge | 0 or 1 | Wired Ethernet is up. |
-| 4, bit 7 | `rtnode_bluetooth_running` | gauge | 0 or 1 | Bluetooth is on. |
-| 4, bit 8 | `rtnode_battery_guard_on` | gauge | 0 or 1 | The battery guard is on (POWER_GUARD.md). |
-| 42 | `rtnode_info{version="…"}` | gauge, always 1 | major × 256 + minor | The firmware version, in the version label. |
-| — | `rtnode_up` | gauge | added by the collector | Whether the node answered the last request. |
-| — | `rtnode_battery_percent` | gauge | added by the collector | Battery charge, as the node estimates it from the voltage. |
-| — | `rtnode_telemetry_last_reply_timestamp_seconds` | gauge | added by the collector | When the node last answered, on the collector's clock. |
-| — | `rtnode_telemetry_reply_duration_seconds` | gauge | added by the collector | How long the last answer took, from request to reply. |
-| — | `rtnode_telemetry_requests_total` | counter | added by the collector | Requests the collector has sent to the node. |
-| — | `rtnode_telemetry_answers_total` | counter | added by the collector | Requests the node answered. |
+| 1 | `rgnode_boots_total` | counter | as it is | Times the node has started. |
+| 2 | `rgnode_uptime_seconds` | gauge | as it is | Time since the node started. |
+| 3 | `rgnode_battery_volts` | gauge | thousandths | Battery voltage. |
+| 5 | `rgnode_bluetooth_peers` | gauge | as it is | Bluetooth peers connected. |
+| 6 | `rgnode_lora_airtime_seconds_total` | counter | thousandths | Time the node has spent transmitting on LoRa. |
+| 7 | `rgnode_lora_channel_utilization_ratio` | gauge | ten-thousandths | Share of the last hour the LoRa channel was in use, by anyone. |
+| 8 | `rgnode_lora_airtime_ratio` | gauge | ten-thousandths | Share of the last hour the node was transmitting on LoRa. |
+| 9 | `rgnode_lora_noise_floor_dbm` | gauge | as it is | LoRa noise floor. |
+| 10 | `rgnode_lora_last_rssi_dbm` | gauge | as it is | Signal strength of the last LoRa packet received. |
+| 11 | `rgnode_lora_last_snr_db` | gauge | quarters | Signal to noise ratio of the last LoRa packet received. |
+| 12 | `rgnode_lora_tx_dropped_packets_total` | counter | as it is | Packets not sent on LoRa because its queue was full. |
+| 13 | `rgnode_interface_rx_packets_total{side="lora"}` | counter | as it is | Reticulum packets received. |
+| 14 | `rgnode_interface_tx_packets_total{side="lora"}` | counter | as it is | Reticulum packets sent. |
+| 15 | `rgnode_interface_rx_bytes_total{side="lora"}` | counter | as it is | Bytes of Reticulum packets received. |
+| 16 | `rgnode_interface_tx_bytes_total{side="lora"}` | counter | as it is | Bytes of Reticulum packets sent. |
+| 17 | `rgnode_interface_rx_packets_total{side="wan"}` | counter | as it is | Reticulum packets received. |
+| 18 | `rgnode_interface_tx_packets_total{side="wan"}` | counter | as it is | Reticulum packets sent. |
+| 19 | `rgnode_interface_rx_bytes_total{side="wan"}` | counter | as it is | Bytes of Reticulum packets received. |
+| 20 | `rgnode_interface_tx_bytes_total{side="wan"}` | counter | as it is | Bytes of Reticulum packets sent. |
+| 21 | `rgnode_interface_rx_packets_total{side="lan"}` | counter | as it is | Reticulum packets received. |
+| 22 | `rgnode_interface_tx_packets_total{side="lan"}` | counter | as it is | Reticulum packets sent. |
+| 23 | `rgnode_interface_rx_bytes_total{side="lan"}` | counter | as it is | Bytes of Reticulum packets received. |
+| 24 | `rgnode_interface_tx_bytes_total{side="lan"}` | counter | as it is | Bytes of Reticulum packets sent. |
+| 25 | `rgnode_firewall_blocked_packets_total` | counter | as it is | Backbone packets the firewall dropped. |
+| 26 | `rgnode_announces_dropped_total` | counter | as it is | Announces dropped with the held announces full. |
+| 27 | `rgnode_paths` | gauge | as it is | Destinations in the path table. |
+| 28 | `rgnode_links` | gauge | as it is | Links the node is carrying. |
+| 29 | `rgnode_heap_free_bytes` | gauge | units of 1024 | Free internal heap. |
+| 30 | `rgnode_heap_min_free_bytes` | gauge | units of 1024 | Least free internal heap since the node started. |
+| 31 | `rgnode_backbone_connects_total` | counter | as it is | Times a backbone connection came up. |
+| 32 | `rgnode_wifi_disconnects_total` | counter | as it is | Times WiFi was lost. |
+| 33 | `rgnode_reset_reason` | gauge | as it is | Why the node last started: the ESP32's reset reason code. |
+| 34 | `rgnode_wifi_rssi_dbm` | gauge | as it is | WiFi signal strength. |
+| 35 | `rgnode_telemetry_replies_total` | counter | as it is | Telemetry replies sent. |
+| 36 | `rgnode_telemetry_rejected_total` | counter | as it is | Messages to the telemetry address that got no reply. |
+| 37 | `rgnode_lora_frequency_hertz` | gauge | as it is | LoRa frequency. |
+| 38 | `rgnode_lora_bandwidth_hertz` | gauge | as it is | LoRa bandwidth. |
+| 39 | `rgnode_lora_spreading_factor` | gauge | as it is | LoRa spreading factor. |
+| 40 | `rgnode_lora_coding_rate` | gauge | as it is | LoRa coding rate, the 5 to 8 of 4/5 to 4/8. |
+| 41 | `rgnode_lora_tx_power_dbm` | gauge | as it is | LoRa transmit power, as configured. |
+| 45 | `rgnode_battery_guard_sleeps_total` | counter | as it is | Times the battery guard put the node to sleep, since power was last cut. |
+| 46 | `rgnode_battery_guard_last_sleep_reason` | gauge | as it is | Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts. |
+| 47 | `rgnode_battery_guard_last_sleep_volts` | gauge | thousandths | Battery voltage when the battery guard last put the node to sleep. |
+| 4, bit 0 | `rgnode_lora_online` | gauge | 0 or 1 | The LoRa radio is on. |
+| 4, bit 1 | `rgnode_wifi_connected` | gauge | 0 or 1 | WiFi is connected. |
+| 4, bit 2 | `rgnode_backbone_connected` | gauge | 0 or 1 | At least one backbone connection is up. |
+| 4, bit 3 | `rgnode_lan_client_connected` | gauge | 0 or 1 | A device is connected to the local TCP server. |
+| 4, bit 4 | `rgnode_lora_airtime_locked` | gauge | 0 or 1 | LoRa sending is paused by an airtime limit. |
+| 4, bit 5 | `rgnode_battery_charging` | gauge | 0 or 1 | The battery is charging or full. |
+| 4, bit 6 | `rgnode_ethernet_up` | gauge | 0 or 1 | Wired Ethernet is up. |
+| 4, bit 7 | `rgnode_bluetooth_running` | gauge | 0 or 1 | Bluetooth is on. |
+| 4, bit 8 | `rgnode_battery_guard_on` | gauge | 0 or 1 | The battery guard is on (POWER_GUARD.md). |
+| 42 | `rgnode_info{version="…"}` | gauge, always 1 | major × 256 + minor | The firmware version, in the version label. |
+| — | `rgnode_up` | gauge | added by the collector | Whether the node answered the last request. |
+| — | `rgnode_battery_percent` | gauge | added by the collector | Battery charge, as the node estimates it from the voltage. |
+| — | `rgnode_telemetry_last_reply_timestamp_seconds` | gauge | added by the collector | When the node last answered, on the collector's clock. |
+| — | `rgnode_telemetry_reply_duration_seconds` | gauge | added by the collector | How long the last answer took, from request to reply. |
+| — | `rgnode_telemetry_requests_total` | counter | added by the collector | Requests the collector has sent to the node. |
+| — | `rgnode_telemetry_answers_total` | counter | added by the collector | Requests the node answered. |
 <!-- end of table -->
 
 Notes on some of them:
 
-- **Counters start at 0 when the node starts**, all but `rtnode_boots_total`,
+- **Counters start at 0 when the node starts**, all but `rgnode_boots_total`,
   which is kept in flash. They are 32 bits wide and wrap round.
 - **The sides** are the firewall's: `lora` is the radio, `wan` the backbone
   connections together, `lan` the local TCP server. What Bluetooth peers
   send and receive is not counted on its own; it shows on the side it goes
   out on.
-- **`rtnode_battery_percent` and `rtnode_battery_charging`** are the node's
+- **`rgnode_battery_percent` and `rgnode_battery_charging`** are the node's
   guesses from the voltage and whether it is rising. A Heltec V4 measures
   the battery's voltage and nothing else: no charge current, no solar
   current.
-- **`rtnode_firewall_blocked_packets_total`** on a node with a backbone
+- **`rgnode_firewall_blocked_packets_total`** on a node with a backbone
   goes up by one for each reply sent to a requester on the backbone side:
   the requester acknowledges the reply, and the node, which does not wait
   for that, drops the acknowledgement like any packet nobody asked for.
-- **The share of requests answered** (`rtnode_telemetry_answers_total` over
-  `rtnode_telemetry_requests_total`) is itself a measure of the path to the
+- **The share of requests answered** (`rgnode_telemetry_answers_total` over
+  `rgnode_telemetry_requests_total`) is itself a measure of the path to the
   node: over LoRa a request and its reply are three frames that all have to
   arrive.
 
@@ -316,7 +335,7 @@ second of airtime per request and hop, a few hundredths of a percent.
 
 - **A phone cannot ask.** Sideband and Columba send their requests over a
   link, which the node does not accept on this address. A collector has to
-  send its request in a single packet, as `rtnode_telemetry.py` does.
+  send its request in a single packet, as `rgnode_telemetry.py` does.
 - **The node has no clock.** The time in a reply is the time in the request
   plus what passed in between, so it is the collector's clock.
 - **A reply is one packet**, 284 bytes of telemetry at most. The table at
@@ -328,7 +347,7 @@ second of airtime per request and hop, a few hundredths of a percent.
 - **The collector does not ask again early.** A request that gets no answer
   is not repeated before the next round. One sent just after the collector's
   own Reticulum has restarted, before a node with a backbone has dialled it
-  again, is lost that way, and the node reads `rtnode_up` 0 for an interval.
+  again, is lost that way, and the node reads `rgnode_up` 0 for an interval.
 - **After a node with a backbone restarts**, the LoRa-only nodes behind it
   cannot be asked until their announces have reached it again: the next
   one comes within the announce interval.

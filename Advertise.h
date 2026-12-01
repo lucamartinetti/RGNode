@@ -1,9 +1,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Advertise.h — Reticulum interface-discovery announcer for RTNode
+//  Advertise.h — Reticulum interface-discovery announcer for RGNode
 //
 //  Implements the on-network interface-discovery announce protocol described
 //  in the Reticulum manual: https://reticulum.network/manual/interfaces.html
-//  The values other nodes check, and RTNode's own defaults, are listed in
+//  The values other nodes check, and RGNode's own defaults, are listed in
 //  RETICULUM_BEHAVIOUR.md §5.
 //
 //  When FIREWALL_MODE is active and the user has enabled "Advertise Device" in
@@ -110,7 +110,8 @@ static RNS::Bytes advertise_cached_infohash;
 static RNS::Bytes advertise_cached_stamp;
 
 #if defined(ESP32)
-static const char* ADV_NVS_NS   = "rtnode";
+// "rgnode"; a node updated from RTNode had it under "rtnode" (FromRTNode.h moves it).
+static const char* ADV_NVS_NS   = "rgnode";
 static const char* ADV_NVS_IH   = "adv_ih";   // infohash (32 bytes)
 static const char* ADV_NVS_STAMP = "adv_st";   // stamp (32 bytes)
 static const char* ADV_NVS_COST  = "adv_sc";   // stamp value it was made for (absent before value 16)
@@ -401,7 +402,7 @@ static RNS::Bytes advertise_build_info() {
         } else {
             const char* hex = (rtc_node_hash_magic == NODE_HASH_RTC_MAGIC && rtc_node_hash_hex[0] != '\0')
                               ? rtc_node_hash_hex : "";
-            snprintf(name_buf, sizeof(name_buf), "RTNode-%.8s", hex[0] ? hex : "unknown");
+            snprintf(name_buf, sizeof(name_buf), "RGNode-%.8s", hex[0] ? hex : "unknown");
             adv_name = name_buf;
         }
         adv_mp_key(packed, ADV_FIELD_NAME);

@@ -1,14 +1,14 @@
-# Reticulum behaviour RTNode implements
+# Reticulum behaviour RGNode implements
 
-RTNode is GPL-3, because it is built on the RNode firmware. The Python reference
+RGNode is GPL-3, because it is built on the RNode firmware. The Python reference
 implementation of Reticulum is under the Reticulum License, whose conditions the
-GPL does not allow us to pass on. So nothing in RTNode is translated from the
-Python code. Where RTNode needs to behave as a Reticulum node does, the behaviour
+GPL does not allow us to pass on. So nothing in RGNode is translated from the
+Python code. Where RGNode needs to behave as a Reticulum node does, the behaviour
 is described here, in our own words, and the code is written from these
 descriptions.
 
 The numbers below are either facts the network relies on (formats, constants
-other nodes check) or parameters chosen so that RTNode behaves like other
+other nodes check) or parameters chosen so that RGNode behaves like other
 Reticulum transport nodes. Sections name the code that implements them.
 
 ## 1. Ingress control: announces from a flooding source
@@ -109,7 +109,7 @@ as a transport packet with this node as the transport, with the announce's hop
 count and context flag kept.
 
 The node does not also re-send every announce straight to its local clients.
-RTNode treats all its LAN interfaces as local, LoRa included, and that would
+RGNode treats all its LAN interfaces as local, LoRa included, and that would
 double the airtime of every announce on LoRa.
 
 ## 3. Relay rules
@@ -160,7 +160,7 @@ values are what other nodes check:
 | Workblock expansion rounds | 20 |
 | Stamp size | 32 bytes |
 
-These are RTNode's own choices, made to match other nodes:
+These are RGNode's own choices, made to match other nodes:
 
 | What | Value |
 |---|---|
@@ -341,7 +341,7 @@ that requires stamps.
 A request without a stamp that came from the backbone is passed on as it
 came: the node does no proof of work for strangers. (Reticulum 1.6.1 does
 none for them either, and adds the `0xFF` extension when it passes such a
-request on. RTNode leaves it off: 16 bytes of LoRa airtime that tell the next
+request on. RGNode leaves it off: 16 bytes of LoRa airtime that tell the next
 node only what the missing stamp already does.)
 
 **The work.** A request waiting for a stamp sits in a queue of eight, enough
@@ -392,7 +392,7 @@ ESP32-S3, so it is made once and kept:
   not made again.
 - One search runs at a time, and the node keeps stamps for four
   destinations. A fifth announces without one.
-- A found stamp is kept in NVS (namespace `rtnode`, key `ns` and the first
+- A found stamp is kept in NVS (namespace `rgnode`, key `ns` and the first
   12 hex digits of the destination hash). After a restart it is used again
   if it still meets the value for that destination; otherwise a new one is
   made.
@@ -447,7 +447,7 @@ tests in `tests/native/test_lxmf_lite.cpp` and `test_metrics.cpp`, with
 vectors from LXMF itself (`tests/native/lxmf_vectors.py`).*
 
 LXMF is the message format of Sideband, Columba, NomadNet and MeshChat
-(https://github.com/markqvist/LXMF). RTNode reads one kind of LXMF message
+(https://github.com/markqvist/LXMF). RGNode reads one kind of LXMF message
 and writes one kind, both small enough for a single packet. It keeps no
 conversations, uses no propagation nodes and no links, and neither makes
 nor asks for LXMF's own stamps. [TELEMETRY.md](TELEMETRY.md) says what the
@@ -496,7 +496,7 @@ collector; older versions send the time alone.
 
 **Telemetry** is also Sideband's. The field `0x02` holds bytes: a
 MessagePack map from a sensor's number to that sensor's data. A reader
-passes over the sensors it does not know. Those RTNode sends:
+passes over the sensors it does not know. Those RGNode sends:
 
 | No. | Sensor | Data |
 |---|---|---|
@@ -564,8 +564,9 @@ pass holds more than one signature or key agreement:
 content, and the one field `0x02`. The node has no clock: the time is the
 one in the request plus what has passed since it arrived. The telemetry is
 the time sensor, the battery sensor on a board that reads its battery, and
-one custom entry labelled `rtnode` whose value is a map from the numbers in
-[TELEMETRY.md](TELEMETRY.md)'s table to whole numbers. A reply's list is 19
+one custom entry labelled `rgnode` (`rtnode` from RTNode's firmware) whose
+value is a map from the numbers in [TELEMETRY.md](TELEMETRY.md)'s table to
+whole numbers. A reply's list is 19
 bytes around its telemetry, which leaves the telemetry 284; the table at
 its largest takes 268.
 

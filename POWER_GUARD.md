@@ -42,7 +42,7 @@ None of these were copied; they shaped the design.
 
 ## What the guard does
 
-On Heltec V3 and V4 builds (all `rtnode_heltec_*` environments), on by
+On Heltec V3 and V4 builds (all `rgnode_heltec_*` environments), on by
 default:
 
 | When | Looks at | Sleeps if |
@@ -120,7 +120,7 @@ again at night: that is the intended winter behaviour.
 [Power] Awake after a rest (low at start, began with cell 3.48 V, 9 wakes, 270 min asleep): cell 3.56 V
 [Power] Start (brownout), cell 3.71 V: asleep for 5 min (brownouts, 2 in a row)
 [Power] cell 3.39 V for 60 s: asleep for 30 min, back above 3550 mV
-[RTNode] Brownout restart: not counted as a boot loop
+[RGNode] Brownout restart: not counted as a boot loop
 ```
 
 ## In telemetry
@@ -129,10 +129,10 @@ With telemetry on (TELEMETRY.md), each reply carries the guard's record:
 
 | No. | Prometheus metric | What it is |
 |---|---|---|
-| 4, bit 8 | `rtnode_battery_guard_on` | The guard is on. |
-| 45 | `rtnode_battery_guard_sleeps_total` | Times the guard put the node to sleep, since power was last cut. |
-| 46 | `rtnode_battery_guard_last_sleep_reason` | Why it last did: 1 low at start, 2 low while running, 3 brownouts. Only after a first sleep. |
-| 47 | `rtnode_battery_guard_last_sleep_volts` | The battery when it last did. Only after a first sleep. |
+| 4, bit 8 | `rgnode_battery_guard_on` | The guard is on. |
+| 45 | `rgnode_battery_guard_sleeps_total` | Times the guard put the node to sleep, since power was last cut. |
+| 46 | `rgnode_battery_guard_last_sleep_reason` | Why it last did: 1 low at start, 2 low while running, 3 brownouts. Only after a first sleep. |
+| 47 | `rgnode_battery_guard_last_sleep_volts` | The battery when it last did. Only after a first sleep. |
 
 A sleeping node does not answer, so a sleep shows as a gap in its readings.
 The first reply after it says what the gap was: the sleep count has gone up,
@@ -141,8 +141,8 @@ reading tells a likely sleep from a node gone dark for another reason, for
 example in a rule that holds back a "radio silent" alert:
 
 ```
-last_over_time(rtnode_battery_guard_on[7d]) == 1
-  and last_over_time(rtnode_battery_volts[7d]) < 3.55
+last_over_time(rgnode_battery_guard_on[7d]) == 1
+  and last_over_time(rgnode_battery_volts[7d]) < 3.55
 ```
 
 (3.55 V being its "wake above"; the settings themselves are not sent.) The
@@ -159,7 +159,7 @@ count restarts from 0 after a power cut, as Prometheus expects of a counter.
   `measure_battery()` and the guard; on a V3, `init_pmu()` finds the divider's
   polarity once, since the guard calls it before `setup()` does.
 - `FirewallConfig.h`: the setup page section.
-- `Metrics.h`, `Telemetry.h`, `tools/rtnode_telemetry.py`: the record in
+- `Metrics.h`, `Telemetry.h`, `tools/rgnode_telemetry.py`: the record in
   telemetry replies.
 
 ## Tests
@@ -169,7 +169,7 @@ count restarts from 0 after a power cut, as Prometheus expects of a counter.
 | The decisions, with 400,000 random starts and random running readings against the rules above | `tests/native/test_power_guard.cpp` | `tests/native/run.sh` |
 | The guard against a simulated node on a cell and a panel, months at a time | `tests/power_sim/` | `tests/power_sim/run.sh` (about 40 s) |
 | The board code on ESP-IDF: reset reasons, RTC memory through restarts, the early check, the pins, the settings in NVS through a power cut | `tests/qemu_power/` | `tests/qemu_power/run.sh` (Espressif's QEMU, about a minute) |
-| The whole V4 firmware starts with it | an emulator build of `rtnode_heltec_v4` with `RTNODE_EMULATED` (QEMU has no ADC, so the guard sees no battery there) | reaches the setup portal |
+| The whole V4 firmware starts with it | an emulator build of `rgnode_heltec_v4` with `RGNODE_EMULATED` (QEMU has no ADC, so the guard sees no battery there) | reaches the setup portal |
 
 **Not run on a board.** Not covered by any of the above, and to check on a
 bench: the real ADC readings against a meter; the deep sleep current with the

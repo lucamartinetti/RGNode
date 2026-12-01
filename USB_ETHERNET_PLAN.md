@@ -106,7 +106,7 @@ In order of work. Line numbers are on main (02cd8c7).
 
 Bring the CherryUSB subset over from the proof of concept into `lib/CherryUSB/`,
 with its `UPSTREAM` and `LICENSE` files. Only the V4 builds compile it (a
-build flag, `RTNODE_ETH_USB=1`, in the two `rtnode_heltec_v4*` envs).
+build flag, `RGNODE_ETH_USB=1`, in the two `rgnode_heltec_v4*` envs).
 
 The changes it already carries, each marked `RTNode` in the source:
 
@@ -152,7 +152,7 @@ Settings for the glue:
 - The library's two tasks run on core 0 at priorities 24 and 23, above WiFi
   and lwIP (18). Set them below WiFi's task and NimBLE's host task, and check
   with Bluetooth peers connected.
-- Library logs go to RTNode's log, not `printf`.
+- Library logs go to RGNode's log, not `printf`.
 
 The proof of concept's test tools (HTTP endpoints, network log, speed-test
 ports, port power switch) stay on the proof-of-concept branch.
@@ -262,8 +262,8 @@ Two fields in `firewall_state`, next to `ble_running` and `ble_peers`
 (`FirewallMode.h:188`): `eth_running` (the port became the adapter's port
 this boot) and `eth_up` (link up with an address), set by `EthernetUsb.h`.
 
-Only the V4 builds draw it (`RTNODE_ETH_USB`), as only they draw BLE
-(`RTNODE_BLE`).
+Only the V4 builds draw it (`RGNODE_ETH_USB`), as only they draw BLE
+(`RGNODE_BLE`).
 - `firewall_needs_config()` (`FirewallConfig.h:965`) needs no change: after
   the first save the firewall flag is set, so an Ethernet-only node with no
   SSID isn't sent back to the portal.

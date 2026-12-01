@@ -5,7 +5,7 @@
 // back as they were (tests/qemu_upgrade).
 #include "FileSystem.h"
 
-#if defined(HAS_RNS) && defined(RTNODE_POSIX_FS)
+#if defined(HAS_RNS) && defined(RGNODE_POSIX_FS)
 
 #include "ResourceMonitor.h"
 

@@ -1,5 +1,5 @@
-# prnsd for the RTNode Bluetooth bench (tests/bench_ble_rns.py --via prnsd):
-# Prns's Bluetooth to RTNode, and a loopback port for the test client.
+# prnsd for the RGNode Bluetooth bench (tests/bench_ble_rns.py --via prnsd):
+# Prns's Bluetooth to RGNode, and a loopback port for the test client.
 # Nothing else, so nothing reaches a public network.
 [reticulum]
   enable_transport = Yes

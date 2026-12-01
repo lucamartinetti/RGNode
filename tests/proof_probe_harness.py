@@ -34,7 +34,7 @@ class Scenario:
 SCENARIOS = {
     "local-tcp-to-local-tcp": Scenario(
         name="local-tcp-to-local-tcp",
-        description="Local TCP client to RTNode local TCP server.",
+        description="Local TCP client to RGNode local TCP server.",
         client_side="tcp",
         server_side="tcp",
         work_dir_name="harness_local_tcp_to_local_tcp",
@@ -42,7 +42,7 @@ SCENARIOS = {
     ),
     "lora-to-local-tcp": Scenario(
         name="lora-to-local-tcp",
-        description="LoRa client to RTNode local TCP server.",
+        description="LoRa client to RGNode local TCP server.",
         client_side="lora",
         server_side="tcp",
         work_dir_name="harness_lora_to_local_tcp",
@@ -50,7 +50,7 @@ SCENARIOS = {
     ),
     "local-tcp-to-wan": Scenario(
         name="local-tcp-to-wan",
-        description="Local TCP client to RTNode WAN or LoRa server.",
+        description="Local TCP client to RGNode WAN or LoRa server.",
         client_side="tcp",
         server_side="lora",
         work_dir_name="harness_local_tcp_to_wan",
@@ -59,7 +59,7 @@ SCENARIOS = {
     "wan-to-local-tcp": Scenario(
         name="wan-to-local-tcp",
         description=(
-            "WAN or LoRa client to RTNode local TCP server. Uses a separate work "
+            "WAN or LoRa client to RGNode local TCP server. Uses a separate work "
             "directory from lora-to-local-tcp for firewall tests."
         ),
         client_side="lora",

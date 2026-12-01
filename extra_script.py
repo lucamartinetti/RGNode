@@ -4,8 +4,20 @@ import shutil
 
 Import("env")
 
-env.Replace(PROGNAME="rtnode_%s" % env.GetProjectOption("custom_variant"))
+env.Replace(PROGNAME="rgnode_%s" % env.GetProjectOption("custom_variant"))
 print("PROGNAME:", env.subst("$PROGNAME"))
+
+# RGNode 2.0.0 renamed the build flags RTNODE_* to RGNODE_*. An old name would
+# be ignored without a word, leaving out what it turned on, so it stops the
+# build instead.
+import os, re, sys
+_old_flags = sorted(set(re.findall(r"RTNODE_\w+", " ".join(
+    [str(f) for f in env.Flatten(env.get("BUILD_FLAGS", []))]
+    + [os.environ.get("PLATFORMIO_BUILD_FLAGS", "")]))))
+if _old_flags:
+    sys.stderr.write("Build flags renamed in RGNode 2.0.0: %s\n" % ", ".join(
+        "%s is now %s" % (f, "RGNODE_" + f[len("RTNODE_"):]) for f in _old_flags))
+    env.Exit(1)
 
 #
 # Custom targets

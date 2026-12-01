@@ -1,7 +1,7 @@
 """
-Serial helper for RTNode (FIREWALL_MODE) and standard RNode hardware.
+Serial helper for RGNode (FIREWALL_MODE) and standard RNode hardware.
 
-The RTNode in FIREWALL_MODE uses its serial port exclusively for ASCII
+The RGNode in FIREWALL_MODE uses its serial port exclusively for ASCII
 RNS debug log lines — serial_write() is a compile-time no-op in that
 build (see Utilities.h:#ifdef FIREWALL_MODE … return; …).  Therefore
 this class handles two distinct serial stream types:
@@ -9,7 +9,7 @@ this class handles two distinct serial stream types:
   RNode (standard KISS TNC)
       Emits only binary KISS frames.  All log-line methods return nothing.
 
-  RTNode (FIREWALL_MODE)
+  RGNode (FIREWALL_MODE)
       Emits only ASCII log lines terminated by \n.  All KISS-frame
       methods are sent to the device (serial_callback still processes
       the bytes) but no KISS response will ever arrive.
@@ -113,7 +113,7 @@ class RadioConfig:
 class KissSerial:
     """
     Thread-safe wrapper around a serial port that handles both KISS frames
-    (from standard RNode) and ASCII log lines (from RTNode FIREWALL_MODE).
+    (from standard RNode) and ASCII log lines (from RGNode FIREWALL_MODE).
 
     The background reader accumulates bytes until it can classify them:
       • FEND (0xC0) → start/end of a KISS frame

@@ -87,7 +87,7 @@ then belong on the bench list at the end.
 
 - [x] **13. Remove tracked junk:** `crash.log`, `log.log`, `nohup.out`,
   `issue.txt`, `platformio.ini.bak`, `rnodethv3_firmware.bin`, the root
-  `rtnode_firmware.zip` (gitignored, yet tracked).
+  `rgnode_firmware.zip` (gitignored, yet tracked).
 - [x] **14. `-Wno-format` off;** fix what it hides in first-party code.
 - [x] **15. Heltec builds without the RNode console, SD and SPIFFS**, which
   they link but cannot reach.
@@ -101,7 +101,7 @@ then belong on the bench list at the end.
     `Cryptography/Backend.h`); clock and log were already `OS::`.
   - Out of `RNode_Firmware.ino` with tests: the LoRa time-on-air formula
     (`LoraAirtime.h`), which was counting every frame short.
-  - KISS framing stays: in RTNode builds it is now unused (item 10).
+  - KISS framing stays: in RGNode builds it is now unused (item 10).
   - Moving the TX queue out of the sketch waits for a board (see Blocked).
 - [x] **17. Storage on ESP-IDF:** `Preferences`/`EEPROM` → `nvs_flash`, same
   namespaces and keys; `LittleFS` → esp_littlefs and POSIX.
@@ -152,12 +152,15 @@ update over the air would.
   MTU 517, 2M PHY, packets both ways, no drops; a path request from the
   phone passed on over LoRa with a stamp, and the answer back to the phone.
   One fragment from the phone was rejected out of the first eight packets.
-- [ ] Known destinations saved and loaded across a restart (the first save
-  is an hour after start).
+- [x] Known destinations saved and loaded across a restart: after an hour
+  up, the next start loaded 195 of them.
+- [x] Updated to RGNode 2.0.0 (the rename) over settings stored by the build before it: no
+  setup portal, same identity, same Bluetooth address, WiFi and the phone
+  back, the new names in the log and mDNS.
 - [ ] The NVS copy of the transport identity (read NVS back).
 - Not testable on this bench: USB Ethernet, the button. USB input: the
   board takes none at all on the new platform (a write from the host times
-  out), so the KISS drop (item 10) cannot be shown over USB; RTNode reads no
+  out), so the KISS drop (item 10) cannot be shown over USB; RGNode reads no
   USB input by design.
 - Seen, not new: "No interfaces could process the outbound packet" when an
   announce heard on LoRa has no other interface to go to (this node has
