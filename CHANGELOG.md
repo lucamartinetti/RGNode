@@ -32,6 +32,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- The node's address could change by itself: when the filesystem could not
+  be mounted, or a test write failed (as it does when the filesystem is
+  full), it was formatted, and with it went the transport identity; the node
+  came back under a new address that no peer, path or collector knew. The
+  identity is now also kept in NVS and put back before Reticulum starts.
 - LoRa: after each transmission the next frame skipped its random contention
   window (its start was never reset, so all the time since the last frame
   counted as waited), and nodes relaying the same packet transmitted

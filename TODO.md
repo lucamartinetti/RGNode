@@ -16,7 +16,7 @@ then belong on the bench list at the end.
 
 ## P0: keep the node's identity, don't reboot on input
 
-- [ ] **1. The transport identity survives a reformat.**
+- [x] **1. The transport identity survives a reformat.**
   - What: `FileSystem::init()` formats the partition when a mount fails and
     when a test write fails, which is also what happens when the filesystem
     is full. The node then comes back under a new address. Keep a copy of

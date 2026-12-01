@@ -40,6 +40,7 @@
 #include "FirewallConfig.h"
 #include "Advertise.h"
 #include "StampStore.h"
+#include "IdentityKeep.h"
 #include "Telemetry.h"
 #include "BleInterface.h"
 #include "MdnsService.h"
@@ -1325,8 +1326,14 @@ void setup() {
 #ifdef FIREWALL_MODE
       // Announce stamps found in an earlier run (RETICULUM_BEHAVIOUR.md §8).
       stamp_store_init();
+      // The transport identity's file, put back from NVS if a format took it.
+      identity_keep::NvsCopy identity_copy;
+      identity_keep::restore(identity_copy);
 #endif
       reticulum.start();
+#ifdef FIREWALL_MODE
+      identity_keep::keep(identity_copy);
+#endif
 
 #ifdef FIREWALL_MODE
       // Start TCP interfaces after Reticulum is running
