@@ -114,6 +114,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   They no longer accept links (the probe and telemetry destinations already
   did not).
 
+- A link request for one of the node's plain destinations rebooted it: the
+  path request destination's hash is the same on every node, and Link's
+  constructor asserted on the destination's missing key. Only single
+  destinations take link requests now, as in Reticulum. Found by fuzzing.
 - A cache request naming an announce the node had cached rebooted the node:
   the announce was replayed without an interface and the firewall's check
   asserted. Such requests now go on as ordinary packets, and a packet without

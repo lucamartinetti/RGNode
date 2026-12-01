@@ -396,6 +396,15 @@ void Destination::receive(const Packet& packet) {
 
 void Destination::incoming_link_request(const Bytes& data, const Packet& packet) {
 	assert(_object);
+	// Links end at SINGLE destinations, whose identity signs the proof;
+	// Reticulum refuses any other. A link request for a PLAIN destination
+	// (the path request one has the same, well-known hash on every node)
+	// went on to Link's constructor, which asserted on the missing key and
+	// restarted the node.
+	if (_object->_type != Type::Destination::SINGLE || !_object->_identity) {
+		DEBUG("Link request for a destination that cannot take links, dropped");
+		return;
+	}
 	if (_object->_accept_link_requests) {
 TRACE("***** Accepting link request");
 		RNS::Link link = Link::validate_request(*this, data, packet);
