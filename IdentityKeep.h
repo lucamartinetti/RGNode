@@ -76,7 +76,7 @@ inline bool keep(Copy& copy) {
 }  // namespace identity_keep
 
 #if defined(ARDUINO) && defined(ESP32)
-#include <Preferences.h>
+#include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 
 namespace identity_keep {
 

@@ -100,7 +100,7 @@ then belong on the bench list at the end.
     settings out of `RNode_Firmware.ino` into headers with host tests.
   - Behaviour unchanged.
   - Checked by: host; QEMU boot; build.
-- [ ] **17. Storage on ESP-IDF:** `Preferences`/`EEPROM` → `nvs_flash`, same
+- [x] **17. Storage on ESP-IDF:** `Preferences`/`EEPROM` → `nvs_flash`, same
   namespaces and keys; `LittleFS` → esp_littlefs and POSIX.
   - Checked by: QEMU (`tests/qemu_upgrade`, both directions); build.
 

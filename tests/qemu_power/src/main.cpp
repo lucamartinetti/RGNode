@@ -22,7 +22,7 @@
 #define BOARD_MODEL BOARD_HELTEC32_V4
 
 #include <Arduino.h>
-#include <EEPROM.h>
+#include "NvsStorage.h"   // EEPROM, as the firmware has it
 #include <esp_sleep.h>
 #include <esp_private/system_internal.h>
 

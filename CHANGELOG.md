@@ -260,6 +260,15 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- Storage runs on ESP-IDF, not Arduino's libraries: the settings image
+  (EEPROM) and the Preferences namespaces through NVS (`NvsStorage.h`), and
+  the files through LittleFS in ESP-IDF's VFS and POSIX calls
+  (`LittleFsMount.h`, `PosixFileSystem.h`). Both keep the layout Arduino's
+  libraries kept, so a node's settings and files carry over both ways
+  (`tests/qemu_upgrade`). A whole file is now written to a new file and
+  renamed over the old one; before, the old one was removed first, and a
+  power cut in between lost it (the path table among them). The V4 image is
+  6 KB smaller.
 - The ESP32 platform is espressif32 9.0.0: Arduino-ESP32 4.0 on ESP-IDF 6.1,
   GCC 15 (it was Arduino-ESP32 2.0.17 on ESP-IDF 4.4, which has had no
   security fixes since mid-2024, WiFi, lwIP and Bluetooth included), and

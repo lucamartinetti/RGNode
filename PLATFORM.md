@@ -35,7 +35,9 @@ HKDF, AES-CBC and random numbers; libsodium 1.0.21 does X25519 and Ed25519;
 states with `psa_hash_clone()` (libsodium's SHA-256 state is a PSA operation
 in ESP-IDF's port, so it cannot be copied as memory). TF-PSA-Crypto 1.1.2
 came out on 2026-11-16; ESP-IDF does not ship it yet. MsgPack and its three
-helper libraries are gone too (`Utilities/Pack.h`).
+helper libraries are gone too (`Utilities/Pack.h`). Step 4 (storage) is done
+as well: NVS and LittleFS through ESP-IDF (`NvsStorage.h`, `LittleFsMount.h`,
+`PosixFileSystem.h`), checked against Arduino's libraries both ways in QEMU.
 
 The rest of this document predates the move; where it says ESP-IDF 4.4 or
 Arduino-ESP32 2.0.17, that was the platform until then.

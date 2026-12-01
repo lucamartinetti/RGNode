@@ -28,7 +28,7 @@
 #include "TelemetryResponder.h"
 
 #if defined(ESP32)
-    #include <Preferences.h>
+    #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
     #include <WiFi.h>
     #include <esp_timer.h>
     #include <rom/rtc.h>

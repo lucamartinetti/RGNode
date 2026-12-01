@@ -39,7 +39,7 @@
 #include <Cryptography/Hashes.h>
 
 #if defined(ESP32)
-    #include <Preferences.h>
+    #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 #endif
 // Externally-defined LoRa parameters (see Config.h / RNode_Firmware.ino)
 extern uint32_t lora_freq;
