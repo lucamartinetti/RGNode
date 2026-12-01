@@ -1,0 +1,182 @@
+# Changelog
+
+This fork split from RTNode ([jrl290/RTNode-HeltecV4](https://github.com/jrl290/RTNode-HeltecV4))
+at 82ae046, its v1.0.54, and is maintained separately from here on. Changes
+are listed newest first; the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## Unreleased
+
+### Added
+
+- Reticulum 1.6 network stamps: path requests keep their stamp when passed on,
+  and the node stamps its own announces and path requests, the stamps found in
+  the background and kept in NVS (RETICULUM_BEHAVIOUR.md §8).
+- Telemetry over LXMF: a node answers a listed collector with its battery,
+  uptime, airtime and traffic; `tools/rtnode_telemetry.py` collects for
+  Prometheus (TELEMETRY.md).
+- Battery guard for solar nodes: deep sleep below 3.40 V, back above 3.55 V,
+  and growing pauses after repeated brownouts (POWER_GUARD.md).
+- Host tests for the Reticulum stack (`tests/host/run.sh`): the library built
+  on Linux with AddressSanitizer and UndefinedBehaviorSanitizer, a node with
+  fake interfaces and an in-memory filesystem.
+- Continuous integration (`.github/workflows/tests.yml`): the native and host
+  tests, the telemetry and network stamp checks against Reticulum and LXMF,
+  the collector and portal checks, and the V4, V4 R8 and V3 builds, on every
+  push.
+- PLATFORM.md: what the firmware depends on, which libraries to keep or
+  replace, and a step-by-step way off Arduino onto plain ESP-IDF.
+
+### Fixed
+
+- LoRa: after each transmission the next frame skipped its random contention
+  window (its start was never reset, so all the time since the last frame
+  counted as waited), and nodes relaying the same packet transmitted
+  together. Upstream RNode has the same code.
+- LoRa: the DIFS wait compared `millis()` with a sum that could wrap, so a
+  wait that began just before `millis()` wrapped (every 49.7 days) could
+  hold transmissions back until a carrier was heard.
+- LoRa: a frame that had not finished 20 s after it started counted as a
+  dead modem and restarted the node. At the slowest settings the setup page
+  allows, a full frame takes longer (SF12 at 62.5 kHz and 4/8: about 29 s),
+  so the node restarted every time it relayed a long announce. The limit is
+  now at least twice a full frame's airtime.
+- LoRa: when memory for a received packet could not be allocated, the
+  packet's bytes stayed in the receive buffer, and the next packet was
+  appended to them (or the old one delivered again). The packet is now
+  dropped cleanly.
+
+- Bluetooth: when a phone raised the MTU while a packet was going out, the
+  next fragments were cut for the new MTU from positions past the end of the
+  packet, and the node sent the phone what lay in memory after it (up to
+  about 17 KB). The piece size is now fixed for the whole packet.
+- Bluetooth: a peer that connected and never identified itself kept one of
+  the four slots until the node restarted, and so did a peer whose disconnect
+  event was lost. A peer gets 30 s to identify, and a slot whose connection
+  is gone is freed.
+
+- Firewall: a packet from the backbone whose transport id (the relay it is
+  addressed to) was any address the firewall knew passed, and its destination
+  was whitelisted, so that destination's backbone announces then reached the
+  path table and LoRa. Transport ids no longer let packets through.
+- Firewall: packets from the backbone added addresses to the list of what the
+  LAN had asked for (200 entries): ratchet hashes from announces before
+  their signature was checked, link ids, and one hash per packet passed on.
+  A backbone peer could push out the LAN's entries and block its return
+  traffic. Backbone packets now only refresh entries they match.
+- Network stamps: stamps for LAN devices' path requests always went before
+  the node's own announce stamps, so a steady stream of unstamped path
+  requests (one every 0.7 s from anyone on LoRa) kept the node's announces
+  unstamped, and unreachable through a backbone that requires stamps. The
+  two now take turns.
+- Known destinations (the identities the node needs to relay a link
+  request's proof): a re-announce did not update an entry, so the cull, which
+  goes by time, removed the destinations known longest however often they
+  announced, and it kept 100 while the V4's path table holds 256. Links
+  through the node to such destinations failed until they announced again.
+  Entries are now updated on every announce, and the cull keeps at least as
+  many as the path table.
+- The node's `rnstransport.local` and interface discovery destinations
+  accepted link requests, though nothing serves links there and the library
+  never closes a link that goes quiet: each request cost a key exchange, a
+  signature, a proof on air and memory kept until the peer closed the link.
+  They no longer accept links (the probe and telemetry destinations already
+  did not).
+
+- A cache request naming an announce the node had cached rebooted the node:
+  the announce was replayed without an interface and the firewall's check
+  asserted. Such requests now go on as ordinary packets, and a packet without
+  an interface is dropped.
+- An encrypted packet whose token had a valid HMAC but no ciphertext rebooted
+  the node (a null read in the PKCS7 unpadding). Tokens must now hold at least
+  one whole AES block, and unpadding rejects anything but whole blocks.
+- A link request with a link mode the node does not support rebooted it,
+  whether it was for one of the node's destinations (an exception thrown as a
+  pointer, past every catch) or relayed with its MTU re-encoded (an uncaught
+  exception). Such requests are now dropped, as Reticulum does.
+- A path request for a destination whose announce was waiting to be
+  rebroadcast led to a use after free when the announce was put back in the
+  announce table (heap corruption on routine traffic).
+- A packet arriving with 255 hops wrapped to 0 hops: an announce became the
+  best path and was rebroadcast as if it were the node's own, past the LoRa
+  announce cap. Such packets are now dropped.
+- The setup portal, opened after a boot loop or by the button, waited for a
+  visitor forever: a node on a roof stayed off the network until someone
+  power-cycled it. Unused for 10 minutes (no request, no one on its access
+  point), it now gives way to a normal start. A node with no configuration
+  still waits.
+- Setup portal: names and passwords are escaped where the page shows them. A
+  `'` in an SSID, password, node name, backbone host or IFAC value ended the
+  field early, and the next save stored the damaged value.
+- The setup portal no longer sends the saved WiFi password or IFAC passphrase
+  to the browser: its access point is open, so anyone nearby could read them
+  in the page. Leave the field empty to keep the saved one, type a new one to
+  replace it, or tick "Remove" to clear it (for an open network, also when
+  changing to a different one).
+- A TCP backbone that failed to connect 12 times in a row (about 85 minutes,
+  for example while its server or DNS was down) was never tried again until
+  the node restarted. It now keeps trying every 10 minutes.
+- TCP: a peer that stopped reading (a stuck client, a half-open backbone)
+  held the main loop up to 10 s for every frame sent to it, starving LoRa and
+  Bluetooth and, with a few such peers, tripping the 60 s task watchdog.
+  Frames are now sent without waiting: a socket without room drops the
+  frame, and a peer that takes nothing for 30 s is dropped.
+- While WiFi was down, the node restarted WiFi every 10 seconds, erasing and
+  rewriting the WiFi settings in flash each time (about 17,000 times a day
+  during an outage) and cutting short any join slower than 10 seconds. The
+  driver now rejoins by itself, a full restart of WiFi follows after 30 s,
+  then at growing intervals up to 5 minutes, and the WiFi settings are no
+  longer written to flash (they are kept in the EEPROM image as before).
+- The announce table let go of at most one finished announce per check (about
+  one a second); with more new destinations than that, the table, a whole
+  packet per entry, grew without limit. Every finished entry now goes in the
+  same pass.
+- An entry in the reverse table (which sends a packet's proof back the way the
+  packet came) stayed its full 30 minutes after the proof had gone back. It
+  is now released when used, as in Reticulum.
+- The reverse table had no cap: a peer sending unique packets to a reachable
+  destination grew it at line rate. It now holds at most 512 entries
+  (`RNS_REVERSE_TABLE_MAX`), the oldest making room.
+- The link table (one entry per link request the node relays) had no cap
+  either. It now holds at most 256 (`RNS_LINK_TABLE_MAX`): the oldest request
+  still waiting for its proof makes room, and established links are never
+  pushed out (a new request is dropped instead).
+- Two unused copies of the 12 KB persistence buffer took 24 KB of internal
+  RAM (it was defined `static` in a header).
+- `Cryptography::randomnum()` repeated its first random byte four times, so it
+  had 256 values; the random wait before an announce is rebroadcast had 256
+  steps. (Keys and other random bytes were not affected.)
+- Battery guard docs: without a battery the guard does not sleep for a low
+  cell but does pause after brownouts in a row; the setup page and the docs
+  said it did nothing.
+- Telemetry collector: a reply whose custom sensor was a number rather than a
+  list raised a TypeError that ended `serve`. Malformed replies are now
+  refused like any other reply that is not telemetry, and no error from one
+  node's reply stops the collector.
+
+### Changed (security)
+
+- Network stamps use the Crypto library's SHA-256, as the rest of the stack
+  does, instead of a SHA-256 written for them. Stamps are unchanged: the
+  tests check them against Reticulum's own vectors, and Reticulum 1.6.1
+  accepts the ones the node makes.
+
+### Removed
+
+- Packet logging for a few destinations named in the source (`WATCH_LOG`), a
+  development aid that was on in release builds. Its table grew with every
+  link request and ratchet announce for those destinations, before the
+  firewall's check, and was never pruned.
+
+### Changed
+
+- Every library is pinned to an exact version in `platformio.ini`: the
+  Crypto library came from the head of a git branch, and the others from
+  ranges that pulled in whatever was newest (the display library had moved
+  to a release days old). The versions are the ones the builds already used.
+- The ESP32 platform is pinned too (`espressif32@6.12.0`, Arduino-ESP32
+  2.0.17): a fresh install took 9.0.0 (Arduino 4), which does not build this
+  code.
+
+- The Reticulum library no longer calls Arduino's `micros()`, `millis()` or
+  `Serial` directly (`OS::micros32()`, `OS::millis32()`, `OS::console()`),
+  so it builds off the board.

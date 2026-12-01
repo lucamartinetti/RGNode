@@ -239,7 +239,7 @@ Under heap pressure the node empties every announce queue.
 ## 8. Network stamps
 
 *Code: `lib/microReticulum/src/NetStamp.h` (formats, costs, the search);
-tests in `tests/native/test_net_stamp.cpp`, with vectors from Reticulum
+tests in `tests/host/test_net_stamp.cpp`, with vectors from Reticulum
 itself (`tests/native/net_stamp_vectors.py`).*
 
 From 1.6, Reticulum asks for a little proof of work, a *stamp*, on every
@@ -356,6 +356,9 @@ on average, so the request goes out about a second late.
   one copy of a request it passes on.
 - A request still waiting after `PATH_REQUEST_TIMEOUT` (15 s) is dropped:
   whoever asked has stopped waiting.
+- While the node also needs a stamp for one of its own announces, the two
+  take turns, a slice each: a steady stream of unstamped requests from LoRa
+  cannot keep the node's own announces unstamped.
 
 | Build flag | Default | |
 |---|---|---|

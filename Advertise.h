@@ -480,6 +480,9 @@ inline void advertise_init() {
         "rnstransport",
         "discovery.interface"
     );
+    // It only announces; a link to it would never be closed (see
+    // rnstransport.local in RNode_Firmware.ino).
+    advertise_destination.accepts_links(false);
 
     advertise_initialised    = true;
     advertise_first_announce = true;

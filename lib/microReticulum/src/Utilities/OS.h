@@ -48,8 +48,11 @@ namespace RNS { namespace Utilities {
 			return ((uint64_t)high32 << 32 | low32) + _time_offset;
 		}
 #else
+		// Host builds only: milliseconds added to the clock, so that tests can
+		// move time on (tests/host/harness.h).
+		static inline uint64_t& clock_shift() { static uint64_t shift = 0; return shift; }
         // return current time in milliseconds since 00:00:00, January 1, 1970 (Unix Epoch)
-		static inline uint64_t ltime() { timeval time; ::gettimeofday(&time, NULL); return (uint64_t)(time.tv_sec * 1000) + (uint64_t)(time.tv_usec / 1000); }
+		static inline uint64_t ltime() { timeval time; ::gettimeofday(&time, NULL); return (uint64_t)time.tv_sec * 1000 + (uint64_t)(time.tv_usec / 1000) + clock_shift(); }
 #endif
 
 #ifdef ARDUINO
@@ -57,8 +60,22 @@ namespace RNS { namespace Utilities {
 		static inline double time() { return (double)(ltime() / 1000.0); }
 #else
         // return current time in float seconds since 00:00:00, January 1, 1970 (Unix Epoch)
-		static inline double time() { timeval time; ::gettimeofday(&time, NULL); return (double)time.tv_sec + ((double)time.tv_usec / 1000000); }
+		static inline double time() { timeval time; ::gettimeofday(&time, NULL); return (double)time.tv_sec + ((double)time.tv_usec / 1000000) + (double)clock_shift() / 1000.0; }
 #endif
+
+		// Microseconds and milliseconds since start, wrapping at 32 bits like
+		// Arduino's micros()/millis(): for timing a pass, never for deadlines.
+#ifdef ARDUINO
+		static inline uint32_t micros32() { return ::micros(); }
+		static inline uint32_t millis32() { return ::millis(); }
+#else
+		static inline uint32_t micros32() { timespec t; ::clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)((uint64_t)t.tv_sec * 1000000ULL + (uint64_t)t.tv_nsec / 1000ULL); }
+		static inline uint32_t millis32() { timespec t; ::clock_gettime(CLOCK_MONOTONIC, &t); return (uint32_t)((uint64_t)t.tv_sec * 1000ULL + (uint64_t)t.tv_nsec / 1000000ULL); }
+#endif
+
+		// Print straight to the console (Serial on a board, stdout on a host),
+		// whatever the log level: the firmware's diagnostic lines.
+		static void console(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
         // sleep for specified milliseconds
 		//static inline void sleep(float seconds) { ::sleep(seconds); }

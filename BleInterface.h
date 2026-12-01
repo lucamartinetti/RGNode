@@ -64,6 +64,7 @@
 #include <NimBLEDevice.h>
 #pragma pop_macro("MTU")
 #include "BleColumba.h"
+#include "BleSlots.h"
 #include "BlePrns.h"
 
 namespace ble {
@@ -160,6 +161,7 @@ public:
     Packet*  tx = nullptr;
     uint8_t  tx_head = 0, tx_count = 0;
     uint16_t tx_seq = 0, tx_total = 0;
+    uint16_t tx_chunk = 0;        // the first packet's piece size, fixed at its first fragment
 
     // Counters since boot.
     uint32_t rx_packets = 0, rx_bytes = 0, tx_packets = 0, tx_bytes = 0;
@@ -179,7 +181,7 @@ public:
         connected_ms = millis();
         rx_active = false;
         tx_head = tx_count = 0;
-        tx_seq = tx_total = 0;
+        tx_seq = tx_total = tx_chunk = 0;
     }
 
     void release() {
@@ -188,7 +190,7 @@ public:
         _online = false;
         rx_active = false;
         tx_head = tx_count = 0;
-        tx_seq = tx_total = 0;
+        tx_seq = tx_total = tx_chunk = 0;
         // The next peer is a new source for ingress control, and the held
         // announces of the one that left go with it.
         _ingress = RNS::IngressGate(RNS::ingress_clock());
@@ -645,10 +647,24 @@ static bool send_next_fragment(BlePeerInterface* slot) {
     // Bench only: small fragments, to exercise a peer's reassembly.
     if (usable > RTNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER) usable = RTNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER;
 #endif
-    size_t chunk = usable - columba::FRAG_HEADER;
-    if (slot->tx_seq == 0) slot->tx_total = (packet.len + chunk - 1) / chunk;
-    size_t offset = (size_t)slot->tx_seq * chunk;
-    size_t n = packet.len - offset < chunk ? packet.len - offset : chunk;
+    // The piece size is fixed when the packet starts: the peer can raise the
+    // MTU between fragments, and a size recomputed per fragment ran past the
+    // end of the packet (BleColumba.h).
+    if (slot->tx_seq == 0) {
+        slot->tx_chunk = usable - columba::FRAG_HEADER;
+        slot->tx_total = columba::fragment_count(packet.len, slot->tx_chunk);
+    }
+    size_t offset = 0, n = 0;
+    if (!columba::fragment_piece(packet.len, slot->tx_chunk, slot->tx_seq, &offset, &n)
+        || columba::FRAG_HEADER + n > usable) {
+        // Not a fragment of this packet, or more than the link now carries
+        // (an MTU only grows, so neither should happen): drop the packet.
+        slot->notify_errors++;
+        slot->tx_seq = 0;
+        slot->tx_head = (slot->tx_head + 1) % TX_DEPTH;
+        slot->tx_count--;
+        return false;
+    }
     columba::write_fragment_header(fragment, slot->tx_seq, slot->tx_total);
     memcpy(fragment + columba::FRAG_HEADER, packet.data + offset, n);
 
@@ -775,6 +791,33 @@ inline void loop() {
             if (notify(slot->conn, tx_char, &columba::KEEPALIVE, 1)) {
                 slot->keepalives_sent++;
                 slot->last_sent_ms = now_ms;
+            }
+        }
+    }
+
+    // Slots held for nothing: a peer that has not said who it is in time
+    // is disconnected (its disconnect event then frees the slot), and a
+    // connection the stack no longer has frees its slot now (BleSlots.h).
+    static uint32_t last_slot_check_ms = 0;
+    if (now_ms - last_slot_check_ms >= slots_policy::CHECK_EVERY_MS) {
+        last_slot_check_ms = now_ms;
+        for (int i = 0; i < SLOTS; i++) {
+            BlePeerInterface* slot = slots[i];
+            if (!slot->used) continue;
+            ble_gap_conn_desc desc;
+            bool exists = ble_gap_conn_find(slot->conn, &desc) == 0;
+            switch (slots_policy::check(exists, slot->identified, now_ms, slot->connected_ms)) {
+                case slots_policy::Action::Keep:
+                    break;
+                case slots_policy::Action::Release:
+                    Serial.printf("[BLE] %s: connection gone without a disconnect event; slot freed\r\n", slot->label().c_str());
+                    on_disconnect(slot->conn, 0);
+                    break;
+                case slots_policy::Action::Disconnect:
+                    Serial.printf("[BLE] %s: no identity after %lu s; disconnecting\r\n", slot->label().c_str(),
+                                  (unsigned long)((now_ms - slot->connected_ms) / 1000));
+                    NimBLEDevice::getServer()->disconnect(slot->conn);
+                    break;
             }
         }
     }

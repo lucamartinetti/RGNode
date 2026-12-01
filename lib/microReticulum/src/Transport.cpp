@@ -238,54 +238,6 @@ static bool wl2_push(const Bytes& addr) {
 	return false;
 }
 
-// ── Watched-destination logging ────────────────────────────────────────
-// Define WATCH_LOG to only log packets touching specific named destinations.
-// Comment out to restore full logging.
-#define WATCH_LOG
-#ifdef WATCH_LOG
-struct WatchedDest {
-	const char* name;
-	Bytes       hash;
-};
-static const WatchedDest _watched[] = {
-	{"Meshchat",  Bytes("\x13\xf4\xb1\x4d\xd3\x64\xa6\x72\xe8\x53\xa3\x7f\xb5\x34\x67\x8c")},
-	{"Sideband",  Bytes("\x29\xf9\xa2\x0c\xb0\x47\x60\xed\xbc\x49\x7d\x66\x8c\x25\x5a\xb7")},
-	{"Browser",   Bytes("\x03\x58\x19\x2f\x7b\x88\xb0\x78\x68\xe8\xd8\x32\xce\xa5\x1b\x7e")},
-};
-// Populated at runtime: ratchet hashes and link IDs → parent destination name
-static std::map<Bytes, const char*> _watch_aliases;
-
-static void watch_add_alias(const Bytes& alias, const char* name) {
-	if (alias && _watch_aliases.find(alias) == _watch_aliases.end()) {
-		_watch_aliases[alias] = name;
-	}
-}
-static const char* watch_resolve(const Bytes& addr) {
-	if (!addr) return nullptr;
-	for (auto& w : _watched) if (addr == w.hash) return w.name;
-	auto it = _watch_aliases.find(addr);
-	return (it != _watch_aliases.end()) ? it->second : nullptr;
-}
-// Check if a packet touches any watched destination; return name if so.
-static const char* watch_match(const Packet& packet) {
-	const char* n;
-	if ((n = watch_resolve(packet.destination_hash()))) return n;
-	if (packet.packet_type() == Type::Packet::LINKREQUEST) {
-		Bytes lid = Link::link_id_from_lr_packet(packet);
-		if ((n = watch_resolve(lid))) return n;
-	}
-	if (packet.data().size() >= Type::Identity::TRUNCATED_HASHLENGTH/8) {
-		if ((n = watch_resolve(packet.data().left(Type::Identity::TRUNCATED_HASHLENGTH/8)))) return n;
-	}
-	if (packet.packet_type() == Type::Packet::ANNOUNCE
-	    && packet.context_flag() == Type::Packet::FLAG_SET
-	    && packet.data().size() >= 116) {
-		Bytes rh = Identity::truncated_hash(packet.data().mid(84, 32));
-		if ((n = watch_resolve(rh))) return n;
-	}
-	if (packet.transport_id() && (n = watch_resolve(packet.transport_id()))) return n;
-	return nullptr;
-}
 // Helper: human-readable zone tag
 static inline const char* zone_tag(bool is_backbone) {
 	return is_backbone ? "WAN" : "LAN";
@@ -295,22 +247,12 @@ static std::string short_hash(const Bytes& h) {
 	if (!h) return "none";
 	return h.toHex().substr(0,8);
 }
-#define WLOG(pkt, msg) do { \
-	const char* _wn = watch_match(pkt); \
-	if (_wn) { \
-		Interface _rif = pkt.receiving_interface(); \
-		bool _from_bb = _rif && is_backbone_interface(_rif); \
-		Serial.print("["); Serial.print(_wn); Serial.print("] "); \
-		Serial.printf("[%s] - FROM: %s (%s) - %s\n", \
-			pkt_type_name(pkt.packet_type()), \
-			_rif ? _rif.toString().c_str() : "?", \
-			zone_tag(_from_bb), \
-			std::string(msg).c_str()); \
-	} \
-} while(0)
-#else
+// The WLOG lines logged packets for a few destinations named in the source.
+// That was a development aid left on in release builds, and its alias table
+// grew with every link request and ratchet announce for those destinations,
+// before the firewall had decided anything, and was never pruned. The calls
+// stay as no-ops (the arguments are not evaluated).
 #define WLOG(fmt, ...) do {} while(0)
-#endif
 
 // FIREWALL MODE: Check if an interface is the backbone
 static bool is_backbone_interface(const Interface& iface) {
@@ -348,23 +290,33 @@ static inline bool is_resource_ctx(uint8_t ctx) {
 
 // RETICULUM_BEHAVIOUR.md §6: a link request this node relays asks for no
 // larger link MTU than both interfaces it crosses here can carry. raw is the
-// request as it will go out on onward.
-static void fit_link_request_mtu(const Packet& request, const Interface& onward, Bytes& raw) {
+// request as it will go out on onward. False: drop the request (its mode is
+// not one this node can re-encode, as Python drops it).
+static bool fit_link_request_mtu(const Packet& request, const Interface& onward, Bytes& raw) {
 	const uint16_t asked = Link::mtu_from_lr_packet(request);
-	if (asked == 0) { return; }
+	if (asked == 0) { return true; }
 	auto without_mtu = [&raw]() { return raw.left(raw.size() - Type::Link::LINK_MTU_SIZE); };
 	if (onward.HW_MTU() == 0 || !(onward.AUTOCONFIGURE_MTU() || onward.FIXED_MTU())) {
 		DEBUG("Link request MTU: " + onward.toString() + " cannot carry a larger MTU, removing the request for one");
 		raw = without_mtu();
-		return;
+		return true;
 	}
 	const Interface& arrived_on = request.receiving_interface();
 	uint16_t fits = std::min(asked, onward.HW_MTU());
 	if (arrived_on.HW_MTU() > 0) { fits = std::min(fits, arrived_on.HW_MTU()); }
-	if (fits == asked) { return; }
-	raw = without_mtu() + Link::signalling_bytes(fits, Link::mode_from_lr_packet(request));
+	if (fits == asked) { return true; }
+	// signalling_bytes() throws for a mode that is not enabled; uncaught,
+	// that ended in std::terminate.
+	try {
+		raw = without_mtu() + Link::signalling_bytes(fits, Link::mode_from_lr_packet(request));
+	}
+	catch (std::exception& e) {
+		DEBUGF("Link request MTU: %s, dropping the request", e.what());
+		return false;
+	}
 	DEBUGF("Link request MTU: %u asked, %u fits between %s and %s", asked, fits,
 	       arrived_on.toString().c_str(), onward.toString().c_str());
+	return true;
 }
 
 /*static*/ Identity Transport::_identity({Type::NONE});
@@ -560,7 +512,7 @@ static uint32_t ingress_dropped = 0;
 	_jobs_running = true;
 
 	// Where a slow run goes: one [JOBS] line when a run takes 100 ms or more.
-	const uint32_t jobs_t0 = micros();
+	const uint32_t jobs_t0 = OS::micros32();
 	uint32_t jobs_t_links = jobs_t0, jobs_t_receipts = jobs_t0, jobs_t_announces = jobs_t0, jobs_t_culls = jobs_t0;
 	uint16_t jobs_retransmitted = 0;
 
@@ -620,7 +572,7 @@ static uint32_t ingress_dropped = 0;
 				_links_last_checked = OS::time();
 			}
 
-			jobs_t_links = micros();
+			jobs_t_links = OS::micros32();
 
 			// Process receipts list for timed-out packets
 			if (OS::time() > (_receipts_last_checked + _receipts_check_interval)) {
@@ -646,29 +598,29 @@ static uint32_t ingress_dropped = 0;
 				_receipts_last_checked = OS::time();
 			}
 
-			jobs_t_receipts = micros();
+			jobs_t_receipts = OS::micros32();
 
 			// Process announces needing retransmission
 			if (OS::time() > (_announces_last_checked + _announces_check_interval)) {
 				DEBUG("DIAG: ANNOUNCE-TBL size=" + std::to_string(_announce_table.size()));
-				for (auto& [destination_hash, announce_entry] : _announce_table) {
-				//for (auto& pair : _announce_table) {
-				//	const auto& destination_hash = pair.first;
-				//	auto& announce_entry = pair.second;
+				// Every finished entry goes in this pass (Python deletes them
+				// all at once); erasing used to end the pass, so at most one
+				// finished entry went per check and the table could outgrow it.
+				for (auto it = _announce_table.begin(); it != _announce_table.end(); ) {
+					const Bytes& destination_hash = it->first;
+					AnnounceEntry& announce_entry = it->second;
 //TRACE("[0] announce entry data size: " + std::to_string(announce_entry._packet.data().size()));
 					DEBUG("DIAG: ANNOUNCE-ENTRY dest=" + destination_hash.toHex().substr(0,8) + " retries=" + std::to_string(announce_entry._retries) + " block=" + std::to_string(announce_entry._block_rebroadcasts) + " timeout_in=" + std::to_string(announce_entry._retransmit_timeout - OS::time()));
 					if (announce_entry._retries > 0 && announce_entry._retries >= Type::Transport::LOCAL_REBROADCASTS_MAX) {
 						TRACE("Completed announce processing for " + destination_hash.toHex() + ", local rebroadcast limit reached");
-						// CBA OK to modify collection here since we're immediately exiting iteration
-						_announce_table.erase(destination_hash);
-						break;
+						it = _announce_table.erase(it);
+						continue;
 					}
 					else if (announce_entry._retries > Type::Transport::PATHFINDER_R) {
 						DEBUG("DIAG: ANNOUNCE-CULL dest=" + destination_hash.toHex().substr(0,8) + " retries=" + std::to_string(announce_entry._retries) + " reason=retry_limit");
 						TRACE("Completed announce processing for " + destination_hash.toHex() + ", retry limit reached");
-						// CBA OK to modify collection here since we're immediately exiting iteration
-						_announce_table.erase(destination_hash);
-						break;
+						it = _announce_table.erase(it);
+						continue;
 					}
 					else {
 						if (OS::time() > announce_entry._retransmit_timeout) {
@@ -727,18 +679,21 @@ static uint32_t ingress_dropped = 0;
 							if (iter != _held_announces.end()) {
 								auto held_entry = (*iter).second;
 								_held_announces.erase(iter);
-								//_announce_table[destination_hash] = held_entry;
-								//_announce_table.insert_or_assign({destination_hash, held_entry});
-								_announce_table.erase(destination_hash);
-								// CBA ACCUMULATES
-								_announce_table.insert({destination_hash, held_entry});
+								// destination_hash refers to the key of the entry
+								// erased next: copy it first (it was read after the
+								// erase, a use after free).
+								const Bytes held_hash = destination_hash;
+								// The entry's members are const, so it is replaced:
+								// erased, and the held one put in its place (before
+								// the next entry, so this pass does not visit it).
+								it = _announce_table.erase(it);
+								_announce_table.insert(it, {held_hash, held_entry});
 								DEBUG("Reinserting held announce into table");
-								// CBA Must break after erase to avoid iterator invalidation
-								// (same pattern as the other two erases above in this loop)
-								break;
+								continue;
 							}
 						}
 					}
+					++it;
 				}
 
 				_announces_last_checked = OS::time();
@@ -746,7 +701,7 @@ static uint32_t ingress_dropped = 0;
 
 			process_announce_queues();
 
-			jobs_t_announces = micros();
+			jobs_t_announces = OS::micros32();
 
 			// Cull held announces that are older than 60 seconds or if map exceeds cap
 			{
@@ -794,7 +749,7 @@ static uint32_t ingress_dropped = 0;
 				_discovery_pr_tags.erase(_discovery_pr_tags.begin(), iter);
 			}
 
-			jobs_t_culls = micros();
+			jobs_t_culls = OS::micros32();
 
 			if (OS::time() > (_tables_last_culled + _tables_cull_interval)) {
 
@@ -1009,10 +964,10 @@ static uint32_t ingress_dropped = 0;
 	_jobs_running = false;
 
 	{
-		const uint32_t jobs_t_end = micros();
+		const uint32_t jobs_t_end = OS::micros32();
 		if (jobs_t_end - jobs_t0 >= 100000 && jobs_t_culls != jobs_t0) {
-			Serial.printf("[JOBS] t=%lu %lums links=%lu receipts=%lu announces=%lu/%u culls=%lu tables=%lu\r\n",
-			              (unsigned long)millis(), (unsigned long)((jobs_t_end - jobs_t0) / 1000),
+			OS::console("[JOBS] t=%lu %lums links=%lu receipts=%lu announces=%lu/%u culls=%lu tables=%lu\r\n",
+			              (unsigned long)OS::millis32(), (unsigned long)((jobs_t_end - jobs_t0) / 1000),
 			              (unsigned long)((jobs_t_links - jobs_t0) / 1000),
 			              (unsigned long)((jobs_t_receipts - jobs_t_links) / 1000),
 			              (unsigned long)((jobs_t_announces - jobs_t_receipts) / 1000), (unsigned)jobs_retransmitted,
@@ -1713,6 +1668,14 @@ static uint32_t ingress_dropped = 0;
 	TRACE("Transport::inbound: destination=" + packet.destination_hash().toHex() + " hops=" + std::to_string(packet.hops()));
 
 	packet.receiving_interface(interface);
+	// hops is one byte: 255 + 1 wrapped to 0, and the packet looked like it
+	// came from a direct neighbour (an announce became the best path and was
+	// rebroadcast as the node's own, past the LoRa announce cap). Python's
+	// hops never wrap; nothing legitimate arrives after 255 hops.
+	if (packet.hops() == 0xFF) {
+		DEBUG("Transport::inbound: packet with 255 hops dropped");
+		return;
+	}
 	packet.hops(packet.hops() + 1);
 
 	// Helper: determine destination zone from path table / local dests
@@ -1772,6 +1735,12 @@ static uint32_t ingress_dropped = 0;
 		//      link IDs, ratchet IDs, transport IDs, path request targets,
 		//      and announce ratchets — in both directions.
 #ifdef FIREWALL_MODE
+		// Every packet must have come in on an interface: without one there
+		// is no telling whether it is LAN or WAN traffic.
+		if (!packet.receiving_interface()) {
+			WARNING("Transport::inbound: packet without a receiving interface, dropped");
+			return;
+		}
 		{
 			bool is_backbone = is_backbone_interface(packet.receiving_interface());
 			bool is_trusted_local = is_trusted_local_interface(packet.receiving_interface());
@@ -1781,10 +1750,11 @@ static uint32_t ingress_dropped = 0;
 			//   TIER 1 (seed + check): user-facing destinations —
 			//     dest_hash, link_id, path_req_target, announce_ratchet.
 			//     These get added to WL#2 on pass.
-			//   TIER 2 (check only): relay infrastructure —
-			//     truncated_hash, transport_id.  These can PERMIT a
-			//     packet through but are NEVER added to WL#2, because
-			//     they represent relay nodes, not user traffic.
+			//   A transport id (the relay a packet is addressed to) is
+			//   neither: it used to permit a packet ("tier 2"), but no
+			//   transport id is ever whitelisted, so it matched only when
+			//   a sender chose a known address for it, and then the
+			//   packet's destination was whitelisted (FIREWALL_ADDRESSES.md).
 			auto wl_add = [&](const Bytes& addr, const char* tag) {
 				if (!addr) return;
 				if (_control_hashes.find(addr) != _control_hashes.end()) return;
@@ -1820,45 +1790,16 @@ static uint32_t ingress_dropped = 0;
 				addrs.push_back(Identity::truncated_hash(ratchet_pubkey));
 			}
 
-			// ── Watched-destination alias tracking ────────────
-			// Populate ratchet and link aliases so WLOG resolves them.
-#ifdef WATCH_LOG
-			{
-				const char* wn = watch_resolve(packet.destination_hash());
-				if (wn) {
-					if (packet.packet_type() == Type::Packet::ANNOUNCE
-					    && packet.context_flag() == Type::Packet::FLAG_SET
-					    && packet.data().size() >= 116) {
-						Bytes rh = Identity::truncated_hash(packet.data().mid(84, 32));
-						watch_add_alias(rh, wn);
-					}
-					if (packet.packet_type() == Type::Packet::LINKREQUEST) {
-						Bytes lid = Link::link_id_from_lr_packet(packet);
-						watch_add_alias(lid, wn);
-					}
-				}
-			}
-#endif
 
-			// Tier 2: relay infrastructure (checked, NEVER seeded)
-			std::vector<Bytes> relay_addrs;
-			if (packet.header_type() == Type::Packet::HEADER_2 && packet.transport_id()) {
-				relay_addrs.push_back(packet.transport_id());
-			}
 			// Note: getTruncatedHash() is NOT included — it's a
 			// per-packet content hash, not a node identity. It can
 			// never match a whitelist entry and seeding it wastes a
 			// WL#2 slot with garbage.
 
-			// ── Transitive match: any Tier 1 or Tier 2 address known? ──
+			// ── Transitive match: any of these addresses known? ──
 			bool any_known = false;
 			for (auto& a : addrs) {
 				if (wl_known(a)) { any_known = true; break; }
-			}
-			if (!any_known) {
-				for (auto& a : relay_addrs) {
-					if (wl_known(a)) { any_known = true; break; }
-				}
 			}
 
 			if (is_backbone) {
@@ -1885,11 +1826,12 @@ static uint32_t ingress_dropped = 0;
 					WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - WL-BLOCK hops=" + std::to_string(packet.hops()) + " sz=" + std::to_string(packet.raw().size()));
 					return;
 				}
-				// Transitive: add all addresses to WL#2 (a proof names only
-				// what is known already)
-				if (packet.packet_type() != Type::Packet::PROOF) {
-					for (auto& a : addrs) { wl_add(a, "backbone"); }
-				}
+				// Nothing new is seeded from the backbone: the addresses that
+				// matched were refreshed above (wl_known), and the rest are
+				// the sender's to choose. Seeding them (a ratchet read before
+				// the announce's signature is checked, a link id the link
+				// table already covers) let a backbone peer push out what the
+				// LAN had asked for, 200 entries being the whole list.
 				WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - WL-PASS hops=" + std::to_string(packet.hops()) + " sz=" + std::to_string(packet.raw().size()));
 			}
 			else if (is_trusted_local) {
@@ -2057,7 +1999,7 @@ static uint32_t ingress_dropped = 0;
 							double proof_timeout = Transport::extra_link_proof_timeout(packet.receiving_interface())
 								+ now + Type::Link::ESTABLISHMENT_TIMEOUT_PER_HOP * std::max((uint8_t)1, remaining_hops);
 
-							fit_link_request_mtu(packet, outbound_interface, new_raw);
+							if (!fit_link_request_mtu(packet, outbound_interface, new_raw)) { return; }
 
 							LinkEntry link_entry(
 								now,
@@ -2070,8 +2012,7 @@ static uint32_t ingress_dropped = 0;
 								false,
 								proof_timeout
 							);
-							// CBA ACCUMULATES
-							_link_table.insert({Link::link_id_from_lr_packet(packet), link_entry});
+							if (!remember_link(Link::link_id_from_lr_packet(packet), link_entry)) { return; }
 						}
 						else {
 							TRACE("Transport::inbound: Packet is next-hop other type");
@@ -2082,8 +2023,12 @@ static uint32_t ingress_dropped = 0;
 							);
 							// CBA ACCUMULATES
 							Bytes th = packet.getTruncatedHash();
-							flatmap_erase(_reverse_table, th); _reverse_table.push_back({th, reverse_entry});
-							wl2_push(th);
+							remember_reverse(th, reverse_entry);
+							// The proof of a LAN packet may come back from the
+							// backbone. (A backbone packet's proof comes from the
+							// LAN side, which passes anyway: seeding those let
+							// each backbone packet add an entry.)
+							if (!is_backbone_interface(packet.receiving_interface())) { wl2_push(th); }
 						}
 						TRACE("Transport::outbound: Sending packet to next hop...");
 						WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - FWD: " + outbound_interface.toString() + " (" + zone_tag(is_backbone_interface(outbound_interface)) + ") transport hops=" + std::to_string(remaining_hops));
@@ -2225,22 +2170,21 @@ static uint32_t ingress_dropped = 0;
 									+ now + Type::Link::ESTABLISHMENT_TIMEOUT_PER_HOP
 									* std::max((uint8_t)1, remaining_hops);
 
-								fit_link_request_mtu(packet, outbound_interface, new_raw);
+								if (!fit_link_request_mtu(packet, outbound_interface, new_raw)) { return; }
 
 								LinkEntry link_entry(
 									now, next_hop, outbound_interface, remaining_hops,
 									packet.receiving_interface(), packet.hops(),
 									packet.destination_hash(), false, proof_timeout
 								);
-								// Each LINKREQUEST gets its own entry (unique link_id)
-								_link_table.insert({Link::link_id_from_lr_packet(packet), link_entry});
+								if (!remember_link(Link::link_id_from_lr_packet(packet), link_entry)) { return; }
 							}
 							else {
 								ReverseEntry reverse_entry(
 									packet.receiving_interface(), outbound_interface, OS::time()
 								);
 								Bytes th = packet.getTruncatedHash();
-								flatmap_erase(_reverse_table, th); _reverse_table.push_back({th, reverse_entry});
+								remember_reverse(th, reverse_entry);
 								// Whitelist the truncated hash so the return proof
 								// from the backbone isn't blocked by the firewall.
 								wl2_push(th);
@@ -2308,21 +2252,21 @@ static uint32_t ingress_dropped = 0;
 										+ now + Type::Link::ESTABLISHMENT_TIMEOUT_PER_HOP
 										* std::max((uint8_t)1, remaining_hops2);
 
-									fit_link_request_mtu(packet, outbound_interface2, new_raw);
+									if (!fit_link_request_mtu(packet, outbound_interface2, new_raw)) { return; }
 
 									LinkEntry link_entry(
 										now, next_hop2, outbound_interface2, remaining_hops2,
 										packet.receiving_interface(), packet.hops(),
 										packet.destination_hash(), false, proof_timeout
 									);
-									_link_table.insert({Link::link_id_from_lr_packet(packet), link_entry});
+									if (!remember_link(Link::link_id_from_lr_packet(packet), link_entry)) { return; }
 									DEBUG(" Created link_table entry for backbone LINKREQUEST, link_id=" + Link::link_id_from_lr_packet(packet).toHex());
 								}
 								else {
 									ReverseEntry reverse_entry(
 										packet.receiving_interface(), outbound_interface2, OS::time()
 									);
-									flatmap_erase(_reverse_table, packet.getTruncatedHash()); _reverse_table.push_back({packet.getTruncatedHash(), reverse_entry});
+									remember_reverse(packet.getTruncatedHash(), reverse_entry);
 								}
 
 								DEBUG(" Forwarding backbone packet (" + std::to_string(remaining_hops2) + " hops) to local device for " + packet.destination_hash().toHex() + " via " + outbound_interface2.toString());
@@ -2970,6 +2914,10 @@ static uint32_t ingress_dropped = 0;
 				// Check if this proof needs to be transported
 				if ((true) && flatmap_find(_reverse_table, packet.destination_hash()) != _reverse_table.end()) {
 					ReverseEntry reverse_entry = (*flatmap_find(_reverse_table, packet.destination_hash())).second;
+					// A packet is proven once: the entry goes now, whether or not
+					// the proof came in on the right interface (Python pops it).
+					// It used to stay for its full 30 minutes.
+					flatmap_erase(_reverse_table, packet.destination_hash());
 					NOTICE("[PROOF] - FROM: " + packet.receiving_interface().toString() + " (" + zone_tag(is_backbone_interface(packet.receiving_interface())) + ") - TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - FWD: " + reverse_entry._receiving_interface.toString() + " (" + zone_tag(is_backbone_interface(reverse_entry._receiving_interface)) + ") REV");
 					if (packet.receiving_interface() == reverse_entry._outbound_interface) {
 						TRACE("Proof received on correct interface, transporting it via " + reverse_entry._receiving_interface.toString());
@@ -3233,8 +3181,8 @@ static uint32_t ingress_dropped = 0;
 #elif defined(DESTINATIONS_MAP)
 	auto iter = _destinations.find(destination.hash());
 	if (iter != _destinations.end()) {
-		_destinations.erase(iter);
 		TRACE("Transport::deregister_destination: Found and removed destination " + (*iter).second.toString());
+		_destinations.erase(iter);
 	}
 #endif
 }
@@ -3459,7 +3407,13 @@ Deregisters an announce handler.
 	if (packet.data().size() == Type::Identity::HASHLENGTH/8) {
 		const Packet& cached_packet = get_cached_packet(packet.data());
 
-		if (cached_packet) {
+		// The cache holds announces as they arrived but not the interface
+		// they arrived on. Replayed without one, the firewall cannot tell
+		// which side a packet came from (it asserted, and any cache request
+		// for a cached announce rebooted the node). So only a packet that
+		// knows its interface is replayed; otherwise the request goes on as
+		// an ordinary packet, as when nothing is cached.
+		if (cached_packet && cached_packet.receiving_interface()) {
 			// If the packet was retrieved from the local
 			// cache, replay it to the Transport instance,
 			// so that it can be directed towards it original
@@ -3478,9 +3432,10 @@ Deregisters an announce handler.
 
 /*static*/ void Transport::cache_request(const Bytes& packet_hash, const Destination& destination) {
 	const Packet& cached_packet = get_cached_packet(packet_hash);
-	if (cached_packet) {
+	if (cached_packet && cached_packet.receiving_interface()) {
 		// The packet was found in the local cache,
-		// replay it to the Transport instance.
+		// replay it to the Transport instance
+		// (only with its interface: see cache_request_packet()).
 		inbound(cached_packet.raw(), cached_packet.receiving_interface());
 	}
 	else {
@@ -4062,7 +4017,16 @@ will announce it.
 // request waiting for its stamp comes before an announce stamp: someone is
 // waiting for the first, and the second takes minutes either way.
 /*static*/ void Transport::work_on_stamps() {
-	if (!work_on_path_request_stamp()) {
+	// The node's own announce stamps and LAN devices' path request stamps
+	// take turns. Path requests used to go first every time, so a steady
+	// stream of unstamped ones (about one every 0.7 s, from anyone on LoRa)
+	// kept the node's own announces from ever getting their stamps.
+	static bool announces_first = false;
+	announces_first = !announces_first;
+	if (announces_first) {
+		if (!work_on_announce_stamp()) { work_on_path_request_stamp(); }
+	}
+	else if (!work_on_path_request_stamp()) {
 		work_on_announce_stamp();
 	}
 }
@@ -4175,12 +4139,21 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 }
 
 // A slice of work on the stamp of the first destination that has none.
-/*static*/ void Transport::work_on_announce_stamp() {
+/*static*/ uint8_t Transport::announce_stamps_ready() {
+	uint8_t ready = 0;
+	for (uint8_t i = 0; i < _announce_stamp_count; i++) {
+		if (_announce_stamps[i].state == AnnounceStamp::READY) { ready++; }
+	}
+	return ready;
+}
+
+// A slice of work on the first announce stamp wanted. False when none is.
+/*static*/ bool Transport::work_on_announce_stamp() {
 	if (_announce_stamp_searching < 0) {
 		for (uint8_t i = 0; i < _announce_stamp_count && _announce_stamp_searching < 0; i++) {
 			if (_announce_stamps[i].state == AnnounceStamp::WANTED) { _announce_stamp_searching = i; }
 		}
-		if (_announce_stamp_searching < 0) { return; }
+		if (_announce_stamp_searching < 0) { return false; }
 		AnnounceStamp& entry = _announce_stamps[_announce_stamp_searching];
 		uint8_t material[NetStamp::DESTINATION_MATERIAL_LENGTH];
 		const Bytes seed = Cryptography::random(NetStamp::STAMP_LENGTH);
@@ -4192,14 +4165,14 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 			entry.announce_again = false;
 			entry.app_data.clear();
 			_announce_stamp_searching = -1;
-			return;
+			return true;
 		}
 		_announce_stamp_search_started = OS::time();
 		NOTICE("ANNOUNCE-STAMP - making one for " + entry.destination_hash.toHex().substr(0,8) + " at value " + std::to_string(_announce_stamp_value / 256.0).substr(0,5)
 			+ ", a slice per loop pass");
 	}
 
-	if (!search_for_a_slice(_announce_stamp_search)) { return; }
+	if (!search_for_a_slice(_announce_stamp_search)) { return true; }
 
 	AnnounceStamp& entry = _announce_stamps[_announce_stamp_searching];
 	memcpy(entry.stamp, _announce_stamp_search.stamp(), NetStamp::STAMP_LENGTH);
@@ -4230,6 +4203,7 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 		}
 #endif
 	}
+	return true;
 }
 
 /*static*/ uint64_t Transport::announce_emitted(const Packet& packet) {
@@ -4750,16 +4724,16 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 
 /*static*/ void Transport::dump_whitelists() {
 #ifdef FIREWALL_MODE
-	Serial.printf("[WL#1] %u entries:", _firewall_local_addresses.size());
+	OS::console("[WL#1] %u entries:", (unsigned)_firewall_local_addresses.size());
 	for (auto& addr : _firewall_local_addresses) {
-		Serial.printf(" %s", addr.toHex().substr(0,8).c_str());
+		OS::console(" %s", addr.toHex().substr(0,8).c_str());
 	}
-	Serial.printf("\r\n");
-	Serial.printf("[WL#2] %u entries:", _firewall_mentioned_addresses.size());
+	OS::console("\r\n");
+	OS::console("[WL#2] %u entries:", (unsigned)_firewall_mentioned_addresses.size());
 	for (auto& addr : _firewall_mentioned_addresses) {
-		Serial.printf(" %s", addr.toHex().substr(0,8).c_str());
+		OS::console(" %s", addr.toHex().substr(0,8).c_str());
 	}
-	Serial.printf("\r\n");
+	OS::console("\r\n");
 #endif
 }
 
@@ -4853,6 +4827,48 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	}
 }
 	
+// The reverse table holds an entry per packet passed on until its proof comes
+// back or 30 minutes pass. It had no cap, so a peer sending unique packets to
+// a reachable destination grew it at line rate. At the cap the oldest entry
+// (the table is in arrival order) makes room: a proof that late rarely comes.
+#ifndef RNS_REVERSE_TABLE_MAX
+#define RNS_REVERSE_TABLE_MAX 512
+#endif
+/*static*/ void Transport::remember_reverse(const Bytes& truncated_hash, const ReverseEntry& entry) {
+	flatmap_erase(_reverse_table, truncated_hash);
+	if (_reverse_table.size() >= RNS_REVERSE_TABLE_MAX) {
+		_reverse_table.erase(_reverse_table.begin());
+	}
+	_reverse_table.push_back({truncated_hash, entry});
+}
+
+// The link table holds an entry per link request the node relays: seconds
+// while it waits for the proof, up to LINK_TIMEOUT once the link is up. It had
+// no cap, so a flood of link requests grew it at line rate. At the cap the
+// oldest request still waiting for its proof makes room; if every entry is an
+// established link, the new request is dropped (false) rather than one of them.
+#ifndef RNS_LINK_TABLE_MAX
+#define RNS_LINK_TABLE_MAX 256
+#endif
+/*static*/ bool Transport::remember_link(const Bytes& link_id, const LinkEntry& entry) {
+	if (_link_table.size() >= RNS_LINK_TABLE_MAX && _link_table.find(link_id) == _link_table.end()) {
+		auto oldest = _link_table.end();
+		for (auto it = _link_table.begin(); it != _link_table.end(); ++it) {
+			if (!it->second._validated && (oldest == _link_table.end() || it->second._timestamp < oldest->second._timestamp)) {
+				oldest = it;
+			}
+		}
+		if (oldest == _link_table.end()) {
+			DEBUG("Link table full of established links, dropping link request " + link_id.toHex());
+			return false;
+		}
+		_link_table.erase(oldest);
+	}
+	// CBA ACCUMULATES
+	_link_table.insert({link_id, entry});
+	return true;
+}
+
 /*static*/ uint16_t Transport::remove_reverse_entries(const std::vector<Bytes>& hashes) {
 	uint16_t count = 0;
 	for (const auto& truncated_packet_hash : hashes) {

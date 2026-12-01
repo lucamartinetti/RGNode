@@ -69,7 +69,10 @@ less than a minute of running. The board's charger works on its own while the
 chip sleeps.
 
 No battery, or a reading outside 2.5–4.6 V (USB power alone, a floating
-divider): the guard does nothing.
+divider, a cell its protection has cut off): the guard never sleeps for a low
+cell, but it still pauses after brownout restarts in a row, since a supply
+that cannot carry the node (a panel in poor light with the cell cut off, a
+weak USB supply) only restarts it again.
 
 The brownout count is kept in RTC memory with the rest of the guard's record
 (a CRC guards it: a brownout or a power cut may leave garbage there, which

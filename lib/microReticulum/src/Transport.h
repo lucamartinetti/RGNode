@@ -443,6 +443,8 @@ namespace RNS {
 		inline static void stamp_announces(bool stamp) { _stamp_announces = stamp; }
 		inline static NetStamp::Cost announce_stamp_value() { return _announce_stamp_value; }
 		inline static void announce_stamp_value(NetStamp::Cost value) { _announce_stamp_value = value; }
+		// The node's own announce stamps made so far (diagnostics, tests).
+		static uint8_t announce_stamps_ready();
 		// Requiring stamps of others (RETICULUM_BEHAVIOUR.md §8); off unless
 		// turned on. The costs are what a path request and an announce must meet.
 		inline static bool require_stamps() { return _require_stamps; }
@@ -473,6 +475,8 @@ namespace RNS {
 		static void exit_handler();
 
 		static uint16_t remove_reverse_entries(const std::vector<Bytes>& hashes);
+		static void remember_reverse(const Bytes& truncated_hash, const ReverseEntry& entry);
+		static bool remember_link(const Bytes& link_id, const LinkEntry& entry);
 		static uint16_t remove_links(const std::vector<Bytes>& hashes);
 		static uint16_t remove_paths(const std::vector<Bytes>& hashes);
 		static uint16_t remove_discovery_path_requests(const std::vector<Bytes>& hashes);
@@ -516,6 +520,11 @@ namespace RNS {
 
 		inline static const std::map<Bytes, std::deque<PathEntry>>& get_destination_table() { return _destination_table; }
 		inline static const std::vector<std::pair<Bytes, RateEntry>>& get_announce_rate_table() { return _announce_rate_table; }
+		// Announces waiting to be rebroadcast, and ones held back for a path response.
+		inline static size_t announce_table_size() { return _announce_table.size(); }
+		inline static size_t held_announces_size() { return _held_announces.size(); }
+		// Packets passed on whose proofs may come back this way.
+		inline static size_t reverse_table_size() { return _reverse_table.size(); }
 		inline static const std::map<Bytes, LinkEntry>& get_link_table() { return _link_table; }
 
 	private:
@@ -632,7 +641,7 @@ namespace RNS {
 		static NetStamp::Cost _announce_cost;
 		static uint32_t _unstamped_dropped;
 		static bool work_on_path_request_stamp();
-		static void work_on_announce_stamp();
+		static bool work_on_announce_stamp();
 		static bool announce_stamp_material(const Bytes& destination_hash, uint8_t* material);
 
 		// CBA

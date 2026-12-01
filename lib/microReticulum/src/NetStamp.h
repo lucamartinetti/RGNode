@@ -6,15 +6,16 @@
 //
 // It knows nothing about packets, interfaces or Arduino, and never touches
 // the heap: everything works on byte arrays the caller owns. So it also
-// builds and runs on a host (tests/native/test_net_stamp.cpp).
+// builds and runs on a host (tests/host/test_net_stamp.cpp).
 //
-// It carries its own SHA-256 block function rather than using the Crypto
-// library's class: the search hashes one 64-byte block per candidate from a
-// saved state, and the host tests build without any library.
+// SHA-256 is the Crypto library's, as everywhere else in the stack. The
+// search hashes the material once and copies that state for each candidate,
+// so a candidate costs one block.
 
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <SHA256.h>
 
 namespace RNS { namespace NetStamp {
 
@@ -56,99 +57,12 @@ static const Cost DESTINATION_COST  = cost(23.5);  // required of an announce
 // ─── SHA-256 ────────────────────────────────────────────────────────────────
 namespace Sha256 {
 
-inline const uint32_t* round_constants() {
-	static const uint32_t K[64] = {
-		0x428A2F98, 0x71374491, 0xB5C0FBCF, 0xE9B5DBA5, 0x3956C25B, 0x59F111F1, 0x923F82A4, 0xAB1C5ED5,
-		0xD807AA98, 0x12835B01, 0x243185BE, 0x550C7DC3, 0x72BE5D74, 0x80DEB1FE, 0x9BDC06A7, 0xC19BF174,
-		0xE49B69C1, 0xEFBE4786, 0x0FC19DC6, 0x240CA1CC, 0x2DE92C6F, 0x4A7484AA, 0x5CB0A9DC, 0x76F988DA,
-		0x983E5152, 0xA831C66D, 0xB00327C8, 0xBF597FC7, 0xC6E00BF3, 0xD5A79147, 0x06CA6351, 0x14292967,
-		0x27B70A85, 0x2E1B2138, 0x4D2C6DFC, 0x53380D13, 0x650A7354, 0x766A0ABB, 0x81C2C92E, 0x92722C85,
-		0xA2BFE8A1, 0xA81A664B, 0xC24B8B70, 0xC76C51A3, 0xD192E819, 0xD6990624, 0xF40E3585, 0x106AA070,
-		0x19A4C116, 0x1E376C08, 0x2748774C, 0x34B0BCB5, 0x391C0CB3, 0x4ED8AA4A, 0x5B9CCA4F, 0x682E6FF3,
-		0x748F82EE, 0x78A5636F, 0x84C87814, 0x8CC70208, 0x90BEFFFA, 0xA4506CEB, 0xBEF9A3F7, 0xC67178F2,
-	};
-	return K;
-}
-
-inline void start(uint32_t state[8]) {
-	static const uint32_t INITIAL[8] = {
-		0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
-	};
-	memcpy(state, INITIAL, sizeof(INITIAL));
-}
-
-inline uint32_t rotr(uint32_t x, uint8_t n) { return (x >> n) | (x << (32 - n)); }
-
-// Hashes one 64-byte block into state.
-inline void block(uint32_t state[8], const uint8_t* data) {
-	const uint32_t* K = round_constants();
-	uint32_t w[64];
-	for (int i = 0; i < 16; i++) {
-		w[i] = ((uint32_t)data[4 * i] << 24) | ((uint32_t)data[4 * i + 1] << 16)
-		     | ((uint32_t)data[4 * i + 2] << 8) | (uint32_t)data[4 * i + 3];
-	}
-	for (int i = 16; i < 64; i++) {
-		uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-		uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-		w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-	}
-	uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
-	uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
-	for (int i = 0; i < 64; i++) {
-		uint32_t t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i];
-		uint32_t t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-		h = g; g = f; f = e; e = d + t1;
-		d = c; c = b; b = a; a = t1 + t2;
-	}
-	state[0] += a; state[1] += b; state[2] += c; state[3] += d;
-	state[4] += e; state[5] += f; state[6] += g; state[7] += h;
-}
-
-// Writes the padding that follows `filled` bytes at the end of a message of
-// `total` bytes. The caller checks that it fits: filled + 9 <= 64.
-inline void pad(uint8_t* last_block, size_t filled, uint64_t total) {
-	last_block[filled] = 0x80;
-	memset(last_block + filled + 1, 0, 64 - filled - 1);
-	uint64_t bits = total * 8;
-	for (int i = 0; i < 8; i++) { last_block[63 - i] = (uint8_t)(bits >> (8 * i)); }
-}
-
 // SHA-256 of first followed by second, into hash (32 bytes).
 inline void of(const uint8_t* first, size_t first_length, const uint8_t* second, size_t second_length, uint8_t* hash) {
-	uint32_t state[8];
-	uint8_t buffer[64];
-	size_t filled = 0;
-	start(state);
-	const uint8_t* parts[2] = { first, second };
-	const size_t lengths[2] = { first_length, second_length };
-	for (int part = 0; part < 2; part++) {
-		const uint8_t* from = parts[part];
-		size_t left = lengths[part];
-		while (left > 0) {
-			size_t take = (left < 64 - filled) ? left : 64 - filled;
-			memcpy(buffer + filled, from, take);
-			filled += take; from += take; left -= take;
-			if (filled == 64) { block(state, buffer); filled = 0; }
-		}
-	}
-	if (filled + 9 > 64) {
-		buffer[filled] = 0x80;
-		memset(buffer + filled + 1, 0, 64 - filled - 1);
-		block(state, buffer);
-		memset(buffer, 0, 64);
-		uint64_t bits = (uint64_t)(first_length + second_length) * 8;
-		for (int i = 0; i < 8; i++) { buffer[63 - i] = (uint8_t)(bits >> (8 * i)); }
-	}
-	else {
-		pad(buffer, filled, first_length + second_length);
-	}
-	block(state, buffer);
-	for (int i = 0; i < 8; i++) {
-		hash[4 * i]     = (uint8_t)(state[i] >> 24);
-		hash[4 * i + 1] = (uint8_t)(state[i] >> 16);
-		hash[4 * i + 2] = (uint8_t)(state[i] >> 8);
-		hash[4 * i + 3] = (uint8_t)(state[i]);
-	}
+	SHA256 sha;
+	sha.update(first, first_length);
+	sha.update(second, second_length);
+	sha.finalize(hash, SHA256::HASH_SIZE);
 }
 
 }  // namespace Sha256
@@ -313,26 +227,24 @@ inline uint32_t value_of(const uint8_t* material, size_t material_length, const 
 // ─── Search ─────────────────────────────────────────────────────────────────
 
 // Looks for a stamp a few candidates at a time, so a caller with other work
-// can come back to it. The material's whole 64-byte blocks are hashed once;
-// every candidate then costs one block.
+// can come back to it. The material is hashed once; every candidate then
+// continues from a copy of that state and costs one more block.
 class Search {
 public:
 	// Starts looking for a stamp over material at cost, from seed
 	// (STAMP_LENGTH random bytes). False when the stamp and the padding do
 	// not fit the material's last block (a length that leaves more than 41
-	// bytes over): no stamp Reticulum uses does that.
+	// bytes over): no stamp Reticulum uses does that, and it keeps every
+	// candidate to one block.
 	bool begin(const uint8_t* material, size_t length, Cost cost, const uint8_t* seed) {
 		_running = false;
 		_found = false;
 		_tried = 0;
 		size_t over = length % 64;
 		if (over + STAMP_LENGTH + 9 > 64) { return false; }
-		Sha256::start(_state);
-		for (size_t done = 0; done + 64 <= length; done += 64) { Sha256::block(_state, material + done); }
-		memcpy(_last, material + (length - over), over);
-		memcpy(_last + over, seed, STAMP_LENGTH);
-		Sha256::pad(_last, over + STAMP_LENGTH, length + STAMP_LENGTH);
-		_at = (uint8_t)over;
+		_prefix.reset();
+		_prefix.update(material, length);
+		memcpy(_stamp, seed, STAMP_LENGTH);
 		target_for(cost, _target);
 		_running = true;
 		return true;
@@ -342,15 +254,17 @@ public:
 	bool run(uint32_t candidates) {
 		if (_found) { return true; }
 		if (!_running) { return false; }
-		uint8_t* stamp = _last + _at;
 		while (candidates-- > 0) {
 			// Count up through the stamp's first 8 bytes.
-			for (int i = 0; i < 8 && ++stamp[i] == 0; i++) {}
-			uint32_t hash[8];
-			memcpy(hash, _state, sizeof(hash));
-			Sha256::block(hash, _last);
+			for (int i = 0; i < 8 && ++_stamp[i] == 0; i++) {}
+			SHA256 sha(_prefix);
+			sha.update(_stamp, STAMP_LENGTH);
+			uint8_t digest[SHA256::HASH_SIZE];
+			sha.finalize(digest, sizeof(digest));
+			uint32_t words[8];
+			words_from(digest, words);
 			_tried++;
-			if (within_target(hash, _target)) {
+			if (within_target(words, _target)) {
 				_found = true;
 				_running = false;
 				return true;
@@ -364,13 +278,12 @@ public:
 	bool found() const { return _found; }
 	uint64_t tried() const { return _tried; }
 	// The stamp found (STAMP_LENGTH bytes); meaningful once found().
-	const uint8_t* stamp() const { return _last + _at; }
+	const uint8_t* stamp() const { return _stamp; }
 
 private:
-	uint32_t _state[8];    // SHA-256 after the material's whole blocks
+	SHA256   _prefix;      // SHA-256 after the material
 	uint32_t _target[8];
-	uint8_t  _last[64];    // the rest of the material, the candidate, the padding
-	uint8_t  _at = 0;      // where the candidate starts in _last
+	uint8_t  _stamp[STAMP_LENGTH];
 	bool     _running = false;
 	bool     _found = false;
 	uint64_t _tried = 0;

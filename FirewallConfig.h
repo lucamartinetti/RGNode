@@ -23,6 +23,7 @@
 #include <DNSServer.h>
 #include "MdnsService.h"
 #include "CoordinateInput.h"
+#include "PortalPolicy.h"
 #include "LxmfLite.h"
 
 // ─── Node hash (cached in RTC by normal boot, read here without starting RNS) ─
@@ -72,6 +73,7 @@ const char* reset_reason_label(uint8_t reason);
 
 // ─── Config Portal State ─────────────────────────────────────────────────────
 static bool config_portal_active = false;
+static uint32_t config_portal_used_ms = 0;   // last request, or a station on the AP
 static WebServer* config_server = nullptr;
 static DNSServer* config_dns    = nullptr;
 
@@ -84,6 +86,7 @@ void config_portal_start();
 void config_portal_stop();
 void config_portal_loop();
 bool config_portal_is_active();
+bool config_portal_idle(bool needs_config);
 bool firewall_needs_config();
 
 // ─── Common bandwidth values (Hz) ───────────────────────────────────────────
@@ -121,6 +124,7 @@ static uint8_t config_default_display_rotation() {
 // ─── HTML Page Generation ────────────────────────────────────────────────────
 
 static void config_send_html() {
+    config_portal_used_ms = millis();
     // Read current values from EEPROM/globals for pre-population
     char cur_ssid[33] = "";
     char cur_psk[33]  = "";
@@ -263,7 +267,7 @@ static void config_send_html() {
         "<label>Name</label>"
         "<input name='node_name' maxlength='32' placeholder='e.g. My RNode' value='"
     );
-    html += String(firewall_state.node_name);
+    portal::append_escaped(html, firewall_state.node_name);
     html += F("'>");
 
     html += F("<h2>&#x1f4f6; IP Network</h2>");
@@ -303,14 +307,19 @@ static void config_send_html() {
         "<label>SSID</label>"
         "<input name='ssid' maxlength='32' placeholder='Your WiFi network' value='"
     );
-    html += String(cur_ssid);
+    portal::append_escaped(html, cur_ssid);
     html += F(
         "'>"
         "<label>Password</label>"
-        "<input name='psk' type='password' maxlength='32' placeholder='WiFi password' value='"
     );
-    html += String(cur_psk);
-    html += F("'>");
+    // A saved password is never sent back to the browser (the access point
+    // is open): leave the field empty to keep it (PortalPolicy.h).
+    if (cur_psk[0] != '\0') {
+        html += F("<input name='psk' type='password' maxlength='32' placeholder='Saved; leave empty to keep it' value=''>"
+                  "<label><input type='checkbox' name='psk_clear' value='1'> Remove the saved password (open network)</label>");
+    } else {
+        html += F("<input name='psk' type='password' maxlength='32' placeholder='WiFi password' value=''>");
+    }
 
     // ── TCP Backbone Section ──
     html += F(
@@ -335,7 +344,7 @@ static void config_send_html() {
 
         html += F("<label>Host</label><input name='");
         html += String("bb") + String((int)slot) + F("_host' maxlength='63' placeholder='e.g. rns.example.net' value='");
-        html += String(firewall_state.backbones[slot].host);
+        portal::append_escaped(html, firewall_state.backbones[slot].host);
         html += F("'>");
 
         html += F("<label>Port</label><input name='");
@@ -389,7 +398,7 @@ static void config_send_html() {
         "Allowed: lowercase letters, digits and hyphens; first/last char must be alphanumeric.</p>"
         "<input name='mdns_name' maxlength='32' placeholder='rtnode' value='"
     );
-    html += String(firewall_state.mdns_hostname);
+    portal::append_escaped(html, firewall_state.mdns_hostname);
     html += F("'>");
 
 #ifdef RTNODE_BLE
@@ -532,7 +541,7 @@ static void config_send_html() {
             "instead of browning out and restarting all night, and wakes on a timer to look again: "
             "it runs once the battery is back above the second voltage. After two brownout "
             "restarts in a row it also sleeps, 5 minutes at first, up to an hour. "
-            "The PRG button wakes it at any time. On by default; nothing happens without a battery.</p>"
+            "The PRG button wakes it at any time. On by default; without a battery only the brownout pause applies.</p>"
             "<label>Battery Guard</label>"
             "<select name='pg_en'>"
         );
@@ -679,13 +688,17 @@ static void config_send_html() {
 
     html += F("<label>Network Name</label>");
     html += F("<input name='ifac_name' maxlength='32' placeholder='e.g. MyNetwork' value='");
-    html += String(firewall_state.ifac_netname);
+    portal::append_escaped(html, firewall_state.ifac_netname);
     html += F("'>");
 
     html += F("<label>Passphrase</label>");
-    html += F("<input name='ifac_pass' type='password' maxlength='32' placeholder='Shared secret' value='");
-    html += String(firewall_state.ifac_passphrase);
-    html += F("'>");
+    // Like the WiFi password: never sent back, empty keeps it.
+    if (firewall_state.ifac_passphrase[0] != '\0') {
+        html += F("<input name='ifac_pass' type='password' maxlength='32' placeholder='Saved; leave empty to keep it' value=''>"
+                  "<label><input type='checkbox' name='ifac_pass_clear' value='1'> Remove the saved passphrase</label>");
+    } else {
+        html += F("<input name='ifac_pass' type='password' maxlength='32' placeholder='Shared secret' value=''>");
+    }
 
     // ── Device Advertisement Section ──
     html += F(
@@ -826,6 +839,7 @@ static void config_send_html() {
 // ─── Handle POST /save ──────────────────────────────────────────────────────
 
 static void config_handle_save() {
+    config_portal_used_ms = millis();
     // ── WiFi STA credentials ──
     String ssid = config_server->arg("ssid");
     String psk  = config_server->arg("psk");
@@ -837,12 +851,16 @@ static void config_handle_save() {
     }
     EEPROM.write(config_addr(ADDR_CONF_SSID + 32), 0x00);
 
-    // Write PSK
-    for (int i = 0; i < 32; i++) {
-        uint8_t c = (i < (int)psk.length()) ? psk[i] : 0x00;
-        EEPROM.write(config_addr(ADDR_CONF_PSK + i), c);
+    // Write PSK, unless the field was left empty to keep the saved one
+    // (the page never shows it: PortalPolicy.h).
+    if (portal::secret_choice(psk.c_str(), config_server->arg("psk_clear") == "1") != portal::Secret::Keep) {
+        if (config_server->arg("psk_clear") == "1") psk = "";
+        for (int i = 0; i < 32; i++) {
+            uint8_t c = (i < (int)psk.length()) ? psk[i] : 0x00;
+            EEPROM.write(config_addr(ADDR_CONF_PSK + i), c);
+        }
+        EEPROM.write(config_addr(ADDR_CONF_PSK + 32), 0x00);
     }
-    EEPROM.write(config_addr(ADDR_CONF_PSK + 32), 0x00);
 
     // Set WiFi mode to STA
     EEPROM.write(eeprom_addr(ADDR_CONF_WIFI), WR_WIFI_STA);
@@ -917,8 +935,17 @@ static void config_handle_save() {
     strncpy(firewall_state.ifac_netname, ifac_name.c_str(), sizeof(firewall_state.ifac_netname) - 1);
 
     String ifac_pass = config_server->arg("ifac_pass");
-    memset(firewall_state.ifac_passphrase, 0, sizeof(firewall_state.ifac_passphrase));
-    strncpy(firewall_state.ifac_passphrase, ifac_pass.c_str(), sizeof(firewall_state.ifac_passphrase) - 1);
+    switch (portal::secret_choice(ifac_pass.c_str(), config_server->arg("ifac_pass_clear") == "1")) {
+        case portal::Secret::Keep:
+            break;
+        case portal::Secret::Clear:
+            memset(firewall_state.ifac_passphrase, 0, sizeof(firewall_state.ifac_passphrase));
+            break;
+        case portal::Secret::Replace:
+            memset(firewall_state.ifac_passphrase, 0, sizeof(firewall_state.ifac_passphrase));
+            strncpy(firewall_state.ifac_passphrase, ifac_pass.c_str(), sizeof(firewall_state.ifac_passphrase) - 1);
+            break;
+    }
 
     // If IFAC is enabled but both fields are empty, disable it
     if (firewall_state.ifac_enabled &&
@@ -1133,6 +1160,7 @@ static void config_handle_save() {
 
 // ─── Captive Portal redirect ─────────────────────────────────────────────────
 static void config_handle_redirect() {
+    config_portal_used_ms = millis();
     config_server->sendHeader("Location", "http://10.0.0.1/", true);
     config_server->send(302, "text/plain", "Redirecting to setup...");
 }
@@ -1175,6 +1203,8 @@ void config_portal_start() {
     // ESPmDNS state must not survive a WiFi mode change.
     mdns_service::stop();
 
+    // The portal's access point settings need no copy in NVS.
+    WiFi.persistent(false);
     // Stop any existing WiFi
     WiFi.softAPdisconnect(true);
     WiFi.disconnect(true, true);
@@ -1213,6 +1243,7 @@ void config_portal_start() {
     }
 
     config_portal_active = true;
+    config_portal_used_ms = millis();
 
     Serial.println("[Config] Portal ready — connect to WiFi: " + String(CONFIG_AP_SSID));
 
@@ -1278,6 +1309,18 @@ void config_portal_loop() {
     if (!config_portal_active) return;
     if (config_dns)    config_dns->processNextRequest();
     if (config_server) config_server->handleClient();
+    // A station on the AP counts as use even between requests.
+    static uint32_t stations_checked_ms = 0;
+    if (millis() - stations_checked_ms >= 1000) {
+        stations_checked_ms = millis();
+        if (WiFi.softAPgetStationNum() > 0) config_portal_used_ms = millis();
+    }
+}
+
+// True when the portal has gone unused for portal::IDLE_MS and the node has a
+// configuration to start with (PortalPolicy.h).
+bool config_portal_idle(bool needs_config) {
+    return config_portal_active && portal::idle_expired(millis(), config_portal_used_ms, needs_config);
 }
 
 // ─── Is portal active? ──────────────────────────────────────────────────────

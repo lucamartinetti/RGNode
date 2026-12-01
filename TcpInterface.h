@@ -20,10 +20,12 @@
 #include "EthernetUsb.h"
 #include <lwip/sockets.h>   // SO_LINGER — force RST to free lwIP PCBs immediately
 #include <netinet/tcp.h>    // TCP_KEEPIDLE / TCP_KEEPINTVL / TCP_KEEPCNT
+#include <errno.h>
 #include <Interface.h>
 #include <Transport.h>
 #include <Bytes.h>
 #include "ResourceMonitor.h"
+#include "Backoff.h"
 
 // ─── TCP Interface Configuration ─────────────────────────────────────────────
 #define TCP_IF_DEFAULT_PORT      4242
@@ -38,8 +40,8 @@
 #define TCP_IF_READ_TIMEOUT      120000  // ms — 2 minutes (backbone can go quiet)
 #define TCP_IF_RECONNECT_MIN     30000   // ms — initial reconnect interval (30s, was 10s)
 #define TCP_IF_RECONNECT_MAX     600000  // ms — max backoff (10 minutes, was 2 min)
-#define TCP_IF_RECONNECT_GIVEUP  12      // consecutive failures before giving up entirely
 #define TCP_IF_KEEPALIVE_INTERVAL 30000  // ms — send empty HDLC frames to keep link alive
+#define TCP_IF_STALL_MS          30000   // ms — a peer that takes no data this long is dropped
 #define TCP_IF_POLL_INTERVAL     10      // ms
 // Frames delivered per client per loop() pass. A busy connection (a backbone
 // relaying a flood) otherwise had its whole burst processed in one pass -
@@ -85,6 +87,8 @@ struct TcpClient {
     uint8_t    rxbuf[TCP_IF_HW_MTU];
     uint16_t   rxlen;
     uint32_t   frames_in;            // delivered frames, for the per-pass budget
+    uint32_t   no_room_since;        // millis() its socket first had no room; 0: it has room
+    uint32_t   frames_dropped;       // frames dropped for want of room, since connected
     RNS::IngressGate ingress{RNS::ingress_clock()};  // server mode: this client's ingress control
 };
 
@@ -100,12 +104,10 @@ public:
           _target_port(target_port),
           _server(nullptr),
           _num_clients(0),
-          _last_reconnect(0),
           _last_keepalive(0),
-          _reconnect_interval(TCP_IF_RECONNECT_MIN),
+          _reconnect(TCP_IF_RECONNECT_MIN, TCP_IF_RECONNECT_MAX),
           _read_timeout(TCP_IF_READ_TIMEOUT),
           _resolved_ip((uint32_t)0),
-          _consecutive_failures(0),
           _started(false)
     {
         _IN = true;
@@ -135,6 +137,8 @@ public:
             _clients[i].kiss_command = 0xFF;
             _clients[i].rxlen = 0;
             _clients[i].last_activity = 0;
+            _clients[i].no_room_since = 0;
+            _clients[i].frames_dropped = 0;
         }
     }
 
@@ -199,15 +203,13 @@ public:
 
         // Client mode reconnection (with network check + exponential backoff)
         if (_mode == TCP_IF_MODE_CLIENT && _num_clients == 0) {
-            // _reconnect_interval > TCP_IF_RECONNECT_MAX means we've given up
-            if (_reconnect_interval > TCP_IF_RECONNECT_MAX) return;
             uint32_t now = millis();
-            if (now - _last_reconnect >= _reconnect_interval) {
+            if (_reconnect.due(now)) {
                 if (WiFi.status() == WL_CONNECTED || ethernet_usb::has_address()) {
                     _connect_client();
                 } else {
                     // No network (WiFi, or the USB Ethernet cable) — skip TCP attempt, just update timer
-                    _last_reconnect = now;
+                    _reconnect.restart_wait(now);
                 }
             }
         }
@@ -224,12 +226,7 @@ public:
                         if (_clients[i].framing == TCP_FRAMING_AUTO) continue;
                         uint8_t delimiter = _clients[i].framing == TCP_FRAMING_KISS ? KISS_FEND : HDLC_FLAG;
                         uint8_t keepalive[] = { delimiter, delimiter };
-                        size_t written;
-                        {
-                            res::Timed res_tcp(res::TCP);
-                            written = _clients[i].client.write(keepalive, 2);
-                        }
-                        if (written == 0) {
+                        if (_send_frame(i, keepalive, 2) == SEND_FAILED) {
                             _cleanup_client(i, "keepalive write failed");
                         }
                     }
@@ -313,12 +310,7 @@ protected:
                     if (flen >= frame_cap - 4) break;
                 }
                 frame_buf[flen++] = delimiter;
-                size_t written;
-                {
-                    res::Timed res_tcp(res::TCP);
-                    written = _clients[i].client.write(frame_buf, flen);
-                }
-                if (written == 0) {
+                if (_send_frame(i, frame_buf, flen) == SEND_FAILED) {
                     _cleanup_client(i, "write failed");
                 }
             }
@@ -338,6 +330,48 @@ protected:
 
 private:
     // ─── Cleanup a client slot, freeing all lwIP resources ───────────────────
+    // Sends a whole frame without waiting. WiFiClient::write() waited up to
+    // 10 x 1 s for room when a peer had stopped reading, and held the main
+    // loop (LoRa, Bluetooth, the task watchdog) that long for every frame to
+    // every such peer. Now a socket without room drops the frame (Reticulum
+    // copes with a lost packet), and a peer that has had no room for
+    // TCP_IF_STALL_MS is dropped. lwIP calls a socket writable only with at
+    // least TCP_SNDLOWAT free (about 2.8 KB), more than the largest frame, so
+    // a frame goes whole or not at all.
+    enum SendResult { SEND_OK, SEND_NO_ROOM, SEND_FAILED };
+    SendResult _send_frame(int i, const uint8_t* buf, size_t len) {
+        res::Timed res_tcp(res::TCP);
+        TcpClient& c = _clients[i];
+        int fd = c.client.fd();
+        if (fd < 0) return SEND_FAILED;
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(fd, &writable);
+        timeval now_please = {0, 0};
+        int ready = select(fd + 1, NULL, &writable, NULL, &now_please);
+        if (ready < 0) return SEND_FAILED;
+        ssize_t sent = -1;
+        if (ready > 0 && FD_ISSET(fd, &writable)) {
+            sent = send(fd, buf, len, MSG_DONTWAIT);
+            if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK) return SEND_FAILED;
+        }
+        if (sent > 0) {
+            c.no_room_since = 0;
+            return SEND_OK;
+        }
+        c.frames_dropped++;
+        uint32_t now = millis();
+        if (c.no_room_since == 0) {
+            c.no_room_since = now ? now : 1;
+        } else if (now - c.no_room_since >= TCP_IF_STALL_MS) {
+            ethernet_usb::logf("[TcpIF] %s client %d took no data for %lu s (%lu frames dropped)\r\n",
+                               _name.c_str(), i, (unsigned long)((now - c.no_room_since) / 1000),
+                               (unsigned long)c.frames_dropped);
+            return SEND_FAILED;
+        }
+        return SEND_NO_ROOM;
+    }
+
     void _cleanup_client(int idx, const char* reason) {
         TcpClient& c = _clients[idx];
         if (!c.active) return;
@@ -533,6 +567,8 @@ private:
                 _clients[i].kiss_command = 0xFF;
                 _clients[i].rxlen = 0;
                 _clients[i].last_activity = millis();
+                _clients[i].no_room_since = 0;
+                _clients[i].frames_dropped = 0;
                 _clients[i].ingress = RNS::IngressGate(RNS::ingress_clock());
                 _num_clients++;
                 ethernet_usb::logf("[TcpIF] Client %d connected from %s\r\n",
@@ -607,30 +643,20 @@ private:
             _clients[0].kiss_command = 0xFF;
             _clients[0].rxlen = 0;
             _clients[0].last_activity = millis();
+            _clients[0].no_room_since = 0;
+            _clients[0].frames_dropped = 0;
             _num_clients = 1;
-            _consecutive_failures = 0;
-            _reconnect_interval = TCP_IF_RECONNECT_MIN;
+            _reconnect.succeeded(millis());
             ethernet_usb::logf("[TcpIF] Connected to backbone at %s:%d\r\n",
                                _target_host, _target_port);
         } else {
-            _consecutive_failures++;
-            if (_consecutive_failures >= TCP_IF_RECONNECT_GIVEUP) {
-                ethernet_usb::logf("[TcpIF] Giving up on %s:%d after %d failures\r\n",
-                                   _target_host, _target_port, _consecutive_failures);
-                _reconnect_interval = TCP_IF_RECONNECT_MAX + 1; // signal: don't retry
-                _last_reconnect = millis();
-                return;
-            }
-            // Exponential backoff: 30s -> 60s -> 120s -> 240s -> 480s -> 600s (max)
-            _reconnect_interval = _reconnect_interval * 2;
-            if (_reconnect_interval > TCP_IF_RECONNECT_MAX) {
-                _reconnect_interval = TCP_IF_RECONNECT_MAX;
-            }
-            ethernet_usb::logf("[TcpIF] Failed to connect to %s:%d (attempt %d, next retry in %ds)\r\n",
-                               _target_host, _target_port, _consecutive_failures,
-                               _reconnect_interval / 1000);
+            // Exponential backoff: 30s -> 60s -> 120s -> 240s -> 480s -> 600s,
+            // then every 600 s for as long as it takes (Backoff.h).
+            _reconnect.failed(millis());
+            ethernet_usb::logf("[TcpIF] Failed to connect to %s:%d (attempt %lu, next retry in %lus)\r\n",
+                               _target_host, _target_port, (unsigned long)_reconnect.failures,
+                               (unsigned long)(_reconnect.interval_ms / 1000));
         }
-        _last_reconnect = millis();
     }
 
     // ─── Member variables ────────────────────────────────────────────────────
@@ -641,12 +667,10 @@ private:
     WiFiServer* _server;
     TcpClient   _clients[TCP_IF_MAX_CLIENTS];
     int         _num_clients;
-    uint32_t    _last_reconnect;
     uint32_t    _last_keepalive;
-    uint32_t    _reconnect_interval;
+    backoff::Backoff _reconnect;
     uint32_t    _read_timeout;
     IPAddress   _resolved_ip;
-    uint16_t    _consecutive_failures;
     bool        _started;
     int         _last_rx_client_idx = -1;  // v1.0.10: echo prevention — tracks which client is currently delivering an inbound frame
     RNS::Bytes  _last_rx_data;

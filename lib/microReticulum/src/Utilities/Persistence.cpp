@@ -2,8 +2,9 @@
 
 #include "Bytes.h"
 
-using namespace RNS;
+namespace RNS { namespace Persistence {
 
-/*static*/ //DynamicJsonDocument _document(Type::Persistence::DOCUMENT_MAXSIZE);
-/*static*/ JsonDocument _document;
-/*static*/ Bytes _buffer(Type::Persistence::BUFFER_MAXSIZE);
+	JsonDocument _document;
+	Bytes _buffer(Type::Persistence::BUFFER_MAXSIZE);
+
+} }

@@ -162,7 +162,8 @@ def decode(telemetry):
         raise ValueError("not a map of sensors")
 
     values = None
-    for entry in sensors.get(SENSOR_CUSTOM) or []:
+    custom = sensors.get(SENSOR_CUSTOM)
+    for entry in custom if isinstance(custom, list) else []:
         if isinstance(entry, list) and len(entry) == 2 and entry[0] == CUSTOM_LABEL \
                 and isinstance(entry[1], list) and len(entry[1]) >= 1 and isinstance(entry[1][0], dict):
             values = entry[1][0]
@@ -399,7 +400,9 @@ class Collector:
         if telemetry is not None:
             try:
                 metrics = decode(telemetry)
-            except ValueError as e:
+            except Exception as e:
+                # Whatever a reply holds, one node's answer must not stop
+                # the collector (a TypeError from a malformed reply did).
                 self.log("%s: its reply is not telemetry: %s" % (node.name, e))
                 telemetry = None
         if telemetry is None:

@@ -1,18 +1,23 @@
 // Host-side tests for lib/microReticulum/src/NetStamp.h, network stamps as
 // RETICULUM_BEHAVIOUR.md §8 describes them.
-// Run with tests/native/run.sh — no board needed.
+// Run with tests/host/run.sh (it needs the Crypto library's SHA-256) — no
+// board needed.
 //
-// net_stamp_vectors.h holds targets, values, stamps, a path request and an
-// announce that Reticulum made (net_stamp_vectors.py make). To check the
-// other way, that Reticulum accepts what this code makes at the real costs:
+// tests/native/net_stamp_vectors.h holds targets, values, stamps, a path
+// request and an announce that Reticulum made (net_stamp_vectors.py make). To
+// check the other way, that Reticulum accepts what this code makes at the
+// real costs (tests/host/deps.sh fetches the library):
 //
-//     c++ -std=c++17 -O2 -o /tmp/test_net_stamp tests/native/test_net_stamp.cpp
+//     D=tests/host/.deps
+//     c++ -std=c++17 -O2 -Ilib/microReticulum/src -I$D/Crypto -o /tmp/test_net_stamp
+//         tests/host/test_net_stamp.cpp $D/Crypto/SHA256.cpp $D/Crypto/Hash.cpp $D/Crypto/Crypto.cpp
+//     (one command)
 //     /tmp/test_net_stamp --emit | python tests/native/net_stamp_vectors.py check
 //
 // (a value-25 stamp is some 33 million hashes: a few seconds on a host).
 
-#include "../../lib/microReticulum/src/NetStamp.h"
-#include "net_stamp_vectors.h"
+#include <NetStamp.h>
+#include "../native/net_stamp_vectors.h"
 
 #include <cstdio>
 #include <cstring>

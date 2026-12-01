@@ -7,6 +7,7 @@
 
 #include "../../BleColumba.h"
 #include "../../BlePrns.h"
+#include "../../BleSlots.h"
 
 #include <cstdio>
 #include <cstring>
@@ -142,7 +143,62 @@ static void bad_fragments() {
           "a sequence past the total is not a fragment");
 }
 
+// A packet is cut into pieces of one size, fixed when it starts: they cover
+// it exactly, and none reaches past its end. The sender used to work the
+// piece size out again for every fragment from the ATT MTU, so when a phone
+// raised the MTU after the first fragment (23 to 185, say), the next pieces
+// started past the end of the packet and the node sent what lay after it.
+static void fragment_pieces() {
+    const size_t sizes[] = {1, 15, 16, 179, 180, 181, 500};
+    const size_t chunks[] = {15, 180, 244};   // ATT MTU 23, 185 and 247, less header and ATT
+    for (size_t len : sizes) {
+        for (size_t chunk : chunks) {
+            uint16_t count = columba::fragment_count(len, chunk);
+            size_t covered = 0;
+            bool inside = true;
+            for (uint16_t seq = 0; seq < count; seq++) {
+                size_t offset = 0, length = 0;
+                if (!columba::fragment_piece(len, chunk, seq, &offset, &length)) { inside = false; break; }
+                inside &= offset == covered && length >= 1 && length <= chunk && offset + length <= len;
+                covered += length;
+            }
+            check(inside && covered == len, "the pieces cover the packet exactly");
+            size_t offset = 0, length = 0;
+            check(!columba::fragment_piece(len, chunk, count, &offset, &length), "there is no piece after the last");
+        }
+    }
+    size_t offset = 0, length = 0;
+    check(!columba::fragment_piece(10, 0, 0, &offset, &length) && columba::fragment_count(10, 0) == 0,
+          "a piece size of 0 gives no pieces");
+
+    // The old sender's arithmetic, after the MTU rose from 23 to 185 once the
+    // first of a 500-byte packet's 34 fragments had gone: the second fragment
+    // started 180 bytes in, and the twentieth past the end.
+    const size_t len = 500, chunk_then = 15, chunk_now = 180;
+    check(columba::fragment_count(len, chunk_then) == 34, "500 bytes at MTU 23 is 34 fragments");
+    check((size_t)19 * chunk_now > len, "recomputed, the 20th fragment would start past the end");
+    check(!columba::fragment_piece(len, chunk_now, 19, &offset, &length),
+          "which fragment_piece() refuses");
+}
+
+// A slot is taken back from a peer that never identifies, and from a
+// connection the stack no longer has; never from an identified, connected one.
+static void slot_checks() {
+    using slots_policy::Action;
+    using slots_policy::check;
+    const uint32_t T = slots_policy::IDENTIFY_WITHIN_MS;
+    ::check(check(true, false, 1000 + T - 1, 1000) == Action::Keep, "an unidentified peer has its half minute");
+    ::check(check(true, false, 1000 + T, 1000) == Action::Disconnect, "then it is disconnected");
+    ::check(check(true, true, 1000 + 100 * T, 1000) == Action::Keep, "an identified peer stays however long");
+    ::check(check(false, true, 2000, 1000) == Action::Release, "a connection the stack lost frees its slot");
+    ::check(check(false, false, 2000, 1000) == Action::Release, "identified or not");
+    ::check(check(true, false, 5000, 0xFFFFFFFFu - 1000) == Action::Keep, "wrap-safe: recent across the wrap");
+    ::check(check(true, false, T, 0xFFFFFFFFu - 1000) == Action::Disconnect, "wrap-safe: long ago across the wrap");
+}
+
 int main() {
+    slot_checks();
+    fragment_pieces();
     prns_welcome();
     prns_hello();
     prns_close();

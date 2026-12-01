@@ -26,6 +26,7 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include "Utilities.h"
+#include "CsmaWait.h"
 
 // CBA Firewall Mode
 // NOTE: FIREWALL_MODE is the compile flag for Firewall Mode.
@@ -860,6 +861,18 @@ void setup() {
         }
         #endif
 
+        // Opened by the node (boot loop) or the button and unused for
+        // portal::IDLE_MS: start normally (PortalPolicy.h). The boot-loop
+        // counter was cleared when the portal opened, so this start counts
+        // from zero.
+        if (config_portal_idle(need_config)) {
+          Serial.printf("[RTNode] Setup portal unused for %lu min — starting normally\r\n",
+                        (unsigned long)(portal::IDLE_MS / 60000UL));
+          config_portal_stop();
+          Serial.flush();
+          ESP.restart();
+        }
+
         #if MCU_VARIANT == MCU_ESP32
           esp_task_wdt_reset();
         #endif
@@ -1366,6 +1379,11 @@ void setup() {
       RNS::Destination destination(identity, RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "rnstransport", "local");
 */
       RNS::Destination destination(RNS::Transport::identity(), RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "rnstransport", "local");
+      // Nothing here serves links, and the library does not yet close a
+      // link that goes quiet (Link::start_watchdog() is empty): each link
+      // request would have cost a key exchange, a signature, a proof on air
+      // and a Link kept until the peer closed it.
+      destination.accepts_links(false);
 
 #ifdef FIREWALL_MODE
       // Cache this node's identity and probe destination hashes in RTC memory
@@ -1675,7 +1693,9 @@ void ISR_VECT receive_callback(int packet_size) {
         // Allocate packet struct, but abort if there
         // is not enough memory available.
         modem_packet_t *modem_packet = modem_packet_alloc(read_len);
-        if(!modem_packet) { memory_low = true; return; }
+        // (The packet is dropped: read_len goes back to 0, or the next
+        // packet would be appended to this one's bytes.)
+        if(!modem_packet) { memory_low = true; read_len = 0; return; }
 
         // Get packet RSSI and SNR
         #if MCU_VARIANT == MCU_ESP32
@@ -2055,7 +2075,13 @@ void lora_tx_service() {
   }
   // A frame that has not finished long after its airtime means the modem is
   // gone — the same fault endPacket() reports after LORA_MODEM_TIMEOUT_MS.
-  if (millis() - lora_tx_job.started_ms > LORA_MODEM_TIMEOUT_MS) {
+  // At slow settings a full frame takes longer than that (SF12 at 62.5 kHz
+  // and 4/8: about 29 s), and the fixed limit restarted the node for every
+  // long frame it sent; the limit is now at least twice a full frame's
+  // airtime (split_window_ms(): the airtime plus a second).
+  uint32_t limit_ms = (uint32_t)LORA_MODEM_TIMEOUT_MS;
+  if (2 * split_window_ms() > limit_ms) { limit_ms = 2 * split_window_ms(); }
+  if (millis() - lora_tx_job.started_ms > limit_ms) {
     lora_tx_job.active = false;
     kiss_indicate_error(ERROR_MODEM_TIMEOUT);
     kiss_indicate_error(ERROR_TXFAILED);
@@ -2998,48 +3024,31 @@ void validate_status() {
 #endif
 
 static uint32_t _tx_blocked_last_log = 0;
+static csma::Wait csma_wait;   // CsmaWait.h
+
 void tx_queue_handler() {
   #ifdef FIREWALL_MODE
     if (lora_tx_busy()) { return; }  // one frame on air at a time; TxDone ends it
   #endif
   if (!airtime_lock && queue_height > 0) {
-    if (csma_cw == -1) {
-      csma_cw = random(cw_min, cw_max);
-      cw_wait_target = csma_cw * csma_slot_ms;
-    }
-
-    if (difs_wait_start == -1) {                                                  // DIFS wait not yet started
-      if (medium_free()) { difs_wait_start = millis(); return; }                  // Set DIFS wait start time
-      else               {
-        uint32_t _now = millis();
-        if (_now - _tx_blocked_last_log >= 2000) {
-          _tx_blocked_last_log = _now;
-          VERBOSEF("[LoRa] TX BLOCKED: dcd=%d avoidint=%d interference=%d rssi=%d noise=%d",
-              (int)dcd, (int)avoid_interference, (int)interference_detected,
-              (int)current_rssi, (int)noise_floor);
-        }
-        return; } }                                                               // Medium not yet free, continue waiting
-    
-    else {                                                                        // We are waiting for DIFS or CW to pass
-      if (!medium_free()) { difs_wait_start = -1; cw_wait_start = -1; return; }   // Medium became occupied while in DIFS wait, restart waiting when free again
-      else {                                                                      // Medium is free, so continue waiting
-        if (millis() < difs_wait_start+difs_ms) { return; }                       // DIFS has not yet passed, continue waiting
-        else {                                                                    // DIFS has passed, and we are now in CW wait
-          if (cw_wait_start == -1) { cw_wait_start = millis(); return; }          // If we haven't started counting CW wait time, do it from now
-          else {                                                                  // If we are already counting CW wait time, add it to the counter
-            cw_wait_passed += millis()-cw_wait_start; cw_wait_start   = millis();
-            if (cw_wait_passed < cw_wait_target) { return; }                      // Contention window wait time has not yet passed, continue waiting
-            else {                                                                // Wait time has passed, flush the queue
-              #ifdef FIREWALL_MODE
-                lora_tx_start_queued();  // one packet; CSMA runs again for the next
-              #else
-              bool should_flush = !lora_limit_rate && !lora_guard_rate;
-              if (should_flush) { flush_queue(); } else { pop_queue(); }
-              #endif
-              cw_wait_passed = 0; csma_cw = -1; difs_wait_start = -1; }
-          }
-        }
+    const bool free = medium_free();
+    if (!free && !csma_wait.difs_started) {                                       // Medium not yet free, continue waiting
+      uint32_t _now = millis();
+      if (_now - _tx_blocked_last_log >= 2000) {
+        _tx_blocked_last_log = _now;
+        VERBOSEF("[LoRa] TX BLOCKED: dcd=%d avoidint=%d interference=%d rssi=%d noise=%d",
+            (int)dcd, (int)avoid_interference, (int)interference_detected,
+            (int)current_rssi, (int)noise_floor);
       }
+    }
+    // Free channel, DIFS, then this frame's contention window (CsmaWait.h).
+    if (csma_wait.ready(millis(), free, difs_ms, csma_slot_ms, [] { return (uint32_t)random(cw_min, cw_max); })) {
+      #ifdef FIREWALL_MODE
+        lora_tx_start_queued();  // one packet; CSMA runs again for the next
+      #else
+      bool should_flush = !lora_limit_rate && !lora_guard_rate;
+      if (should_flush) { flush_queue(); } else { pop_queue(); }
+      #endif
     }
   }
 }

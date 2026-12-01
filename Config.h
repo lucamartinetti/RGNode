@@ -122,11 +122,7 @@
 	bool avoid_interference         =  true;
 	int csma_slot_ms                =  CSMA_SLOT_MIN_MS;
 	unsigned long difs_ms           =  CSMA_SIFS_MS + 2*csma_slot_ms;
-	unsigned long difs_wait_start   = -1;
-	unsigned long cw_wait_start     = -1;
-	unsigned long cw_wait_target    = -1;
-	unsigned long cw_wait_passed    =  0;
-	int csma_cw                     = -1;
+	// The wait itself is csma::Wait (CsmaWait.h), in RNode_Firmware.ino.
 	uint8_t cw_band                 =  1;
 	uint8_t cw_min                  =  0;
 	uint8_t cw_max                  =  CSMA_CW_PER_BAND_WINDOWS;

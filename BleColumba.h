@@ -94,6 +94,25 @@ inline void write_fragment_header(uint8_t* out, uint16_t seq, uint16_t total) {
     out[4] = total & 0xFF;
 }
 
+// A packet of `len` bytes goes out in pieces of `chunk` bytes (the ATT
+// payload less the header), fixed for the whole packet: the ATT MTU can grow
+// while a packet is going out, and a chunk recomputed per fragment put later
+// fragments past the end of the packet (RTNode's change, not the protocol's).
+inline uint16_t fragment_count(size_t len, size_t chunk) {
+    return chunk == 0 ? 0 : (uint16_t)((len + chunk - 1) / chunk);
+}
+
+// Where fragment `seq` starts and how long it is. False when there is no
+// such fragment.
+inline bool fragment_piece(size_t len, size_t chunk, uint16_t seq, size_t* offset, size_t* length) {
+    if (chunk == 0) return false;
+    size_t start = (size_t)seq * chunk;
+    if (start >= len) return false;
+    *offset = start;
+    *length = len - start < chunk ? len - start : chunk;
+    return true;
+}
+
 }  // namespace columba
 }  // namespace ble
 
