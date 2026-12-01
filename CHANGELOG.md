@@ -198,6 +198,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Removed
 
+- Development leftovers tracked at the top of the tree: serial logs
+  (`crash.log`, `log.log`, `nohup.out`), a scratch note (`issue.txt`), an old
+  `platformio.ini.bak`, and two binaries the `.gitignore` already lists
+  (`rnodethv3_firmware.bin`, a 5.7 MB `rtnode_firmware.zip`). Releases are
+  built by `make release`; the flasher pages keep their own copies.
 - XPowersLib from the Heltec builds: it drives the T-Beam's power chip, was
   compiled for every Heltec build and never linked.
 - Packet logging for a few destinations named in the source (`WATCH_LOG`), a

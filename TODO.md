@@ -85,7 +85,7 @@ then belong on the bench list at the end.
 
 ## P3: build and repo health
 
-- [ ] **13. Remove tracked junk:** `crash.log`, `log.log`, `nohup.out`,
+- [x] **13. Remove tracked junk:** `crash.log`, `log.log`, `nohup.out`,
   `issue.txt`, `platformio.ini.bak`, `rnodethv3_firmware.bin`, the root
   `rtnode_firmware.zip` (gitignored, yet tracked).
 - [ ] **14. `-Wno-format` off;** fix what it hides in first-party code.
