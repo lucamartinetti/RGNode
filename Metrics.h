@@ -208,6 +208,8 @@ struct Battery {
 static const uint8_t SENSOR_TIME    = 0x01;
 static const uint8_t SENSOR_BATTERY = 0x04;
 static const uint8_t SENSOR_CUSTOM  = 0xFF;
+// The label and the metric names stay "rtnode" after the rename to rttNode:
+// collectors, dashboards and alerts know them by these names (tests/kept_names.sh).
 static const char    CUSTOM_LABEL[] = "rtnode";
 
 // Packs a sample as Sideband telemetry: a map from sensor number to the
