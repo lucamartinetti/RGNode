@@ -23,6 +23,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   tests, the telemetry and network stamp checks against Reticulum and LXMF,
   the collector and portal checks, and the V4, V4 R8 and V3 builds, on every
   push.
+- Fuzzing (`tests/fuzz/run.sh`, in CI): libFuzzer on `Transport::inbound`
+  and everything behind it, on a node set up as a board is (transport on,
+  the probe destination, telemetry answering a collector), starting from
+  valid announces, path requests, link requests, proofs and a telemetry
+  request; and on the LXMF reader.
 - QEMU tests: `tests/qemu_upgrade` (a node's files and settings across the
   platform change) and `tests/qemu_firmware` (the whole V4 firmware starts,
   in the emulator build `rtnode_heltec_v4_emu`), with `tests/qemu_power`, in

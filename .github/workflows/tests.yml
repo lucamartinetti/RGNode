@@ -25,6 +25,8 @@ jobs:
         run: tests/native/run.sh
       - name: Host tests (the Reticulum stack, with AddressSanitizer and UBSan)
         run: tests/host/run.sh
+      - name: Fuzzing (the receive path and the LXMF reader; libFuzzer, fixed seed)
+        run: tests/fuzz/run.sh 100000
       - name: Telemetry tables agree (firmware, collector, TELEMETRY.md)
         run: |
           c++ -std=c++17 -O2 -o "$RUNNER_TEMP/test_metrics" tests/native/test_metrics.cpp

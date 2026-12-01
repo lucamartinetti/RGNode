@@ -4700,7 +4700,7 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	// _reverse_table
 	// _announce_table
 	// _held_announces
-	HEADF(LOG_VERBOSE, "heap: %u/%u (%u%%) [%+d] flash: %u/%u (%u%%) [%+d] paths: %u dsts: %u revr: %u annc: %u held: %u", mem_used, OS::heap_size(), (int)((double)mem_used / (double)OS::heap_size() * 100.0), mem_used - _last_memory, flash_used, OS::storage_size(), (int)((double)flash_used / (double)OS::storage_size() * 100.0), flash_used - _last_flash, _destination_table.size(), _destinations.size(), _reverse_table.size(), _announce_table.size(), _held_announces.size());
+	HEADF(LOG_VERBOSE, "heap: %u/%u (%u%%) [%+d] flash: %u/%u (%u%%) [%+d] paths: %u dsts: %u revr: %u annc: %u held: %u", mem_used, OS::heap_size(), (int)(OS::heap_size() ? (double)mem_used / (double)OS::heap_size() * 100.0 : 0.0), mem_used - _last_memory, flash_used, OS::storage_size(), (int)(OS::storage_size() ? (double)flash_used / (double)OS::storage_size() * 100.0 : 0.0), flash_used - _last_flash, _destination_table.size(), _destinations.size(), _reverse_table.size(), _announce_table.size(), _held_announces.size());
 
 	// _path_requests
 	// _discovery_path_requests
