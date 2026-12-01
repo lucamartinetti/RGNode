@@ -101,9 +101,9 @@ range from it; v1.0.52 fixes this.
 
 ### Option A: Web Flasher (easiest — no tools required)
 
-RGNode's web flasher comes with its first release (2.0.0); until then use option B or C. RTNode's web flasher (jrl290.github.io/RTNode-HeltecV4) installs RTNode, not RGNode.
+RGNode's web flasher is at **https://lucamartinetti.github.io/RGNode/** (from 2.0.0). RTNode's web flasher (jrl290.github.io/RTNode-HeltecV4) installs RTNode, not RGNode.
 
-Once it is there, open it in Chrome or Edge, connect your node via USB, and follow the two-step flow:
+Open it in Chrome or Edge, connect your node via USB, and follow the two-step flow:
 
 1. **Detect** — click *Detect* and select your device from the browser's serial port picker. The flasher identifies the board (V3 or V4) automatically using PSRAM detection.
 2. **Flash** — choose *Update firmware* (app only, settings preserved) or *Full install* (erases everything — use for first-time installs), then click *Flash Firmware*.

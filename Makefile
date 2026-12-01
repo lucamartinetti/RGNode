@@ -299,14 +299,17 @@ check-release-version:
 		echo "Version check passed: FW_RELEASE_TAG=$$fw_tag RELEASE_TAG=$(RELEASE_TAG)"
 
 release-pio:
-	pio run -e rgnode_heltec_v4 -e rgnode_heltec_v3
+	pio run -e rgnode_heltec_v4 -e rgnode_heltec_v4_r8 -e rgnode_heltec_v3
 	python3 flash.py --board v4 --merge-only --offline
+	python3 flash.py --board v4-r8 --merge-only --offline
 	python3 flash.py --board v3 --merge-only --offline
 	python3 -c "\
 import zipfile, os, sys; \
 variants = [ \
     ('.pio/build/rgnode_heltec_v4', 'rgnode_heltec_v4.bin'), \
     ('.pio/build/rgnode_heltec_v4', 'rgnode_heltec_v4_merged.bin'), \
+    ('.pio/build/rgnode_heltec_v4_r8', 'rgnode_heltec_v4_r8.bin'), \
+    ('.pio/build/rgnode_heltec_v4_r8', 'rgnode_heltec_v4_r8_merged.bin'), \
     ('.pio/build/rgnode_heltec_v3', 'rgnode_heltec_v3.bin'), \
     ('.pio/build/rgnode_heltec_v3', 'rgnode_heltec_v3_merged.bin'), \
 ]; \
