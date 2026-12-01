@@ -152,8 +152,11 @@ update over the air would.
   MTU 517, 2M PHY, packets both ways, no drops; a path request from the
   phone passed on over LoRa with a stamp, and the answer back to the phone.
   One fragment from the phone was rejected out of the first eight packets.
-- [ ] Known destinations saved and loaded across a restart (the first save
-  is an hour after start).
+- [x] Known destinations saved and loaded across a restart: after an hour
+  up, the next start loaded 195 of them.
+- [x] Updated to rttNode 2.0.0 (the rename) over settings stored by the build before it: no
+  setup portal, same identity, same Bluetooth address, WiFi and the phone
+  back, the new names in the log and mDNS.
 - [ ] The NVS copy of the transport identity (read NVS back).
 - Not testable on this bench: USB Ethernet, the button. USB input: the
   board takes none at all on the new platform (a write from the host times
