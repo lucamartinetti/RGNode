@@ -11,6 +11,11 @@ namespace RNS { namespace Cryptography {
 	const Bytes sha256(const Bytes& data);
 	const Bytes sha512(const Bytes& data);
 
+	// SHA-256 of length bytes into out (32 bytes), without a Bytes: the
+	// stamp searches hash a candidate this way, in one call (on a V4 faster
+	// than continuing from a copied state; tests/bench_sha).
+	bool sha256_into(const uint8_t* data, size_t length, uint8_t* out);
+
 	// SHA-256 fed in pieces, for the stamp searches (NetStamp.h, Advertise.h):
 	// they hash the fixed material once and finish a copy of that state for
 	// each candidate. A copy clones the PSA operation (psa_hash_clone), which

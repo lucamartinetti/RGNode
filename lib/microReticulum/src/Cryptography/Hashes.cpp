@@ -24,3 +24,9 @@ const Bytes RNS::Cryptography::sha256(const Bytes& data) {
 const Bytes RNS::Cryptography::sha512(const Bytes& data) {
 	return psa_digest(PSA_ALG_SHA_512, 64, data);
 }
+
+bool RNS::Cryptography::sha256_into(const uint8_t* data, size_t length, uint8_t* out) {
+	require_backend();
+	size_t written = 0;
+	return psa_hash_compute(PSA_ALG_SHA_256, nonnull(data), length, out, 32, &written) == PSA_SUCCESS && written == 32;
+}
