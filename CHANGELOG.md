@@ -184,6 +184,13 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- A replayed announce could refresh an old path. The only replay check was
+  a set of the last 16 random blobs heard, for all destinations; on a busy
+  network an announce recorded minutes earlier was accepted again, and its
+  entry went first, as the newest path. As in Reticulum, the blobs are now
+  also kept per destination while it has a path (16 of them), and an
+  announce over more hops than its best path must be newer than the newest
+  heard; a blob is remembered only for an announce that is taken.
 - In firewall mode, what a host sent over USB still went to RNode's KISS
   parser, though nothing ever answered it: a data frame went on air past
   the firewall, and single commands stopped the radio, rewrote or erased the

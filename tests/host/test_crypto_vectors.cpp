@@ -71,8 +71,7 @@ int main(int argc, char** argv) {
         streamed.update(msg.mid(msg.size() / 2));
         CHECK(streamed.digest() == mac, "HMAC-SHA256 in pieces");
         CHECK(HMAC(key, msg).verify(mac), "HMAC verifies");
-        Bytes wrong = mac;
-        wrong.writable(wrong.size())[0] ^= 0x01;
+        const Bytes wrong = host::flipped(mac, 0);
         CHECK(!HMAC(key, msg).verify(wrong), "a changed HMAC does not");
     }
 
@@ -124,16 +123,14 @@ int main(int argc, char** argv) {
         CHECK(key->public_key()->public_bytes() == pub, "Ed25519 public key from the seed");
         CHECK(key->sign(msg) == sig, "Ed25519 signature (deterministic)");
         CHECK(Ed25519PublicKey::from_public_bytes(pub)->verify(sig, msg), "Ed25519 verifies Reticulum's signature");
-        Bytes wrong = sig;
-        wrong.writable(wrong.size())[10] ^= 0x01;
+        const Bytes wrong = host::flipped(sig, 10);
         CHECK(!Ed25519PublicKey::from_public_bytes(pub)->verify(wrong, msg), "and not a changed one");
     }
 
     for (size_t i = 0; i < ROWS(TOKEN_VECTORS); i++) {
         const Bytes key = hex(TOKEN_VECTORS[i][0]), pt = hex(TOKEN_VECTORS[i][1]), token = hex(TOKEN_VECTORS[i][2]);
         CHECK(same(Token(key).decrypt(token), pt), "a Reticulum token decrypts");
-        Bytes wrong = token;
-        wrong.writable(wrong.size())[20] ^= 0x01;
+        const Bytes wrong = host::flipped(token, 20);
         bool threw = false;
         try { Token(key).decrypt(wrong); } catch (std::exception&) { threw = true; }
         CHECK(threw, "a changed token is refused (HMAC)");

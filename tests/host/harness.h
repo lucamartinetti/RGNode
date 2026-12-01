@@ -56,6 +56,15 @@ inline int report(const char* name) {
 
 inline RNS::Bytes hex(const char* h) { RNS::Bytes b; b.assignHex(h); return b; }
 
+// A copy of b with the byte at `at` set to value. (Not b.writable(): on a
+// Bytes that shares its buffer it hands back a fresh, zeroed one.)
+inline RNS::Bytes with_byte(const RNS::Bytes& b, size_t at, uint8_t value) {
+    std::vector<uint8_t> v(b.data(), b.data() + b.size());
+    v.at(at) = value;
+    return RNS::Bytes(v.data(), v.size());
+}
+inline RNS::Bytes flipped(const RNS::Bytes& b, size_t at) { return with_byte(b, at, b.data()[at] ^ 0x01); }
+
 // Logs off unless HOST_LOG is set (then everything, down to TRACE).
 inline const bool quiet_logs = [] {
     RNS::loglevel(std::getenv("HOST_LOG") ? RNS::LOG_TRACE : RNS::LOG_CRITICAL);

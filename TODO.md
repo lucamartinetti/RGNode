@@ -72,7 +72,7 @@ then belong on the bench list at the end.
     single commands stop the radio or erase settings. Keep what the flasher
     and the setup tools need and refuse the rest.
   - Checked by: host where possible; build.
-- [ ] **11. Announce replay check.**
+- [x] **11. Announce replay check.**
   - What: compare with Reticulum's random-blob check on announces and fix
     any difference. Reticulum's announce rate limit is opt-in per
     interface; match it, don't invent one.
