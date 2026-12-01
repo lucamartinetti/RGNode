@@ -69,6 +69,9 @@ class MemFileSystem;
 class MemFileStream : public RNS::FileStreamImpl {
 public:
     MemFileStream(MemFileSystem& fs, std::string path, RNS::FileStream::MODE mode);
+    // As the board's FileStream (FileStream.h): closed, and so written, when
+    // dropped. Persistence::serialize() relies on it.
+    ~MemFileStream() override { if (!_closed) close(); }
 protected:
     const char* name() override { return _path.c_str(); }
     size_t size() override { return _data.size(); }
@@ -85,6 +88,7 @@ private:
     RNS::FileStream::MODE _mode;
     std::vector<uint8_t> _data;
     size_t _pos = 0;
+    bool _closed = false;
 };
 
 class MemFileSystem : public RNS::FileSystemImpl {
@@ -141,6 +145,8 @@ inline MemFileStream::MemFileStream(MemFileSystem& fs, std::string path, RNS::Fi
 }
 
 inline void MemFileStream::close() {
+    if (_closed) return;
+    _closed = true;
     if (_mode != RNS::FileStream::MODE_READ) {
         _fs.files[_path] = _data;
         ++_fs.writes;

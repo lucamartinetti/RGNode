@@ -168,7 +168,10 @@ inline bool read_commands() {
 inline void pump() {
     Log& l = log();
     uint32_t now = millis();
-    if (l.restart_at_ms && (int32_t)(now - l.restart_at_ms) >= 0) ESP.restart();
+    if (l.restart_at_ms && (int32_t)(now - l.restart_at_ms) >= 0) {
+        save_before_restart();
+        ESP.restart();
+    }
     if (l.listen_fd < 0) {
         if ((int32_t)(now - l.next_listen_ms) < 0) return;
         l.next_listen_ms = now + 5000;

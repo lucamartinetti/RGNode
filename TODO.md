@@ -27,7 +27,7 @@ then belong on the bench list at the end.
     packets go in under ASan/UBSan, with asserts live as on the board. Fix
     whatever it finds; every assert a packet can reach is a reboot.
   - Checked by: host, in CI with a fixed seed and a time budget.
-- [ ] **3. Save paths and known destinations before a deliberate restart.**
+- [x] **3. Save paths and known destinations before a deliberate restart.**
   - What: the node saves them every 24 h, so a restart by the watchdog, the
     TX timeout or the portal forgets every route. Save first, except when
     the restart is for lack of memory.

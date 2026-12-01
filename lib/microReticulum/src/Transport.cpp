@@ -423,6 +423,9 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 
 		read_tunnel_table();
 
+		// The identities of known destinations, saved with the paths.
+		Identity::load_known_destinations();
+
 		// Create transport-specific destination for probe requests
 		if (Reticulum::probe_destination_enabled()) {
 			Destination probe_destination(_identity, Type::Destination::IN, Type::Destination::SINGLE, APP_NAME, "probe");

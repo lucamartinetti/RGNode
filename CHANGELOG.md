@@ -37,6 +37,16 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   full), it was formatted, and with it went the transport identity; the node
   came back under a new address that no peer, path or collector knew. The
   identity is now also kept in NVS and put back before Reticulum starts.
+- Known destinations (the identities learnt from announces, which a relayed
+  link's proof is checked against) were never saved: the library's save and
+  load were empty. After every restart, links through the node to a
+  destination failed until it announced again. They are now saved with the
+  paths, in a file with a checksum, written whole or not at all, and loaded
+  at the start.
+- Restarts the node chooses (the radio stuck mid-frame, WiFi gone for good,
+  the button held, the log port's `restart`) lost every path learnt since
+  the last daily save. Paths and known destinations are now saved first;
+  not before a restart for want of memory, which saving needs.
 - LoRa: after each transmission the next frame skipped its random contention
   window (its start was never reset, so all the time since the last frame
   counted as waited), and nodes relaying the same packet transmitted

@@ -25,6 +25,10 @@
 
 #include <Arduino.h>
 #include <SPI.h>
+
+// Defined below; the headers that restart the node call it first.
+void save_before_restart();
+
 #include "Utilities.h"
 #include "CsmaWait.h"
 #include "Emulator.h"
@@ -501,6 +505,24 @@ static bool network_is_up() {
          ethernet_usb::has_address();
 }
 #endif
+
+// Before a restart the node chooses (the radio stuck, WiFi gone, the
+// button, a restart asked for): save paths, known destinations and the
+// packet filter, which are otherwise saved an hour after the start and then
+// daily, so the node doesn't come back having forgotten every route. Not
+// before Reticulum runs (that would save empty tables over the saved ones),
+// and not when the restart is for want of memory, which saving needs.
+void save_before_restart() {
+#ifdef HAS_RNS
+  if (reticulum) {
+    #if MCU_VARIANT == MCU_ESP32
+      esp_task_wdt_reset();
+    #endif
+    Serial.println("[RTNode] Saving paths before the restart");
+    reticulum.persist_data();
+  }
+#endif
+}
 
 void setup() {
 #if defined(HAS_POWER_GUARD)
@@ -1995,6 +2017,7 @@ void transmit(uint16_t size) {
             kiss_indicate_error(ERROR_MODEM_TIMEOUT);
             kiss_indicate_error(ERROR_TXFAILED);
             led_indicate_error(5);
+            save_before_restart();
             hard_reset();
           }
 
@@ -2009,6 +2032,7 @@ void transmit(uint16_t size) {
         kiss_indicate_error(ERROR_MODEM_TIMEOUT);
         kiss_indicate_error(ERROR_TXFAILED);
         led_indicate_error(5);
+        save_before_restart();
         hard_reset();
       }
 
@@ -2113,6 +2137,7 @@ void lora_tx_service() {
     kiss_indicate_error(ERROR_MODEM_TIMEOUT);
     kiss_indicate_error(ERROR_TXFAILED);
     led_indicate_error(5);
+    save_before_restart();
     hard_reset();
   }
 }
@@ -3237,6 +3262,7 @@ void loop() {
                       firewall_state.packets_bridged_lora_to_tcp,
                       firewall_state.packets_bridged_tcp_to_lora);
         Serial.flush();
+        save_before_restart();
         delay(100);
         ESP.restart();
       }
@@ -3496,6 +3522,7 @@ void button_event(uint8_t event, unsigned long duration) {
       if (duration > 5000) {
         Serial.println("[RTNode] Button hold >5s — rebooting into config mode");
         firewall_config_request = FIREWALL_CONFIG_MAGIC;
+        save_before_restart();
         delay(100);
         ESP.restart();
       } else if (duration > 700) {
