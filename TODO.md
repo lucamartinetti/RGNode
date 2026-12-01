@@ -77,7 +77,7 @@ then belong on the bench list at the end.
     any difference. Reticulum's announce rate limit is opt-in per
     interface; match it, don't invent one.
   - Checked by: host.
-- [ ] **12. Link watchdog.**
+- [x] **12. Link watchdog.**
   - What: `Link::start_watchdog()` is empty, so links never time out. Today
     no node destination accepts links; implement Reticulum's establishment,
     keepalive and stale timeouts anyway, so a future one can't leak.

@@ -184,6 +184,13 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- Links never timed out: the library's link watchdog was empty, so a link
+  left the tables only when its peer closed it. It now does what
+  Reticulum's does, from Transport's jobs: a link whose handshake does not
+  complete is closed after its establishment timeout, the initiator of a
+  quiet link sends keepalives, and a link that hears nothing for its stale
+  time is closed with a LINKCLOSE. (None of the node's own destinations
+  takes links today.)
 - A replayed announce could refresh an old path. The only replay check was
   a set of the last 16 random blobs heard, for all destinations; on a busy
   network an announce recorded minutes earlier was accepted again, and its
