@@ -94,12 +94,15 @@ then belong on the bench list at the end.
 
 ## P4: off Arduino (PLATFORM.md, section 3)
 
-- [ ] **16. Platform layer, first on Arduino.**
-  - What: small interfaces for clock, log, key-value store, files and
-    entropy. Move KISS framing, the TX queue, airtime and the firewall
-    settings out of `RNode_Firmware.ino` into headers with host tests.
-  - Behaviour unchanged.
-  - Checked by: host; QEMU boot; build.
+- [x] **16. Platform layer, first on Arduino** (what can be checked off a
+  board).
+  - The platform pieces are on ESP-IDF: storage (item 17: `NvsStorage.h`,
+    `PosixFileSystem.h`, host-tested), cryptography and entropy (item 5:
+    `Cryptography/Backend.h`); clock and log were already `OS::`.
+  - Out of `RNode_Firmware.ino` with tests: the LoRa time-on-air formula
+    (`LoraAirtime.h`), which was counting every frame short.
+  - KISS framing stays: in RTNode builds it is now unused (item 10).
+  - Moving the TX queue out of the sketch waits for a board (see Blocked).
 - [x] **17. Storage on ESP-IDF:** `Preferences`/`EEPROM` → `nvs_flash`, same
   namespaces and keys; `LittleFS` → esp_littlefs and POSIX.
   - Checked by: QEMU (`tests/qemu_upgrade`, both directions); build.
@@ -122,6 +125,7 @@ then belong on the bench list at the end.
 
 The rest of the move off Arduino waits for those runs, because it replaces
 code only a board can check:
+- the TX queue and split-frame sending out of `RNode_Firmware.ino`;
 - WiFi, web server and mDNS on ESP-IDF;
 - the radio on `spi_master`;
 - the OLED on `esp_lcd`;

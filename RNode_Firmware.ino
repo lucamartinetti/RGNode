@@ -31,6 +31,7 @@ void save_before_restart();
 
 #include "Utilities.h"
 #include "CsmaWait.h"
+#include "LoraAirtime.h"
 #include "Emulator.h"
 
 // CBA Firewall Mode
@@ -1935,34 +1936,21 @@ void pop_queue() {
 
 void add_airtime(uint16_t written) {
   #if MCU_VARIANT == MCU_ESP32 || MCU_VARIANT == MCU_NRF52
-    float lora_symbols = 0;
-    float packet_cost_ms = 0.0;
-    int ldr_opt = 0; if (lora_low_datarate) ldr_opt = 1;
-
-    #if MODEM == SX1276 || MODEM == SX1278
-      lora_symbols += (8*written + PHY_CRC_LORA_BITS - 4*lora_sf + 8 + PHY_HEADER_LORA_SYMBOLS);
-      lora_symbols /=                          4*(lora_sf-2*ldr_opt);
-      lora_symbols *= lora_cr;
-      lora_symbols += lora_preamble_symbols + 0.25 + 8;
-      packet_cost_ms += lora_symbols * lora_symbol_time_ms;
-      
-    #elif MODEM == SX1262 || MODEM == SX1280
-      if (lora_sf < 7) {
-        lora_symbols += (8*written + PHY_CRC_LORA_BITS - 4*lora_sf + PHY_HEADER_LORA_SYMBOLS);
-        lora_symbols /=                              4*lora_sf;
-        lora_symbols *= lora_cr;
-        lora_symbols += lora_preamble_symbols + 2.25 + 8;
-        packet_cost_ms += lora_symbols * lora_symbol_time_ms;
-
-      } else {
-        lora_symbols += (8*written + PHY_CRC_LORA_BITS - 4*lora_sf + 8 + PHY_HEADER_LORA_SYMBOLS);
-        lora_symbols /=                         4*(lora_sf-2*ldr_opt);
-        lora_symbols *= lora_cr;
-        lora_symbols += lora_preamble_symbols + 0.25 + 8;
-        packet_cost_ms += lora_symbols * lora_symbol_time_ms;
-      }
-    
+    // Semtech's time-on-air formula (LoraAirtime.h). RNode's own left out
+    // the sync word's and start-of-frame's 4 symbols and the rounding up of
+    // the payload's symbols, so each frame was counted short.
+    lora_airtime::Radio radio;
+    radio.sf = lora_sf;
+    radio.cr = lora_cr;
+    radio.preamble_symbols = lora_preamble_symbols;
+    radio.low_datarate = lora_low_datarate;
+    radio.symbol_time_ms = lora_symbol_time_ms;
+    #if MODEM == SX1262 || MODEM == SX1280
+      radio.sx126x = true;
+    #else
+      radio.sx126x = false;
     #endif
+    const float packet_cost_ms = lora_airtime::ms(radio, written);
 
     uint16_t cb = current_airtime_bin();
     uint16_t nb = cb+1; if (nb == AIRTIME_BINS) { nb = 0; }

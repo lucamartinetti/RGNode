@@ -184,6 +184,13 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- LoRa: each frame's airtime was counted short. RNode's estimate left out
+  the 4 symbols of the sync word and start of frame and the rounding up of
+  the payload's symbols (Semtech's formula has both), so the airtime the
+  node reports, and the airtime limits it enforces, were low by a few
+  percent (a full frame at SF10: 2.31 s counted, 2.38 s on air). The formula
+  is now Semtech's (`LoraAirtime.h`, checked against the published
+  calculators).
 - Links never timed out: the library's link watchdog was empty, so a link
   left the tables only when its peer closed it. It now does what
   Reticulum's does, from Transport's jobs: a link whose handshake does not
