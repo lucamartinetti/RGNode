@@ -118,6 +118,13 @@ then belong on the bench list at the end.
   The remote now makes that stamp before the scenario (`stamp_agent.py
   --stamp-silent`); 24 runs of the three scenarios it hit, all passed.
 
+- [x] **19. A stamped path request went out after it had been answered.**
+  Seen on the bench below with a phone on Bluetooth: the phone asked for a
+  path, the node queued the request for a stamp (7.7 s), the answer came in
+  over LoRa after 3 s and went to the phone, and at 7.7 s the stamped
+  request went out on LoRa all the same. The job now checks for a path
+  learnt since it was queued (`test_stamp_answered`).
+
 ## On the bench: a Heltec V4.2 in service, 2026-12-01
 
 A V4.2 (GC1109 front end, 2 MB PSRAM) that serves as a node, on USB. Its
@@ -141,13 +148,17 @@ update over the air would.
 - [x] Timings (`tests/bench_sha`): Ed25519 sign 7.5 ms (old library 39),
   verify 15 ms (63), X25519 12.5 ms (21), AES-CBC 160 B 0.36 ms, HMAC
   0.41 ms, SHA-256 one-shot 33,800/s (old 17,300/s).
+- [x] WiFi (station mode, DHCP) and Bluetooth with a phone running Columba:
+  MTU 517, 2M PHY, packets both ways, no drops; a path request from the
+  phone passed on over LoRa with a stamp, and the answer back to the phone.
+  One fragment from the phone was rejected out of the first eight packets.
 - [ ] Known destinations saved and loaded across a restart (the first save
   is an hour after start).
 - [ ] The NVS copy of the transport identity (read NVS back).
-- Not testable on this bench: WiFi (none set on this node), Bluetooth with a
-  phone, USB Ethernet, the button. USB input: the board takes none at all
-  on the new platform (a write from the host times out), so the KISS drop
-  (item 10) cannot be shown over USB; RTNode reads no USB input by design.
+- Not testable on this bench: USB Ethernet, the button. USB input: the
+  board takes none at all on the new platform (a write from the host times
+  out), so the KISS drop (item 10) cannot be shown over USB; RTNode reads no
+  USB input by design.
 - Seen, not new: "No interfaces could process the outbound packet" when an
   announce heard on LoRa has no other interface to go to (this node has
   LoRa only).

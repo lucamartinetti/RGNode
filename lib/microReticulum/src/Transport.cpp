@@ -4083,7 +4083,23 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 	PathRequestStampJob& job = _path_request_stamp_jobs[0];
 	bool done = false;
 
-	if (OS::time() > job.queued + Type::Transport::PATH_REQUEST_TIMEOUT) {
+	// A path learnt since the request was queued has answered it (a waiting
+	// request is answered from the announce): sending it now would spend
+	// airtime on a question already answered.
+	bool answered = false;
+	auto paths = _destination_table.find(job.destination_hash);
+	if (paths != _destination_table.end()) {
+		const double now = OS::time();
+		for (const auto& entry : paths->second) {
+			if (!entry.is_expired(now) && entry.timestamp >= job.queued) { answered = true; break; }
+		}
+	}
+
+	if (answered) {
+		NOTICE("PATH-REQ-STAMP - " + job.destination_hash.toHex().substr(0,8) + " answered while waiting for its stamp, not sent");
+		done = true;
+	}
+	else if (OS::time() > job.queued + Type::Transport::PATH_REQUEST_TIMEOUT) {
 		// Whoever asked has stopped waiting.
 		NOTICE("PATH-REQ-STAMP - gave up on " + job.destination_hash.toHex().substr(0,8) + " after " + std::to_string((unsigned long)_path_request_stamp_search.tried()) + " tries");
 		done = true;

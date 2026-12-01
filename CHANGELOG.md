@@ -37,6 +37,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- A path request waiting for the node's stamp went out even when the answer
+  had come in meanwhile, spending airtime on a question already answered.
+  Seen on a V4: a phone's request over Bluetooth was answered 4 s before the
+  stamp was found, and the request still went out on LoRa. A request whose
+  destination gains a path while it waits is now dropped.
 - The node's address could change by itself: when the filesystem could not
   be mounted, or a test write failed (as it does when the filesystem is
   full), it was formatted, and with it went the transport identity; the node
