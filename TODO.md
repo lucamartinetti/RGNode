@@ -101,7 +101,7 @@ then belong on the bench list at the end.
     `Cryptography/Backend.h`); clock and log were already `OS::`.
   - Out of `RNode_Firmware.ino` with tests: the LoRa time-on-air formula
     (`LoraAirtime.h`), which was counting every frame short.
-  - KISS framing stays: in RTNode builds it is now unused (item 10).
+  - KISS framing stays: in RGNode builds it is now unused (item 10).
   - Moving the TX queue out of the sketch waits for a board (see Blocked).
 - [x] **17. Storage on ESP-IDF:** `Preferences`/`EEPROM` → `nvs_flash`, same
   namespaces and keys; `LittleFS` → esp_littlefs and POSIX.
@@ -157,7 +157,7 @@ update over the air would.
 - [ ] The NVS copy of the transport identity (read NVS back).
 - Not testable on this bench: USB Ethernet, the button. USB input: the
   board takes none at all on the new platform (a write from the host times
-  out), so the KISS drop (item 10) cannot be shown over USB; RTNode reads no
+  out), so the KISS drop (item 10) cannot be shown over USB; RGNode reads no
   USB input by design.
 - Seen, not new: "No interfaces could process the outbound packet" when an
   announce heard on LoRa has no other interface to go to (this node has

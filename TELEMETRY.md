@@ -1,6 +1,6 @@
 # Telemetry over LXMF
 
-An RTNode on a roof can be checked from afar with `rnprobe`: it is there, and
+An RGNode on a roof can be checked from afar with `rnprobe`: it is there, and
 this is the round trip. How its battery is doing, how much airtime it has
 used, how long it has been up and what it carries are on its display and
 its serial log, and nowhere else.
@@ -20,7 +20,7 @@ asked by the addresses its operator listed and by nobody else. How often is
 the collector's business, set in one place, not on a roof.
 
 The request is Sideband's telemetry request and the answer is Sideband's
-telemetry format, so nothing here is a protocol of RTNode's own
+telemetry format, so nothing here is a protocol of RGNode's own
 ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9 has the formats). The
 values themselves are named and typed for Prometheus, and
 `tools/rtnode_telemetry.py` is a collector that asks a list of nodes and

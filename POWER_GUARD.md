@@ -120,7 +120,7 @@ again at night: that is the intended winter behaviour.
 [Power] Awake after a rest (low at start, began with cell 3.48 V, 9 wakes, 270 min asleep): cell 3.56 V
 [Power] Start (brownout), cell 3.71 V: asleep for 5 min (brownouts, 2 in a row)
 [Power] cell 3.39 V for 60 s: asleep for 30 min, back above 3550 mV
-[RTNode] Brownout restart: not counted as a boot loop
+[RGNode] Brownout restart: not counted as a boot loop
 ```
 
 ## In telemetry

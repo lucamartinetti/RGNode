@@ -1,4 +1,4 @@
-# RTNode Contract Tests
+# RGNode Contract Tests
 
 Read with [CORE_PRINCIPLES.md](CORE_PRINCIPLES.md) (the firewall rules),
 [FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md) and
@@ -6,7 +6,7 @@ Read with [CORE_PRINCIPLES.md](CORE_PRINCIPLES.md) (the firewall rules),
 covers whether the node does what the apps on either side of it rely on:
 
 - **The LAN routes freely.** Announces, path discovery, links and resources
-  pass between every pair of LAN media: RTNode's local TCP server, Bluetooth
+  pass between every pair of LAN media: RGNode's local TCP server, Bluetooth
   (Prns native; Columba's protocol is covered by `tests/bench_ble_columba.py`)
   and LoRa.
 - **The WAN firewall holds.** WAN packets without a whitelisted address die
@@ -30,7 +30,7 @@ only way to find the silent one is a path request that the agent answers.
 |---|---|---|
 | Node | V4.2, `rgnode_heltec_v4_bench` | backbones off, local TCP server on 4242, TX power 2 dBm; Bluetooth on (the default). For the WAN suite, build with `PLATFORMIO_BUILD_FLAGS="'-DRTNODE_BENCH_WAN_HOST=\"<Mac IP>\"' -DRTNODE_BENCH_WAN_PORT=4290"` |
 | Node log | host-timestamped serial log (`<time> <line>` per line) | `--node-log`; the WAN flood and the soak read the node's own `[RES]`, `[STALL]`, table and whitelist reports from it |
-| TCP | agents on RTNode's local TCP server | `tcp`, `tcp2`, … (a trailing digit starts another agent on the same medium) |
+| TCP | agents on RGNode's local TCP server | `tcp`, `tcp2`, … (a trailing digit starts another agent on the same medium) |
 | Bluetooth | prnsd 0.3.7 on the Mac, `tests/prnsd/config`; agent on its loopback port 4270 | start prnsd from Terminal: macOS gives Bluetooth only to apps it can ask |
 | LoRa | stock RNode (Heltec V3, fw 1.86) on a serial port | 914.875 MHz, SF10, 125 kHz, CR 4/5, 2 dBm |
 | WAN | stand-in backbone: `../.venv/bin/rnsd --config tests/wan-backbone` | one TCP server on 4290 (gateway mode, no ingress control) and nothing else, so no test traffic leaves the bench; the WAN agents connect to it too |
@@ -46,7 +46,7 @@ only way to find the silent one is a path request that the agent answers.
 `bench_lora_neighbour.py` plays two LoRa devices in range of each other with
 the one RNode: first as a Reticulum endpoint that announces, then raw over
 KISS, sending what its neighbour would (a packet, a link request, a packet on
-that link — none naming a next hop) and listening for RTNode sending any of
+that link — none naming a next hop) and listening for RGNode sending any of
 them again.
 
 Results go to `tests/bench-results/<time>-contracts-<suite>/results.json`.
@@ -110,7 +110,7 @@ airtime; the two LoRa flows keep the channel about a quarter busy.
 
 Reticulum 1.6's stamps on path requests and announces
 ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §8) are checked against
-Python Reticulum without a board. `tests/host_node/run.sh` builds RTNode's
+Python Reticulum without a board. `tests/host_node/run.sh` builds RGNode's
 transport for the host (`host_node.cpp`: `lib/microReticulum`, compiled as
 the V4 firmware compiles it, with one TCP link where a board has its radio
 and one where it has its backbone) and puts it between three Python
@@ -209,14 +209,14 @@ c++ -std=c++17 -o /tmp/test_metrics tests/native/test_metrics.cpp
 /tmp/test_metrics --table | python tests/native/metrics_table.py
 ```
 
-The first has LXMF read a reply RTNode's code wrote: it validates the
+The first has LXMF read a reply RGNode's code wrote: it validates the
 signature over it, and finds the telemetry field and the name in the
 announce. With `--sideband` Sideband's own code reads the telemetry too.
 The second checks that the firmware, the collector and TELEMETRY.md hold
 the same table of values.
 
 **The node's code and the collector** (`tests/host_node/run_telemetry.sh`).
-`host_node` is RTNode's transport with `TelemetryResponder.h` on top, as
+`host_node` is RGNode's transport with `TelemetryResponder.h` on top, as
 the firmware has it, answering with made-up values. The collector is
 `tools/rtnode_telemetry.py` on Python Reticulum and LXMF; the stranger is a
 second one, which the node does not list. The server requires stamps.
@@ -272,7 +272,7 @@ until the collector announces again or the node restarts.
 This is the node's code and nothing a board adds: no radio, no frames, no
 NVS, no heap limits, no ESP32 doing signatures. Those are in "Open".
 
-## What is not an RTNode fault
+## What is not an RGNode fault
 
 - **prnsd does not look for unknown paths in full mode.** A transport node
   forwards a request for a destination it does not know only when it arrived
@@ -479,20 +479,20 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
 | 2026-09-28 | + 62747ca, ba3219e | lora neighbour | **PASS** | none repeated; no link entry made |
 | 2026-09-28 | same | lan tcp,prnsd,lora `--prnsd-gateway` | 22/24 | Bluetooth paths through prnsd pass (tcp→prnsd 0.45 s, prnsd→tcp 0.29 s, lora→prnsd 4.4 s); prnsd→lora held by prnsd's path gate after another agent's request (checks now use a fresh destination); lora→prnsd packets lost with the Prns peer, which dropped (0x208) |
 | 2026-09-28 | same | wan tcp,tcp2 | **18/18** | flood LAN–LAN echo p50 199 ms |
-| 2026-10-19 | 8b29734, R8 bench build (`rgnode_heltec_v4_r8` + RTNODE_BENCH flags) on a V4 R8 (ESP32-S3R8, 8 MB octal PSRAM) | wan tcp,tcp2 | **18/18** | first run on an R8; flood: 1201 announces, 0 leaked, LAN–LAN echo p50 186 ms, LAN–WAN p50 495 ms; no reboot or panic, heap min 157 KB, stall max 255 ms. Before 8b29734 the R8 was detected as a GC1109 (its CSD reads LOW) |
+| 2026-10-19 | 8b29734, R8 bench build (`rtnode_heltec_v4_r8` + RTNODE_BENCH flags) on a V4 R8 (ESP32-S3R8, 8 MB octal PSRAM) | wan tcp,tcp2 | **18/18** | first run on an R8; flood: 1201 announces, 0 leaked, LAN–LAN echo p50 186 ms, LAN–WAN p50 495 ms; no reboot or panic, heap min 157 KB, stall max 255 ms. Before 8b29734 the R8 was detected as a GC1109 (its CSD reads LOW) |
 | 2026-10-19 | same | lan tcp,tcp2,tcp3 | **24/24** | no LoRa radio or prnsd on the bench this time; stalls up to 3.0 s in TCP writes during the 20 kB resources (as on the V4.2) |
 | 2026-10-19 | 8b29734 release R8 build, saved settings 921.125 MHz SF9 CR 4/7 10 dBm | LoRa probe to a second RTNode (rnstransport.probe, through the R8's TCP server) | **20/20** | proofs back over LoRa, RTT p50 2.1 s, max 4.2 s (first, just after the far node restarted); neighbour heard at −61 dBm (nodes close together, so range is not measured); CSMA held one send while the channel was busy; loop max 143 ms, no queue drops |
-| 2026-10-19 | v1.0.52 release image (`Release/v1.0.52/rgnode_heltec_v4_r8.bin`, app-only update) on the R8 | LoRa probe to the second RTNode | **10/10** | RTT p50 2.1 s, max 2.3 s; KCT8103L selected, Bluetooth up, local TCP server on 4242, port 7633 closed |
+| 2026-10-19 | v1.0.52 release image (`Release/v1.0.52/rtnode_heltec_v4_r8.bin`, app-only update) on the R8 | LoRa probe to the second RTNode | **10/10** | RTT p50 2.1 s, max 2.3 s; KCT8103L selected, Bluetooth up, local TCP server on 4242, port 7633 closed |
 | 2026-10-24 | ce1232a (LoRa bitrate + 2 % announce cap) alone, on main 7ceb826; bench build on the V4.2, saved LoRa 914.875 MHz SF10 125 kHz CR 4/6 (814 bps) | announce cap (scratch version of the script) | LAN held back | relayed announces 90 s apart, but both LAN path requests made while announces were queued never reached LoRa (the one before the flood did) |
 | 2026-10-24 | + 4cfa5d4 (LAN-side path requests skip the cap; 3 h queue life) | announce cap | 4/5 | the node panicked 244 s in (the temperature read, see Found and fixed, 2026-10-24), so the spacing check saw its boot announce; the path request checks passed before it |
 | 2026-10-24 | same | announce cap | **5/5** | announces left LoRa 90.3, 90.3, 89.3 s apart; LAN path requests out on LoRa in 0.4–0.5 s while announces were queued; the backbone's request for a whitelisted destination was searched for and kept off LoRa; the backbone heard 5/5 flooded announces (spread over 30 s by ingress control) |
 | 2026-10-24 | same | wan tcp,tcp2 | **18/18** | flood: 1201 announces, 0 leaked, LAN–LAN echo p50 223 ms, LAN–WAN p50 493 ms; no reboot or panic, heap min 126 KB, stall max 292 ms; during the 260-announce churn LoRa sent three relayed announces 90 s apart and dropped nothing |
 | 2026-10-24 | same | lan tcp,tcp2,tcp3 | **24/24** | no LoRa agent or prnsd on the bench |
-| 2026-10-24 | same, R8 bench build (`rgnode_heltec_v4_r8` + RTNODE_BENCH flags) on the staging V4 R8 (ESP32-S3R8, MAC 14:c1:9f:ce:1b:e8) on the M5, saved LoRa 914.875 MHz SF10 125 kHz CR 4/6 | announce cap | **5/5** | KCT8103L detected, 8184 KB PSRAM, Bluetooth up; announces left LoRa 90.5, 90.5, 89.6 s apart; LAN path requests out on LoRa in 0.9–1.1 s; the backbone's request held and searched for; backbone heard 5/5; serial log streamed over ssh from the M5 |
+| 2026-10-24 | same, R8 bench build (`rtnode_heltec_v4_r8` + RTNODE_BENCH flags) on the staging V4 R8 (ESP32-S3R8, MAC 14:c1:9f:ce:1b:e8) on the M5, saved LoRa 914.875 MHz SF10 125 kHz CR 4/6 | announce cap | **5/5** | KCT8103L detected, 8184 KB PSRAM, Bluetooth up; announces left LoRa 90.5, 90.5, 89.6 s apart; LAN path requests out on LoRa in 0.9–1.1 s; the backbone's request held and searched for; backbone heard 5/5; serial log streamed over ssh from the M5 |
 | 2026-10-24 | same | wan tcp,tcp2 | **18/18** | flood: 1201 announces, 0 leaked, LAN–LAN echo p50 181 ms, LAN–WAN p50 423 ms; no reboot or panic, heap min 151 KB, stall max 340 ms |
 | 2026-10-24 | same | lan tcp,tcp2,tcp3 | **24/24** | |
 | 2026-10-24 | same | announce cap, again | 4/5, not a cap fault | the M5 lost its USB link to the R8 151 s in (the M5 on battery at 7 %); up to then announces 89.6 s apart, LAN path requests out in 0.5 s, the backbone's held; cap-spacing saw only the logged part |
-| 2026-10-24 | same, after the M5 was back on power | announce cap, again | **5/5** | announces 90.6, 89.5, 90.5 s apart; LAN path requests out in 0.1 s; the backbone's held and searched for; backbone heard 5/5. The R8 was then put back on this branch's plain `rgnode_heltec_v4_r8` build (saved settings, backbone to the staging Pi) |
+| 2026-10-24 | same, after the M5 was back on power | announce cap, again | **5/5** | announces 90.6, 89.5, 90.5 s apart; LAN path requests out in 0.1 s; the backbone's held and searched for; backbone heard 5/5. The R8 was then put back on this branch's plain `rtnode_heltec_v4_r8` build (saved settings, backbone to the staging Pi) |
 | 2026-10-24 | 7ceb826 + temperature read on every loop pass (`scratch/temp-read-hammer` 1731158), V4.2 bench build, WiFi on | lan tcp,tcp2 back to back for 20 min, then 20 min idle | 48/48 runs 8/8, **no panic** in 53 min | the race's window is a few instructions wide; not reproduced this way |
 | 2026-10-24 | + 21ce5ea: `temperatureRead()`'s unlocked calls back to back on core 1, raw reads counted per core | idle on WiFi, 13 min | **4 panics** (5–526 s after each start) | the stock build's signature: core 0 in the PHY's sensor read, `SENS_SAR_TCTRL` 0x00c1908x; two through WiFi TX power control, two through Bluetooth's clock tracking; the PHY read ~1.5/s |
 | 2026-10-24 | the fix (ab3d2cc; 9a077fd before its merge), V4.2 bench build, WiFi on | lan tcp,tcp2 back to back for 20 min, then 20 min idle | 47/47 runs 8/8, **no panic** | |
