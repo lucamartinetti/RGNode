@@ -189,6 +189,8 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Removed
 
+- XPowersLib from the Heltec builds: it drives the T-Beam's power chip, was
+  compiled for every Heltec build and never linked.
 - Packet logging for a few destinations named in the source (`WATCH_LOG`), a
   development aid that was on in release builds. Its table grew with every
   link request and ratchet announce for those destinations, before the

@@ -54,7 +54,7 @@ then belong on the bench list at the end.
 - [ ] **6. Drop the MsgPack library** (and ArxContainer, ArxTypeTraits,
   DebugLog). Only `Link.cpp`'s requests and responses use it.
   - Checked by: host, with vectors made by Reticulum's own `umsgpack`.
-- [ ] **7. Drop XPowersLib from the Heltec builds** (it is for T-Beams).
+- [x] **7. Drop XPowersLib from the Heltec builds** (it is for T-Beams).
   - Checked by: build.
 
 ## P2: reliability and attack surface
