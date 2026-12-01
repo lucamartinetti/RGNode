@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.0",
+    "name": "v2.0.0 \u2014 RGNode's first release: a derivative of RTNode 1.0.54 (network stamps, telemetry, battery guard, ESP-IDF 6.1)",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-01T18:00:00Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v1.0.54-update.2",
     "name": "v1.0.54-update.2 \u2014 Test build: firmware updates over LXMF (commands with tickets from the node), with telemetry and the network stamps, on main (fork, not an RTNode release; V4 only; not yet run on a board)",
     "stability": "test",

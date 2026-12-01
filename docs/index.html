@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>RTNode Firmware Flasher (network stamps test build)</title>
+  <title>RGNode Firmware Flasher</title>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -41,7 +41,7 @@
     }
     header h1 span { color: var(--accent); }
     header p { color: var(--muted); margin-top: 0.4rem; font-size: 0.95rem; }
-    /* This fork's notice: a test build, not an RTNode release. */
+    /* The notice: what RGNode is, and what else the list holds. */
     header p.fork-note {
       color: var(--text);
       text-align: left;
@@ -329,27 +329,23 @@
 <body>
 <main>
   <header>
-    <h1><span>RT</span>Node Firmware Flasher</h1>
-    <p>Flash RTNode firmware directly from your browser &mdash; no Python or tools required.</p>
+    <h1><span>RG</span>Node Firmware Flasher</h1>
+    <p>Flash RGNode firmware directly from your browser &mdash; no Python or tools required.</p>
     <p><strong>Release track:</strong> All published firmware versions are labeled <strong>Beta</strong> and should be treated as lightly tested unless explicitly marked stable.</p>
-    <p class="fork-note"><strong>Test build &mdash; not an RTNode release.</strong>
-      This page is served from the fork
-      <a href="https://github.com/lucamartinetti/RTNode-HeltecV4/tree/firmware-update" target="_blank" rel="noopener">lucamartinetti/RTNode-HeltecV4</a>.
-      The first version in the list, <code>v1.0.54-update.2</code>, adds firmware updates over LXMF (branch
-      <code>firmware-update</code>; off until turned on in the setup page, with an updater and a release key).
-      It replaces <code>v1.0.54-update.1</code>, whose commands carried the updater's time: commands now carry a
-      ticket from the node, and the two do not understand each other.
-      <strong>It has not run on a board</strong>: its update code was tested on a host and on an emulated
-      ESP32-S3, and everything else in it is the telemetry build, with telemetry now sharing its LXMF address
-      with updates. For a bench board with USB at hand.
-      The second, <code>v1.0.54-telemetry.1</code>, is RTNode <code>main</code> with Reticulum&nbsp;1.6
-      network stamps and telemetry over LXMF added (branch <code>telemetry</code>; telemetry is off until it is turned
-      on in the setup page). It has run on two Heltec V4.2 since 2026-11-28, where telemetry answered every
-      request in a first half hour; nothing else about it has been checked on a board.
-      The third, <code>v1.0.54-stamps.1</code>, has the network stamps alone (branch
-      <code>network-stamps</code>) and has been tested on a host only. All three are built for the Heltec V4
-      (V4.2 / V4.3) only.
-      The other versions are RTNode's own releases; RTNode's flasher is at
+    <p class="fork-note"><strong>RGNode is a derivative of RTNode, not RTNode.</strong>
+      RGNode (Reticulum Gateway Node) split from
+      <a href="https://github.com/jrl290/RTNode-HeltecV4" target="_blank" rel="noopener">RTNode</a>
+      at its v1.0.54 and is developed separately, in
+      <a href="https://github.com/lucamartinetti/RGNode" target="_blank" rel="noopener">lucamartinetti/RGNode</a>;
+      report its problems there, not to RTNode.
+      The first version in the list, <code>v2.0.0</code>, is RGNode's first release, for the Heltec V4
+      (V4.2 / V4.3), the V4 R8 and the V3. It has run on a Heltec V4.2; the V3 and V4 R8 builds are tested
+      the same way but have not run on those boards yet. <em>Update firmware</em> over RTNode keeps the
+      node's settings, identity and Bluetooth address; going back to a version before 2.0.0 afterwards
+      opens the setup portal. What changed is in the
+      <a href="https://github.com/lucamartinetti/RGNode/blob/main/CHANGELOG.md" target="_blank" rel="noopener">changelog</a>.
+      Further down: test builds of this fork from before the rename (V4 only), and RTNode's own releases,
+      for going back. RTNode's flasher is at
       <a href="https://jrl290.github.io/RTNode-HeltecV4/" target="_blank" rel="noopener">jrl290.github.io/RTNode-HeltecV4</a>.</p>
   </header>
 
@@ -357,7 +353,7 @@
   <section class="step">
     <div class="step-label">Step 1 &mdash; Detect</div>
     <div class="flash-box">
-      <p>Connect your RTNode via USB, then click <strong>Detect</strong> to identify the board automatically.</p>
+      <p>Connect your node via USB, then click <strong>Detect</strong> to identify the board automatically.</p>
       <button id="detect-btn" class="flash-btn">Detect</button>
     </div>
   </section>
@@ -430,7 +426,7 @@
       </li>
       <li>
         <span class="icon ok">&#10003;</span>
-        <span>USB cable connected to your RTNode device</span>
+        <span>USB cable connected to your node</span>
       </li>
       <li>
         <span class="icon ok">&#10003;</span>
@@ -448,14 +444,14 @@
 
 <footer>
   <p>
-    RTNode Firmware &mdash;
-    <a href="https://github.com/jrl290/RTNode-HeltecV4" target="_blank" rel="noopener">
+    RGNode Firmware &mdash;
+    <a href="https://github.com/lucamartinetti/RGNode" target="_blank" rel="noopener">
       GitHub
     </a>
     &middot;
-    this page:
-    <a href="https://github.com/lucamartinetti/RTNode-HeltecV4/tree/network-stamps-flasher" target="_blank" rel="noopener">
-      fork, test build
+    derived from
+    <a href="https://github.com/jrl290/RTNode-HeltecV4" target="_blank" rel="noopener">
+      RTNode
     </a>
     &middot;
     Powered by
@@ -469,27 +465,26 @@
   import { ESPLoader, Transport } from 'https://unpkg.com/esptool-js@0.4.6/bundle.js';
 
   // ── Firmware config ────────────────────────────────────────────────────────
-  const REPO = 'jrl290/RTNode-HeltecV4';
   const FIRMWARE = {
     v4: {
       label:      'Heltec V4 (V4.2 / V4.3)',
-      updateName: 'rtnode_heltec_v4.bin',
-      fullName:   'rtnode_heltec_v4_merged.bin',
+      updateName: 'heltec_v4.bin',
+      fullName:   'heltec_v4_merged.bin',
       updateAddr: 0x10000,
       fullAddr:   0x0,
     },
     // V4 R8 (ESP32-S3R8, 8 MB octal PSRAM): chosen when Detect finds 8 MB PSRAM.
     v4r8: {
       label:      'Heltec V4 R8 (8 MB PSRAM)',
-      updateName: 'rtnode_heltec_v4_r8.bin',
-      fullName:   'rtnode_heltec_v4_r8_merged.bin',
+      updateName: 'heltec_v4_r8.bin',
+      fullName:   'heltec_v4_r8_merged.bin',
       updateAddr: 0x10000,
       fullAddr:   0x0,
     },
     v3: {
       label:      'Heltec V3 (DIO)',
-      updateName: 'rtnode_heltec_v3.bin',
-      fullName:   'rtnode_heltec_v3_merged.bin',
+      updateName: 'heltec_v3.bin',
+      fullName:   'heltec_v3_merged.bin',
       updateAddr: 0x10000,
       fullAddr:   0x0,
     },
@@ -514,10 +509,19 @@
     return `${base} (${channel})`;
   }
 
-  function getBinUrl(fw, isUpdate) {
+  // A version's file for a build: RGNode's are rgnode_<name>, RTNode's
+  // releases and this fork's builds before the rename rtnode_<name>.
+  function assetFor(ver, fw, isUpdate) {
     const name = isUpdate ? fw.updateName : fw.fullName;
-    const ver  = versionSelect.value;
-    return `firmware/${ver}/${name}`;
+    for (const prefix of ['rgnode_', 'rtnode_']) {
+      if (assetAvailable(ver, prefix + name)) return prefix + name;
+    }
+    return 'rgnode_' + name;
+  }
+
+  function getBinUrl(fw, isUpdate) {
+    const ver = versionSelect.value;
+    return `firmware/${ver}/${assetFor(ver, fw, isUpdate)}`;
   }
 
   function assetAvailable(ver, name) {
@@ -737,7 +741,7 @@
       const fw     = (detectedR8 && r8Standard.checked) ? FIRMWARE.v4 : detectedFw;
       log(`Build:    ${fw.label}`);
       const ver    = versionSelect.value;
-      const assetName = currentIsUpdate ? fw.updateName : fw.fullName;
+      const assetName = assetFor(ver, fw, currentIsUpdate);
       if (!assetAvailable(ver, assetName) && fw === FIRMWARE.v4r8) {
         throw new Error(
           `${RELEASE_CHANNEL} release ${ver} has no R8 build (the first is v1.0.51). ` +
