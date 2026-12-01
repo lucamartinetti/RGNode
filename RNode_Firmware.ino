@@ -27,6 +27,7 @@
 #include <SPI.h>
 #include "Utilities.h"
 #include "CsmaWait.h"
+#include "Emulator.h"
 
 // CBA Firewall Mode
 // NOTE: FIREWALL_MODE is the compile flag for Firewall Mode.
