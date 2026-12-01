@@ -1,3 +1,7 @@
+// microReticulum, by Chad Attermann, Apache-2.0 (lib/microReticulum/LICENSE).
+// Changed for RGNode (https://github.com/lucamartinetti/RGNode); the changes
+// are in RGNode's git history.
+
 #include "Fernet.h"
 
 #include "HMAC.h"

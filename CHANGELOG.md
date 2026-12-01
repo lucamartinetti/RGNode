@@ -248,6 +248,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   list raised a TypeError that ended `serve`. Malformed replies are now
   refused like any other reply that is not telemetry, and no error from one
   node's reply stops the collector.
+- microReticulum is Apache-2.0, which asks that each changed file say so. Ten
+  files changed since the split said nothing, and two had lost RTNode's
+  notice when their cryptography was replaced. Every file changed since the
+  split now says it was changed for RGNode (after RTNode, where RTNode had
+  changed it too), and so does the one changed CherryUSB file, whose change
+  `lib/CherryUSB/RTNODE.md` now lists.
 
 ### Changed (security)
 
