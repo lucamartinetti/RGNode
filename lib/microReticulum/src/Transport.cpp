@@ -354,7 +354,7 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 
 	if (!_identity) {
 		char transport_identity_path[Type::Reticulum::FILEPATH_MAXSIZE];
-		snprintf(transport_identity_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/transport_identity", Reticulum::_storagepath);
+		OS::join_path(transport_identity_path, sizeof(transport_identity_path), Reticulum::_storagepath, "transport_identity");
 		DEBUG("Checking for transport identity...");
 		try {
 			if (OS::file_exists(transport_identity_path)) {
@@ -3337,7 +3337,7 @@ Deregisters an announce handler.
 			packet.sent_at(cached.sent_at);
 			packet.unpack();
 			char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, packet_hash.toHex().c_str());
+			OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, packet_hash.toHex().c_str());
 			cached.on_flash = (Persistence::serialize(packet, packet_cache_path) > 0);
 		}
 		catch (std::exception& e) {
@@ -3364,7 +3364,7 @@ Deregisters an announce handler.
 	try {
 
 		char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-		snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, packet_hash.toHex().c_str());
+		OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, packet_hash.toHex().c_str());
 		Packet packet({Type::NONE});
 		if (Persistence::deserialize(packet, packet_cache_path) > 0) {
 			packet.unpack();
@@ -3387,7 +3387,7 @@ Deregisters an announce handler.
 		_announce_cache.end());
 	try {
 		char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-		snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, packet_hash.toHex().c_str());
+		OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, packet_hash.toHex().c_str());
 		double start_time = OS::time();
 		bool success = RNS::Utilities::OS::remove_file(packet_cache_path);
 		double diff_time = OS::time() - start_time;
@@ -4313,7 +4313,7 @@ static double cap_busy_for(const Interface& interface, size_t bytes) {
 	DEBUG("Transport::read_path_table");
 #if defined(RNS_USE_FS) && defined(RNS_PERSIST_PATHS)
 	char destination_table_path[Type::Reticulum::FILEPATH_MAXSIZE];
-	snprintf(destination_table_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/destination_table", Reticulum::_storagepath);
+	OS::join_path(destination_table_path, sizeof(destination_table_path), Reticulum::_storagepath, "destination_table");
 	if (!_owner.is_connected_to_shared_instance() && OS::file_exists(destination_table_path)) {
 		try {
 #if CUSTOM
@@ -4506,7 +4506,7 @@ TRACE("Transport::write_path_table: buffer addr: " + std::to_string((long)buffer
 		}
 		if (Persistence::_buffer.size() > 0) {
 			char destination_table_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(destination_table_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/destination_table", Reticulum::_storagepath);
+			OS::join_path(destination_table_path, sizeof(destination_table_path), Reticulum::_storagepath, "destination_table");
 #ifndef NDEBUG
 			// CBA DEBUG Dump path table
 TRACE("Transport::write_path_table: buffer addr: " + std::to_string((long)Persistence::_buffer.data()));
@@ -4547,7 +4547,7 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 		else {
 			TRACE("Transport::write_path_table: change detected, writing...");
 			char destination_table_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(destination_table_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/destination_table", Reticulum::_storagepath);
+			OS::join_path(destination_table_path, sizeof(destination_table_path), Reticulum::_storagepath, "destination_table");
 			if (Persistence::serialize(persist_table, destination_table_path, _destination_table_crc) > 0) {
 				TRACEF("Transport::write_path_table: wrote %d entries, %d bytes", persist_table.size(), Persistence::_buffer.size());
 				success = true;
@@ -4630,7 +4630,7 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 		if (!found) {
 			TRACE("Transport::clean_caches: No matching path found, removing cached packet " + file);
 			char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, file.c_str());
+			OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, file.c_str());
 			OS::remove_file(packet_cache_path);
 		}
 	}

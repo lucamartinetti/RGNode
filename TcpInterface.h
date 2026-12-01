@@ -403,7 +403,7 @@ private:
 
         uint32_t heap_after = ESP.getFreeHeap();
         ethernet_usb::logf("[TcpIF] Client %d %s (heap: %u -> %u, delta: %+d)\r\n",
-                           idx, reason, heap_before, heap_after,
+                           idx, reason, (unsigned)heap_before, (unsigned)heap_after,
                            (int)(heap_after - heap_before));
     }
 

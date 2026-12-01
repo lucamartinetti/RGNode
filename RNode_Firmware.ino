@@ -3183,25 +3183,25 @@ void loop() {
     heap_watch::Stage heap_wanted = heap_watch::wanted(heap);
     if (_heap_pressure_stage == HEAP_STAGE_NONE && heap_wanted >= heap_watch::SHED) {
       Serial.printf("\r\n[WATCHDOG] HEAP PRESSURE: internal %u psram %u fallbacks %u — shedding announce/table state\r\n",
-                    heap.internal_free, heap.psram_free, heap.new_fallbacks);
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free, (unsigned)heap.new_fallbacks);
       apply_heap_relief(HEAP_STAGE_SHED);
       RNS::Transport::dump_stats();
       _heap_pressure_stage = HEAP_STAGE_SHED;
       heap = heap_reading();
       free_heap = heap.internal_free;
       heap_wanted = heap_watch::wanted(heap);
-      Serial.printf("[WATCHDOG] Heap after shedding: internal %u psram %u\r\n", heap.internal_free, heap.psram_free);
+      Serial.printf("[WATCHDOG] Heap after shedding: internal %u psram %u\r\n", (unsigned)heap.internal_free, (unsigned)heap.psram_free);
     }
 
     if (_heap_pressure_stage < HEAP_STAGE_TRIM && heap_wanted >= heap_watch::TRIM) {
       Serial.printf("[WATCHDOG] HEAP SEVERE: internal %u psram %u fallbacks %u — trimming path-table caps\r\n",
-                    heap.internal_free, heap.psram_free, heap.new_fallbacks);
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free, (unsigned)heap.new_fallbacks);
       apply_heap_relief(HEAP_STAGE_TRIM);
       _heap_pressure_stage = HEAP_STAGE_TRIM;
       heap = heap_reading();
       free_heap = heap.internal_free;
       Serial.printf("[WATCHDOG] Heap after trim: internal %u psram %u (path caps %u/%u)\r\n",
-                    heap.internal_free, heap.psram_free,
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free,
                     RNS::Transport::path_table_maxsize(),
                     RNS::Transport::probe_destination_enabled());
     }
@@ -3214,13 +3214,13 @@ void loop() {
       free_heap = heap.internal_free;
 
       if (!heap_watch::critical(heap)) {
-        Serial.printf("[WATCHDOG] Heap recovered to %u after emergency relief\r\n", free_heap);
+        Serial.printf("[WATCHDOG] Heap recovered to %u after emergency relief\r\n", (unsigned)free_heap);
       } else {
         capture_reset_report(RESET_CAUSE_HEAP_WATCHDOG, _heap_pressure_stage, free_heap, (int32_t)WiFi.status());
       Serial.printf("\r\n[WATCHDOG] CRITICAL: Free heap %u < %u — REBOOTING\r\n",
-                    free_heap, heap_watch::INTERNAL_CRITICAL);
+                    (unsigned)free_heap, (unsigned)heap_watch::INTERNAL_CRITICAL);
       Serial.printf("[WATCHDOG] Min free: %u  Max alloc: %u\r\n",
-                    ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
+                    (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
       Serial.flush();
       delay(100);
       ESP.restart();
@@ -3228,7 +3228,7 @@ void loop() {
     } else if (_heap_pressure_stage != HEAP_STAGE_NONE && heap_watch::recovered(heap)) {
       restore_path_caps_if_needed();
       Serial.printf("[WATCHDOG] Heap recovered: internal %u psram %u — restored steady-state caps\r\n",
-                    heap.internal_free, heap.psram_free);
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free);
       _heap_pressure_stage = HEAP_STAGE_NONE;
     }
 
@@ -3239,7 +3239,7 @@ void loop() {
         _last_periodic_report = millis();
         uint32_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         Serial.printf("[HEAP] free=%u min=%u max_alloc=%u psram=%u\r\n",
-                      free_heap, ESP.getMinFreeHeap(), ESP.getMaxAllocHeap(), psram_free);
+                      (unsigned)free_heap, (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)psram_free);
         RNS::Transport::dump_whitelists();
       }
     }
@@ -3263,7 +3263,7 @@ void loop() {
         Serial.printf("\r\n[WATCHDOG] WiFi lost at %lu ms (grace %lu ms)\r\n",
                       _wifi_lost_at, WIFI_GRACE_MS);
         Serial.printf("[WATCHDOG] WiFi.status()=%d heap=%u min_heap=%u\r\n",
-                      (int)WiFi.status(), free_heap, ESP.getMinFreeHeap());
+                      (int)WiFi.status(), (unsigned)free_heap, (unsigned)ESP.getMinFreeHeap());
         Serial.flush();
       }
       // Check if grace period expired — unrecoverable, reboot
@@ -3272,7 +3272,7 @@ void loop() {
         Serial.printf("\r\n[WATCHDOG] WiFi down %lu ms — REBOOTING\r\n",
                       millis() - _wifi_lost_at);
         Serial.printf("[WATCHDOG] WiFi.status()=%d heap=%u\r\n",
-                      (int)WiFi.status(), ESP.getFreeHeap());
+                      (int)WiFi.status(), (unsigned)ESP.getFreeHeap());
         Serial.printf("[WATCHDOG] Bridged: L→T=%lu T→L=%lu\r\n",
                       firewall_state.packets_bridged_lora_to_tcp,
                       firewall_state.packets_bridged_tcp_to_lora);

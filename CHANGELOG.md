@@ -218,6 +218,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   NimBLE-Arduino 2.6.0. The partition table is the same, and a node's files,
   settings and identity carry over, under the new bootloader or the old one,
   and back (`tests/qemu_upgrade`). Not yet run on a board.
+- Format checks are on (`-Wno-format` is gone). What they had hidden: `%u`
+  given a `uint32_t` (the same width on the ESP32, so harmless), and file
+  paths built with unchecked `snprintf` into 96-byte buffers. Paths are now
+  joined by `OS::join_path()`, which gives an empty path rather than a cut-off
+  one naming another file.
 - Every library is pinned to an exact version in `platformio.ini`: the
   Crypto library came from the head of a git branch, and the others from
   ranges that pulled in whatever was newest (the display library had moved

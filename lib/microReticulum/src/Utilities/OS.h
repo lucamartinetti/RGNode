@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <stdio.h>
+
 #include "../FileSystem.h"
 #include "../FileStream.h"
 #include "../Bytes.h"
@@ -169,6 +171,17 @@ namespace RNS { namespace Utilities {
 			return _filesystem;
 		}
 
+
+		// A directory and a file name joined into out. False, and out empty,
+		// when the result would not fit: a cut-off path names another file.
+		inline static bool join_path(char* out, size_t size, const char* directory, const char* name) {
+			const int n = snprintf(out, size, "%s/%s", directory, name);
+			if (n < 0 || (size_t)n >= size) {
+				if (size > 0) out[0] = 0;
+				return false;
+			}
+			return true;
+		}
 
 		inline static bool file_exists(const char* file_path) {
 			if (!_filesystem) {
