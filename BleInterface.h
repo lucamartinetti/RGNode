@@ -58,6 +58,7 @@
 #include <Identity.h>
 #include <Log.h>
 #include "ResourceMonitor.h"
+#include "FromRTNode.h"
 // Config.h defines MTU (508), which NimBLE's headers use as a parameter name.
 #pragma push_macro("MTU")
 #undef MTU
@@ -376,9 +377,10 @@ inline void start() {
         uint8_t mac[6];
         esp_read_mac(mac, ESP_MAC_BT);
         RNS::Bytes seed(mac, sizeof(mac));
-        // Stays "rtnode-ble" after the rename to RGNode: another seed would
-        // give every node a new Bluetooth address (tests/kept_names.sh).
-        seed.append((const uint8_t*)"rtnode-ble", 10);
+        // "rgnode-ble". A node set up under RTNode keeps the address of
+        // RTNode's seed, which phones know (FromRTNode.h).
+        const char* seed_text = from_rtnode::keeps_old_ble_seed() ? from_rtnode::OLD_BLE_SEED : "rgnode-ble";
+        seed.append((const uint8_t*)seed_text, strlen(seed_text));
         RNS::Bytes digest = RNS::Identity::full_hash(seed);
         memcpy(our_address, digest.data(), sizeof(our_address));
         our_address[0] |= 0xC0;

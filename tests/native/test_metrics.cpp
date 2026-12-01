@@ -57,7 +57,7 @@ static void test_table() {
         check(m.number >= 1 && m.number <= 127, name + ": its number takes one byte");
         check(numbers.insert(m.number).second, name + ": its number is no other value's");
         check(series.insert(name + "{" + m.labels + "}").second, name + ": is in the table once");
-        check(name.rfind("rtnode_", 0) == 0, name + ": starts with rtnode_");
+        check(name.rfind("rgnode_", 0) == 0, name + ": starts with rgnode_");
         check((m.type == Type::Counter) == ends_with(name, "_total"), name + ": a counter, and only a counter, ends in _total");
         check(m.scale > 0, name + ": has a scale");
         check(m.help[0] != '\0', name + ": says what it is");
@@ -118,7 +118,7 @@ static Unpacked unpack(const uint8_t* data, size_t length) {
         } else if (sensor.number == SENSOR_CUSTOM) {
             if (!read_head(r, h) || h.kind != Kind::Array || h.number != 1) { return u; }
             if (!read_head(r, h) || h.kind != Kind::Array || h.number != 2) { return u; }
-            if (!read_head(r, h) || h.kind != Kind::Str || h.number != 6 || memcmp(r.at, "rtnode", 6) != 0) { return u; }
+            if (!read_head(r, h) || h.kind != Kind::Str || h.number != 6 || memcmp(r.at, "rgnode", 6) != 0) { return u; }
             r.at += 6;
             if (!read_head(r, h) || h.kind != Kind::Array || h.number != 2) { return u; }
             if (!read_head(r, h) || h.kind != Kind::Map || h.number > Sample::CAPACITY) { return u; }
@@ -296,7 +296,7 @@ static int table() {
     for (size_t i = 0; i < STATE_BITS_SIZE; i++) {
         std::printf("%u.%u\tgauge\t1\t%s\t%s\n", No::State, STATE_BITS[i].bit, STATE_BITS[i].name, STATE_BITS[i].help);
     }
-    std::printf("%u\tinfo\t1\trtnode_info\tThe firmware version, in the version label.\n", No::FirmwareVersion);
+    std::printf("%u\tinfo\t1\trgnode_info\tThe firmware version, in the version label.\n", No::FirmwareVersion);
     return 0;
 }
 

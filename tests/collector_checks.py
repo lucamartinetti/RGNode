@@ -3,7 +3,7 @@
 
     python3 tests/collector_checks.py
 
-What tools/rtnode_telemetry.py gives Prometheus (a reading with the time of
+What tools/rgnode_telemetry.py gives Prometheus (a reading with the time of
 its answer, nothing of a node that left a request unanswered), what it keeps
 across a restart (when each node last answered), and when it asks again a
 node that did not answer, and that a malformed reply is turned away
@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-import rtnode_telemetry as collector  # noqa: E402
+import rgnode_telemetry as collector  # noqa: E402
 
 A, B, C = bytes([1]) * 16, bytes([2]) * 16, bytes([3]) * 16
 failed = []
@@ -35,7 +35,7 @@ def answered_node(name, address, at):
     node.up = True
     node.last_reply = at
     node.duration = 0.5
-    node.metrics = {("rtnode_battery_volts", ""): 3.6, ("rtnode_interface_rx_packets_total", 'side="lora"'): 7}
+    node.metrics = {("rgnode_battery_volts", ""): 3.6, ("rgnode_interface_rx_packets_total", 'side="lora"'): 7}
     return node
 
 
@@ -86,28 +86,28 @@ def exposition_checks():
     node = answered_node("a", A, 1000.25)
     text = collector.exposition([node], 2700, 1001.0)
     check("a reading carries the time of its answer, in milliseconds",
-          'rtnode_battery_volts{node="a"} 3.6 1000250\n' in text
-          and 'rtnode_interface_rx_packets_total{node="a",side="lora"} 7 1000250\n' in text
-          and 'rtnode_telemetry_reply_duration_seconds{node="a"} 0.5 1000250\n' in text, text)
+          'rgnode_battery_volts{node="a"} 3.6 1000250\n' in text
+          and 'rgnode_interface_rx_packets_total{node="a",side="lora"} 7 1000250\n' in text
+          and 'rgnode_telemetry_reply_duration_seconds{node="a"} 0.5 1000250\n' in text, text)
     check("what the collector counts itself carries no time",
-          'rtnode_up{node="a"} 1\n' in text and 'rtnode_telemetry_requests_total{node="a"} 1\n' in text
-          and 'rtnode_telemetry_last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
+          'rgnode_up{node="a"} 1\n' in text and 'rgnode_telemetry_requests_total{node="a"} 1\n' in text
+          and 'rgnode_telemetry_last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
 
     node.up = False
     text = collector.exposition([node], 2700, 1100.0)
     check("a node that left a request unanswered has its reading left out at once",
-          "rtnode_battery_volts" not in text and "reply_duration" not in text
-          and 'rtnode_up{node="a"} 0\n' in text and 'last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
+          "rgnode_battery_volts" not in text and "reply_duration" not in text
+          and 'rgnode_up{node="a"} 0\n' in text and 'last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
 
     node.up = True
     check("a reading is given out until it is stale_after old",
-          "rtnode_battery_volts" in collector.exposition([node], 2700, 1000.25 + 2700)
-          and "rtnode_battery_volts" not in collector.exposition([node], 2700, 1000.25 + 2701))
+          "rgnode_battery_volts" in collector.exposition([node], 2700, 1000.25 + 2700)
+          and "rgnode_battery_volts" not in collector.exposition([node], 2700, 1000.25 + 2701))
 
     new = collector.Node("n", B)
     text = collector.exposition([new], 2700, 1000.0)
     check("a node not asked yet has its two counters and nothing else",
-          text.count('{node="n"}') == 2 and "rtnode_up" not in text, text)
+          text.count('{node="n"}') == 2 and "rgnode_up" not in text, text)
 
 
 def restart_checks(work):
@@ -124,9 +124,9 @@ def restart_checks(work):
     check("a restarted collector knows when a node last answered, by its address",
           after[0].last_reply == 4000.5 and after[1].last_reply is None and after[2].last_reply is None and not log, log)
     text = collector.exposition(after, 2700, 5000)
-    check("after a restart: the time of the last answer, and no reading and no rtnode_up before a request is settled",
-          'rtnode_telemetry_last_reply_timestamp_seconds{node="renamed"} 4000.5\n' in text
-          and "rtnode_up" not in text and "reply_duration" not in text, text)
+    check("after a restart: the time of the last answer, and no reading and no rgnode_up before a request is settled",
+          'rgnode_telemetry_last_reply_timestamp_seconds{node="renamed"} 4000.5\n' in text
+          and "rgnode_up" not in text and "reply_duration" not in text, text)
 
     ahead = [collector.Node("a", A)]
     collector.load_last_answers(path, ahead, log.append, now=3000)
@@ -194,7 +194,18 @@ def decode_checks():
         print("skip  decode checks (no RNS in this Python)")
         return
     good = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{collector.VERSION_NUMBER: 0x0136}]]]}
-    check("a well-formed reply decodes", ("rtnode_info", 'version="1.54"') in collector.decode(umsgpack.packb(good)))
+    check("a well-formed reply decodes", ("rgnode_info", 'version="1.54"') in collector.decode(umsgpack.packb(good)))
+    old = {collector.SENSOR_CUSTOM: [["rtnode", [{collector.VERSION_NUMBER: 0x0136, 3: 3712}]]]}
+    check("a reply from RTNode's firmware (label \"rtnode\") gives the same metrics",
+          collector.decode(umsgpack.packb(old)) == {("rgnode_info", 'version="1.54"'): 1, ("rgnode_battery_volts", ""): 3.712},
+          collector.decode(umsgpack.packb(old)))
+    other = {collector.SENSOR_CUSTOM: [["sideband", [{collector.VERSION_NUMBER: 0x0136}]]]}
+    try:
+        collector.decode(umsgpack.packb(other))
+        outcome = "decoded"
+    except ValueError:
+        outcome = "ValueError"
+    check("another custom label is not taken for a node's values", outcome == "ValueError", outcome)
     for name, sensors in [
         ("custom sensor is a number", {collector.SENSOR_CUSTOM: 7}),
         ("custom sensor is true", {collector.SENSOR_CUSTOM: True}),

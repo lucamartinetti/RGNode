@@ -97,7 +97,7 @@ Arduino 3.3.13 (IDF 5.5) and 4.0.0 (IDF 6.0, released 2026-11-19) are
 | `WiFiClient`, `WiFiServer` | core | TCP backbones, `Remote.h` | 13 / 2 | yes, thin over lwIP |
 | `WebServer`, `DNSServer` | core | portal (two routes), captive DNS; dead console | 56 / 2, 7 / 1 | yes |
 | `ESPmDNS` | core | `.local` name | 8 / 2 | yes |
-| `Preferences` | core | NVS namespaces `rtnode`, `pguard` | 46 / 4 | yes, thin over NVS |
+| `Preferences` | core | NVS namespaces `rgnode`, `pguard` | 46 / 4 | yes, thin over NVS |
 | `EEPROM` | core | 1 KiB settings blob | 150 / 8 | yes; it is the NVS blob `eeprom`/`eeprom` |
 | `LittleFS`, `FS` | core | identity, path table, caches | 21 / 3, behind `FileSystem.cpp` | yes, over esp_littlefs |
 | `SPI` | core | SX1262 | 49 / 6 | yes |
@@ -261,7 +261,7 @@ risks below without touching a deployed node.
   plain IDF app must call `esp_ota_mark_app_valid_cancel_rollback()` itself,
   after a health check, or the node reverts at its next reset.
 - **Settings.** No conversion: the EEPROM blob is NVS `eeprom`/`eeprom` (1,024
-  bytes), Preferences use `rtnode` and `pguard`, the RNG seed is `rng`/`seed`.
+  bytes), Preferences use `rgnode` and `pguard`, the RNG seed is `rng`/`seed`.
   A later move to typed keys should leave the blob for rollbacks.
 - **Filesystem.** Arduino 2.0.17 bundles esp_littlefs 1.14.1 (littlefs 2.9,
   disk version 2.1), matching current esp_littlefs; set

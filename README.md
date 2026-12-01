@@ -47,7 +47,7 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **Battery guard for solar nodes** — sleeps when the battery runs low or after brownouts in a row, instead of restarting all night, and wakes on a timer to look again ([POWER_GUARD.md](POWER_GUARD.md))
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
-- **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rtnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
+- **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rgnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
 
 ## Hardware
 
@@ -275,7 +275,7 @@ Optional: let a collector ask this node how it is doing (battery, uptime, airtim
 | Field | Description |
 |-------|-------------|
 | **Telemetry** | Enable/Disable. Enabled, the node has an LXMF address and announces it |
-| **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rtnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
+| **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rgnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
 | **Announce the telemetry address every** | 1 to 24 hours (default 2) |
 | **Telemetry Address** | Shown, not set: this node's LXMF address, to give to the collector. Available after the first normal boot |
 

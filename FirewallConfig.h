@@ -461,8 +461,8 @@ static void config_send_html() {
         "<p class='note'>When enabled, this node has an LXMF address of its own and answers telemetry "
         "requests sent to it: battery, uptime, airtime, traffic.  It answers only the LXMF addresses "
         "listed here, once a minute at most each, and announces its address every few hours.  "
-        "<code>tools/rtnode_telemetry.py</code> in the RGNode repository asks nodes and gives the answers "
-        "out for Prometheus; <code>rtnode_telemetry.py address</code> prints the address to list here.</p>"
+        "<code>tools/rgnode_telemetry.py</code> in the RGNode repository asks nodes and gives the answers "
+        "out for Prometheus; <code>rgnode_telemetry.py address</code> prints the address to list here.</p>"
         "<label>Telemetry</label>"
         "<select name='tlm_en'>"
     );
@@ -1167,10 +1167,10 @@ static void config_handle_redirect() {
 
 // ─── Check if config is needed ───────────────────────────────────────────────
 bool firewall_needs_config() {
-    // If the app marker (RTNode's, kept by RGNode) is missing, this node was
-    // never configured by RTNode or RGNode, or was flashed from a different
-    // firmware family such as stock RNode. Force the portal so RGNode can
-    // claim and rewrite its persisted settings explicitly.
+    // If the app marker is missing (FromRTNode.h has already rewritten
+    // RTNode's), this node was never configured by RTNode or RGNode, or was
+    // flashed from a different firmware family such as stock RNode. Force the
+    // portal so RGNode can claim and rewrite its persisted settings explicitly.
     if (!firewall_app_marker_valid()) {
         return true;
     }

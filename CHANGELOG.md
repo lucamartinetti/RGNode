@@ -26,10 +26,19 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   interop scripts announce (`rgnodebench`, `rgnodestamps`, `rgnode_probe`).
 - Version 2.0.0, following RTNode 1.0.54, so that versions keep rising for
   nodes that ran RTNode.
-- Unchanged, so that a node updated from RTNode keeps its settings, address
-  and history: the NVS namespace `rtnode`, the "RT" settings marker, the seed
-  of the Bluetooth address, the telemetry metric names (`rtnode_*`) and the
-  collector, `tools/rtnode_telemetry.py`. `tests/kept_names.sh` checks them.
+- What a node keeps has RGNode's names too: the NVS namespace `rgnode`, the
+  settings marker "RG", the Bluetooth address seed `rgnode-ble`. A node
+  updated from RTNode moves its own at its first start (`FromRTNode.h`): the
+  namespace's entries are copied and the old ones erased, the marker is
+  rewritten, and the node keeps its Bluetooth address, which phones know
+  (only nodes set up new use the new seed). A power cut during it is finished
+  by the next start. Going back to a firmware from before 2.0.0 afterwards
+  opens the setup portal.
+- Telemetry: the metrics are `rgnode_*`, the custom label `rgnode`, the
+  collector `tools/rgnode_telemetry.py`. The collector reads replies labelled
+  `rtnode` too, from nodes still on RTNode's firmware; TELEMETRY.md says how a
+  dashboard keeps the history under the old names. `tests/old_names.sh` checks
+  that the old names are used nowhere else.
 
 ### Added
 
@@ -37,7 +46,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and the node stamps its own announces and path requests, the stamps found in
   the background and kept in NVS (RETICULUM_BEHAVIOUR.md §8).
 - Telemetry over LXMF: a node answers a listed collector with its battery,
-  uptime, airtime and traffic; `tools/rtnode_telemetry.py` collects for
+  uptime, airtime and traffic; `tools/rgnode_telemetry.py` collects for
   Prometheus (TELEMETRY.md).
 - Battery guard for solar nodes: deep sleep below 3.40 V, back above 3.55 V,
   and growing pauses after repeated brownouts (POWER_GUARD.md).

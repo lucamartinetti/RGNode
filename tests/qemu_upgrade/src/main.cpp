@@ -4,6 +4,8 @@
 // (but here never formatted once it holds data, so a mount the other platform
 // cannot do shows), files like the Reticulum stack's, the 1 KiB EEPROM image
 // in NVS, and a Preferences namespace.
+// (Not in the envs seed and migrate: src/from_rtnode.cpp is their program.)
+#if !defined(RGNODE_SEED_RTNODE) && !defined(RGNODE_MIGRATE)
 #include <Arduino.h>
 #include <esp_idf_version.h>
 #if defined(RGNODE_STORAGE)
@@ -130,3 +132,4 @@ void setup() {
 }
 
 void loop() { delay(1000); }
+#endif

@@ -218,7 +218,7 @@ the same table of values.
 **The node's code and the collector** (`tests/host_node/run_telemetry.sh`).
 `host_node` is RGNode's transport with `TelemetryResponder.h` on top, as
 the firmware has it, answering with made-up values. The collector is
-`tools/rtnode_telemetry.py` on Python Reticulum and LXMF; the stranger is a
+`tools/rgnode_telemetry.py` on Python Reticulum and LXMF; the stranger is a
 second one, which the node does not list. The server requires stamps.
 
 ```

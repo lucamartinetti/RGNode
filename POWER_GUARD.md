@@ -129,10 +129,10 @@ With telemetry on (TELEMETRY.md), each reply carries the guard's record:
 
 | No. | Prometheus metric | What it is |
 |---|---|---|
-| 4, bit 8 | `rtnode_battery_guard_on` | The guard is on. |
-| 45 | `rtnode_battery_guard_sleeps_total` | Times the guard put the node to sleep, since power was last cut. |
-| 46 | `rtnode_battery_guard_last_sleep_reason` | Why it last did: 1 low at start, 2 low while running, 3 brownouts. Only after a first sleep. |
-| 47 | `rtnode_battery_guard_last_sleep_volts` | The battery when it last did. Only after a first sleep. |
+| 4, bit 8 | `rgnode_battery_guard_on` | The guard is on. |
+| 45 | `rgnode_battery_guard_sleeps_total` | Times the guard put the node to sleep, since power was last cut. |
+| 46 | `rgnode_battery_guard_last_sleep_reason` | Why it last did: 1 low at start, 2 low while running, 3 brownouts. Only after a first sleep. |
+| 47 | `rgnode_battery_guard_last_sleep_volts` | The battery when it last did. Only after a first sleep. |
 
 A sleeping node does not answer, so a sleep shows as a gap in its readings.
 The first reply after it says what the gap was: the sleep count has gone up,
@@ -141,8 +141,8 @@ reading tells a likely sleep from a node gone dark for another reason, for
 example in a rule that holds back a "radio silent" alert:
 
 ```
-last_over_time(rtnode_battery_guard_on[7d]) == 1
-  and last_over_time(rtnode_battery_volts[7d]) < 3.55
+last_over_time(rgnode_battery_guard_on[7d]) == 1
+  and last_over_time(rgnode_battery_volts[7d]) < 3.55
 ```
 
 (3.55 V being its "wake above"; the settings themselves are not sent.) The
@@ -159,7 +159,7 @@ count restarts from 0 after a power cut, as Prometheus expects of a counter.
   `measure_battery()` and the guard; on a V3, `init_pmu()` finds the divider's
   polarity once, since the guard calls it before `setup()` does.
 - `FirewallConfig.h`: the setup page section.
-- `Metrics.h`, `Telemetry.h`, `tools/rtnode_telemetry.py`: the record in
+- `Metrics.h`, `Telemetry.h`, `tools/rgnode_telemetry.py`: the record in
   telemetry replies.
 
 ## Tests

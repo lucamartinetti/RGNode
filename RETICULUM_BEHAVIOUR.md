@@ -392,7 +392,7 @@ ESP32-S3, so it is made once and kept:
   not made again.
 - One search runs at a time, and the node keeps stamps for four
   destinations. A fifth announces without one.
-- A found stamp is kept in NVS (namespace `rtnode`, key `ns` and the first
+- A found stamp is kept in NVS (namespace `rgnode`, key `ns` and the first
   12 hex digits of the destination hash). After a restart it is used again
   if it still meets the value for that destination; otherwise a new one is
   made.
@@ -564,8 +564,9 @@ pass holds more than one signature or key agreement:
 content, and the one field `0x02`. The node has no clock: the time is the
 one in the request plus what has passed since it arrived. The telemetry is
 the time sensor, the battery sensor on a board that reads its battery, and
-one custom entry labelled `rtnode` whose value is a map from the numbers in
-[TELEMETRY.md](TELEMETRY.md)'s table to whole numbers. A reply's list is 19
+one custom entry labelled `rgnode` (`rtnode` from RTNode's firmware) whose
+value is a map from the numbers in [TELEMETRY.md](TELEMETRY.md)'s table to
+whole numbers. A reply's list is 19
 bytes around its telemetry, which leaves the telemetry 284; the table at
 its largest takes 268.
 

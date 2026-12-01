@@ -40,6 +40,7 @@ void save_before_restart();
 // temporarily as a compatibility shim during cleanup.
 #ifdef FIREWALL_MODE
 #include "FirewallMode.h"
+#include "FromRTNode.h"
 #include "PowerGuardEsp32.h"
 #include "TcpInterface.h"
 #include "FirewallConfig.h"
@@ -806,6 +807,18 @@ void setup() {
   // ── Firewall Mode: check if config portal is needed ──
   #ifdef FIREWALL_MODE
   {
+    // A node updated from RTNode: its NVS entries, settings marker and
+    // Bluetooth address seed under RGNode's names, before anything reads them.
+    {
+      from_rtnode::NvsStore store(config_addr(ADDR_CONF_APP_MARKER0), config_addr(ADDR_CONF_APP_MARKER1));
+      from_rtnode::Result moved = from_rtnode::run(store);
+      if (moved.from_old) {
+        Serial.printf("[RGNode] Updated from RTNode's names: %u NVS entries moved, settings marker %s, Bluetooth address kept%s\r\n",
+                      (unsigned)moved.entries, moved.marker ? "rewritten" : "not there",
+                      moved.ok ? "" : " (not all of it: the next start goes on)");
+      }
+    }
+
     // Load LoRa config from EEPROM so the portal can show current values
     eeprom_conf_load();
 

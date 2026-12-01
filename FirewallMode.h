@@ -81,9 +81,9 @@
 #define ADDR_CONF_IFAC_EN   0xD6  // IFAC enable flag (1 byte, 0x73 = enabled)
 #define ADDR_CONF_IFAC_NAME 0xD7  // Network name (33 bytes, null-terminated)
 #define ADDR_CONF_IFAC_PASS 0xF8  // Passphrase (33 bytes, null-terminated)
-#define ADDR_CONF_APP_MARKER0 0x119 // app marker byte 0 (RTNode's, kept)
-#define ADDR_CONF_APP_MARKER1 0x11A // app marker byte 1 (RTNode's, kept)
-#define ADDR_CONF_APP_VERSION 0x11B // app config version (RTNode's, kept)
+#define ADDR_CONF_APP_MARKER0 0x119 // app marker byte 0
+#define ADDR_CONF_APP_MARKER1 0x11A // app marker byte 1
+#define ADDR_CONF_APP_VERSION 0x11B // app config version
 // Device advertisement settings (advertise this node's parameters and
 // optional GPS coordinates to the Reticulum network so external maps such
 // as rmap.world can pin it). Stored after the app version markers so the
@@ -124,10 +124,10 @@
 // Total: 0x281 (642 bytes — still within the extended CONFIG area used on ESP32)
 
 #define FIREWALL_ENABLE_BYTE 0x73
-// "RT", and it stays "RT" after the rename to RGNode: with another marker a
-// node updated from RTNode would boot into the setup portal (tests/kept_names.sh).
+// "RG". RTNode's was "RT": FromRTNode.h rewrites it on a node updated from
+// RTNode before this is checked, so that the node does not open the portal.
 #define FIREWALL_APP_MARKER0 0x52
-#define FIREWALL_APP_MARKER1 0x54
+#define FIREWALL_APP_MARKER1 0x47
 #define FIREWALL_APP_VERSION 0x01
 
 // ─── Firewall Mode Runtime State ─────────────────────────────────────────────
