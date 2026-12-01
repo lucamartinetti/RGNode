@@ -2,7 +2,7 @@
 // §9 describes it. Run with tests/native/run.sh — no board needed.
 //
 // lxmf_vectors.h holds messages that LXMF itself packed, and content that is
-// no message (lxmf_vectors.py make). What RTNode writes is checked the other
+// no message (lxmf_vectors.py make). What RGNode writes is checked the other
 // way, by LXMF, from test_metrics.cpp.
 
 #include "../../LxmfLite.h"
@@ -279,7 +279,7 @@ static void test_changed_messages() {
     check(read > 0, "some changed messages are still messages");
 }
 
-// ── What RTNode writes ──────────────────────────────────────────────────────
+// ── What RGNode writes ──────────────────────────────────────────────────────
 
 static void test_telemetry_message() {
     uint8_t telemetry[TELEMETRY_MAX];

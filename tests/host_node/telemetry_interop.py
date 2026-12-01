@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Telemetry over LXMF between RTNode's code and Python LXMF, on a host.
+"""Telemetry over LXMF between RGNode's code and Python LXMF, on a host.
 
     phone --- host_node --- server --- collector, stranger
         LAN side       backbone
@@ -9,7 +9,7 @@ and, for a node that has LoRa only:
     host_node B --- air --- host_node A --- server --- collector
               LAN side of both       backbone
 
-host_node is RTNode's transport and its telemetry responder built for the
+host_node is RGNode's transport and its telemetry responder built for the
 host (host_node.cpp, TelemetryResponder.h), answering with made-up values.
 The collector is tools/rtnode_telemetry.py, on Python Reticulum and LXMF
 (telemetry_agent.py); the stranger is another one, which the node does not
@@ -320,7 +320,7 @@ def main():
     args = parser.parse_args()
 
     only = [name.strip() for name in args.only.split(",")] if args.only else None
-    work_root = tempfile.mkdtemp(prefix="rtnode-telemetry-")
+    work_root = tempfile.mkdtemp(prefix="rgnode-telemetry-")
     print("logs in %s" % work_root, flush=True)
 
     report = Report()

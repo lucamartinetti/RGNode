@@ -55,7 +55,7 @@ int main() {
 
     // RNode's old estimate was short: the 4 sync and start-of-frame symbols,
     // and the rounding up of the payload's symbol blocks.
-    const Radio typical = {10, 5, 18, false, tsym(10), true};   // RTNode-like preamble
+    const Radio typical = {10, 5, 18, false, tsym(10), true};   // RGNode-like preamble
     for (uint16_t n : {20, 100, 255}) {
         const float now = lora_airtime::ms(typical, n), before = old_ms(typical, n);
         check(now > before, "the old estimate was short");

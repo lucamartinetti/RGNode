@@ -156,7 +156,7 @@ def main():
     report.check(wrote(boot(args.qemu, flash, log)), "the old build writes a node's files and settings again")
     flash_build(flash, storage)
     lines = boot(args.qemu, flash, log)
-    report.check(lines is not None and "storage rtnode" in lines, "the storage build runs the firmware's own storage code")
+    report.check(lines is not None and "storage rgnode" in lines, "the storage build runs the firmware's own storage code")
     report.check(kept(lines), "it reads what Arduino's libraries wrote: files, EEPROM image, Preferences")
     blank(flash)
     flash_build(flash, storage)

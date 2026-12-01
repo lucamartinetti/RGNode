@@ -62,7 +62,7 @@ void setup() {
 
     // LittleFS, as FileSystem.cpp mounts it, but without formatting first.
 #if defined(RGNODE_STORAGE)
-    Serial.println("EMU storage rtnode");
+    Serial.println("EMU storage rgnode");
     bool mounted = littlefs_mount::mount() == ESP_OK;
     if (!mounted) {
         Serial.println("EMU fs unmountable");

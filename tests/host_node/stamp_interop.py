@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Network stamps between RTNode's transport and Python Reticulum, on a host.
+"""Network stamps between RGNode's transport and Python Reticulum, on a host.
 
     phone --- host_node --- server --- remote
         LAN side       backbone
 
-host_node is RTNode's transport built for the host (host_node.cpp); the
+host_node is RGNode's transport built for the host (host_node.cpp); the
 other three are Python Reticulum instances (stamp_agent.py). The server is a
 transport node, and in most scenarios it and the remote require stamps, as
 Reticulum 1.6.2 is to do by default. Each scenario looks at four things:
@@ -234,7 +234,7 @@ def main():
     args = parser.parse_args()
 
     only = [name.strip() for name in args.only.split(",")] if args.only else None
-    work_root = tempfile.mkdtemp(prefix="rtnode-stamps-")
+    work_root = tempfile.mkdtemp(prefix="rgnode-stamps-")
     print("logs in %s" % work_root, flush=True)
 
     ran = 0

@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_load import HERE, start_bench_node  # noqa: E402
 
-NETNAME = "rtnode-bench"                 # RNode_Firmware.ino, RGNODE_BENCH_ADVERT
+NETNAME = "rgnode-bench"                 # RNode_Firmware.ino, RGNODE_BENCH_ADVERT
 PASSPHRASE = "bench-only-not-secret"
 DEFAULT_REQUIRED_VALUE = 16              # RNS 1.5.2 InterfaceAnnouncer.DEFAULT_STAMP_VALUE
 ADVERT_WITHIN = 180                      # s after boot: 60 s delay, then the stamp
@@ -45,7 +45,7 @@ def write_config(directory, host, port):
             "[logging]\n"
             "  loglevel = 2\n"
             "[interfaces]\n"
-            "  [[RTNode local TCP]]\n"
+            "  [[RGNode local TCP]]\n"
             "    type = TCPClientInterface\n"
             "    enabled = yes\n"
             "    ingress_control = No\n"
@@ -92,7 +92,7 @@ def main():
         def received_announce(self, destination_hash, announced_identity, app_data):
             arrived.append(time.time())
 
-    work = tempfile.mkdtemp(prefix="rtnode-advert-ifac-")
+    work = tempfile.mkdtemp(prefix="rgnode-advert-ifac-")
     write_config(os.path.join(work, "listener"), args.host, args.port)
     RNS.Reticulum(os.path.join(work, "listener"))
     RNS.Transport.register_announce_handler(

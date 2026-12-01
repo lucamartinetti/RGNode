@@ -27,12 +27,12 @@ Release/esptool/esptool.exe
 
 # Generated proof/flood harness runtime state
 tests/filter_stress_lora_flood*/
-tests/filter_stress_rtnode_serial*.log
+tests/filter_stress_rgnode_serial*.log
 tests/harness_*/
 tests/proof_probe_filter_*/
 tests/proof_probe_lan_tcp_to_tcp/
 tests/proof_probe_lan_tcp_to_tcp_ip/
-tests/proof_probe_*_rtnode_serial.log
+tests/proof_probe_*_rgnode_serial.log
 tests/proof_probe_mixed_lora_to_tcp/
 tests/proof_probe_mixed_tcp_to_lora/
 tests/proof_probe_state/

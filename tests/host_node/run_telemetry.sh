@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds RTNode's transport and telemetry responder for the host and runs
+# Builds RGNode's transport and telemetry responder for the host and runs
 # the telemetry scenarios against Python LXMF (telemetry_interop.py;
 # CONTRACT_TESTS.md, "Telemetry over LXMF, on a host").
 #

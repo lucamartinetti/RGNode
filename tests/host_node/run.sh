@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds RTNode's transport for the host, four ways, and runs the network
+# Builds RGNode's transport for the host, four ways, and runs the network
 # stamp scenarios against Python Reticulum (stamp_interop.py; CONTRACT_TESTS.md,
 # "Network stamps, on a host").
 #

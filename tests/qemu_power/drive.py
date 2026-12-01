@@ -243,7 +243,7 @@ def main():
         print("drive.py: %s is not there; Espressif's QEMU is needed (https://github.com/espressif/qemu)" % args.qemu,
               file=sys.stderr)
         return 2
-    work = args.keep or tempfile.mkdtemp(prefix="rtnode-qemu-power-")
+    work = args.keep or tempfile.mkdtemp(prefix="rgnode-qemu-power-")
     os.makedirs(work, exist_ok=True)
     report = Report()
     board = Board(args.qemu, build(args.pio, work), os.path.join(work, "board.log"))

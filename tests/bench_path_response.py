@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Does RTNode answer a path request from its announce cache?
+"""Does RGNode answer a path request from its announce cache?
 
 Client A connects to the node's local TCP server, announces one destination
 and exits. Client B then connects and requests a path to it. A is gone, so
-only the announce RTNode cached can answer. Guards the in-RAM announce cache
+only the announce RGNode cached can answer. Guards the in-RAM announce cache
 (PERFORMANCE_STRATEGY.md, #43): a path request must be answered within 5 s.
 
 Needs RNS, so run it with the workspace venv:
@@ -31,7 +31,7 @@ def write_config(directory, host, port):
             "[logging]\n"
             "  loglevel = 2\n"
             "[interfaces]\n"
-            "  [[RTNode local TCP]]\n"
+            "  [[RGNode local TCP]]\n"
             "    type = TCPClientInterface\n"
             "    enabled = yes\n"
             f"    target_host = {host}\n"
@@ -43,17 +43,17 @@ ANNOUNCER = """
 import sys, time, RNS
 RNS.Reticulum(sys.argv[1])
 time.sleep(3)  # the TCP connection
-destination = RNS.Destination(RNS.Identity(), RNS.Destination.IN, RNS.Destination.SINGLE, "rtnodebench", "pathresponse")
+destination = RNS.Destination(RNS.Identity(), RNS.Destination.IN, RNS.Destination.SINGLE, "rgnodebench", "pathresponse")
 destination.announce()
 print(destination.hash.hex(), flush=True)
-time.sleep(3)  # let RTNode receive and cache it before this client leaves
+time.sleep(3)  # let RGNode receive and cache it before this client leaves
 """
 
 
 def main():
     host = sys.argv[1]
     port = int(sys.argv[2]) if len(sys.argv) > 2 else 4242
-    work = tempfile.mkdtemp(prefix="rtnode-path-response-")
+    work = tempfile.mkdtemp(prefix="rgnode-path-response-")
     write_config(os.path.join(work, "a"), host, port)
     write_config(os.path.join(work, "b"), host, port)
 
@@ -62,7 +62,7 @@ def main():
     destination_hash = bytes.fromhex(announcer.stdout.strip().splitlines()[-1])
     print(f"A announced {destination_hash.hex()} and left", flush=True)
 
-    # RTNode rebroadcasts an announce for several seconds; let that finish so
+    # RGNode rebroadcasts an announce for several seconds; let that finish so
     # B can only learn the path by asking.
     time.sleep(15)
     import RNS

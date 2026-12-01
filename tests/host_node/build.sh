@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds host_node, RTNode's transport for a host (host_node.cpp).
+# Builds host_node, RGNode's transport for a host (host_node.cpp).
 #
 #   build.sh <out dir> [<source tree>] [-D flags...]
 #

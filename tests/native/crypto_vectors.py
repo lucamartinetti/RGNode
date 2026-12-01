@@ -8,7 +8,7 @@
 SHA-512, HMAC, HKDF, AES-CBC, X25519 and Ed25519 results on fixed inputs,
 and for tokens, identity-encrypted messages and signatures it makes (new
 each time: tokens carry a random IV). `check` goes the other way: Reticulum
-decrypts the tokens and messages RTNode's code made, checks its signatures,
+decrypts the tokens and messages RGNode's code made, checks its signatures,
 and derives the same public keys and addresses from its new keys.
 """
 

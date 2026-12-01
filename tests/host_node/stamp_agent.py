@@ -3,7 +3,7 @@
 
 Starts Reticulum on the config file it is given and takes JSON commands on
 stdin, one per line, answering with JSON events on stdout. It owns
-rtnodestamps.<name> (announced on command) and rtnodestamps.<name>.silent
+rgnodestamps.<name> (announced on command) and rgnodestamps.<name>.silent
 (never announced, so the only way to find it is a path request that this
 instance answers).
 
@@ -49,7 +49,7 @@ def main():
 
     destinations = {}
     for key, aspects in (("main", (args.name,)), ("silent", (args.name, "silent"))):
-        destination = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, "rtnodestamps", *aspects)
+        destination = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, "rgnodestamps", *aspects)
         destination.set_proof_strategy(RNS.Destination.PROVE_ALL)
         destinations[key] = destination
 

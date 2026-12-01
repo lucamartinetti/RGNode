@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""RTNode's transport contracts, end to end (CORE_PRINCIPLES.md).
+"""RGNode's transport contracts, end to end (CORE_PRINCIPLES.md).
 
 Starts one contract_agent.py per medium and checks, for every ordered pair:
 
   announce  A's announce reaches B (LAN announces cross every interface)
   path      A finds B's never-announced destination: the path request goes
-            out through RTNode and B's answer comes back
+            out through RGNode and B's answer comes back
   link      A opens a Link to B, echoes packets over it, and sends B a
             resource that B receives intact (SHA-256 checked)
 
-LAN media: tcp (RTNode's local TCP server), prnsd (Prns Bluetooth, through a
+LAN media: tcp (RGNode's local TCP server), prnsd (Prns Bluetooth, through a
 prnsd on this Mac: tests/prnsd/config) and lora (an RNode on a serial port).
 A trailing digit starts another agent on the same medium (tcp2).
 

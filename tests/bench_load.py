@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bench load harness for RTNode (PERFORMANCE_STRATEGY.md, "The load harness").
+"""Bench load harness for RGNode (PERFORMANCE_STRATEGY.md, "The load harness").
 
 Resets the node, waits for the bench build's boot marks, lets it settle, then
 runs one scenario while capturing the serial log, a 5-per-second ping, and —

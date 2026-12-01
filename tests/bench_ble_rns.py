@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reticulum through RTNode's Bluetooth interface, end to end.
+"""Reticulum through RGNode's Bluetooth interface, end to end.
 
 A: a Reticulum instance here whose UDPInterface talks to the Bluetooth peer
    in relay mode (bench_ble.py --serve, running in Terminal), which speaks
@@ -47,7 +47,7 @@ B_SCRIPT = r"""
 import sys, time, RNS
 RNS.Reticulum(sys.argv[1])
 identity = RNS.Identity()
-destination = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, "rtnodebench", "ble", "b")
+destination = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, "rgnodebench", "ble", "b")
 
 def established(link):
     link.set_packet_callback(lambda data, packet: RNS.Packet(link, data).send())
@@ -56,7 +56,7 @@ def established(link):
 destination.set_link_established_callback(established)
 
 class Heard:
-    aspect_filter = "rtnodebench.ble.a"
+    aspect_filter = "rgnodebench.ble.a"
     def received_announce(self, destination_hash, announced_identity, app_data):
         print("heard", destination_hash.hex(), RNS.Transport.hops_to(destination_hash), flush=True)
 
@@ -147,17 +147,17 @@ def main():
 def exchange(args, a_interface, started, via):
     results = {}
     import RNS
-    work = tempfile.mkdtemp(prefix="rtnode-ble-rns-")
+    work = tempfile.mkdtemp(prefix="rgnode-ble-rns-")
     config(os.path.join(work, "a"), a_interface)
-    config(os.path.join(work, "b"), "  [[RTNode TCP]]\n    type = TCPClientInterface\n    enabled = yes\n"
+    config(os.path.join(work, "b"), "  [[RGNode TCP]]\n    type = TCPClientInterface\n    enabled = yes\n"
            f"    ingress_control = No\n    target_host = {args.host}\n    target_port = {args.port}\n")
     RNS.Reticulum(os.path.join(work, "a"))
-    a = RNS.Destination(RNS.Identity(), RNS.Destination.IN, RNS.Destination.SINGLE, "rtnodebench", "ble", "a")
+    a = RNS.Destination(RNS.Identity(), RNS.Destination.IN, RNS.Destination.SINGLE, "rgnodebench", "ble", "a")
 
     heard_b = {}
 
     class HeardB:
-        aspect_filter = "rtnodebench.ble.b"
+        aspect_filter = "rgnodebench.ble.b"
 
         def received_announce(self, destination_hash, announced_identity, app_data):
             heard_b.setdefault("at", time.time())
@@ -199,7 +199,7 @@ def exchange(args, a_interface, started, via):
         # 3. A Link across the node, and echoes of near-MTU packets.
         if "hash" in heard_b:
             remote = RNS.Destination(RNS.Identity.recall(heard_b["hash"]), RNS.Destination.OUT,
-                                     RNS.Destination.SINGLE, "rtnodebench", "ble", "b")
+                                     RNS.Destination.SINGLE, "rgnodebench", "ble", "b")
             link_started = time.time()
             link = RNS.Link(remote)
             # The initiator marks a link active before it sends the RTT packet
@@ -240,7 +240,7 @@ def exchange(args, a_interface, started, via):
     for failure in failures:
         print("FAIL: " + failure, flush=True)
     if not failures:
-        print(f"PASS: announces both ways and a Link across RTNode's Bluetooth interface (via {via})", flush=True)
+        print(f"PASS: announces both ways and a Link across RGNode's Bluetooth interface (via {via})", flush=True)
     os._exit(1 if failures else 0)
 
 

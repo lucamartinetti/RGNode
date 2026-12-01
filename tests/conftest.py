@@ -1,30 +1,30 @@
 """
-pytest configuration for the RTNode LoRa test suite.
+pytest configuration for the RGNode LoRa test suite.
 
-RTNode (FIREWALL_MODE) specifics
+RGNode (FIREWALL_MODE) specifics
 ---------------------------------
-In FIREWALL_MODE the RTNode serial port is used for ASCII RNS debug
+In FIREWALL_MODE the RGNode serial port is used for ASCII RNS debug
 logging only.  serial_write() is a compile-time no-op (Utilities.h,
 #ifdef FIREWALL_MODE … return;).  No KISS frame responses will ever
-arrive from the RTNode; all self-tests use log-line parsing instead.
+arrive from the RGNode; all self-tests use log-line parsing instead.
 
 The RNode probe (--rnode-port) IS a standard KISS TNC and responds
 normally to KISS commands.
 
 Channel configuration
 ----------------------
-Because the RTNode does not answer KISS config queries, the LoRa channel
+Because the RGNode does not answer KISS config queries, the LoRa channel
 must be supplied via CLI options.  Defaults are the Reticulum EU868
 medium-fast preset; override them to match your device's EEPROM config.
 
 Usage
 -----
 Self-tests only (no RNode needed):
-    pytest tests/ --rtnode-port /dev/cu.usbmodem114401 -v
+    pytest tests/ --rgnode-port /dev/cu.usbmodem114401 -v
 
 Full TX/RX tests with an RNode probe:
     pytest tests/ \
-        --rtnode-port /dev/cu.usbmodem114401 \
+        --rgnode-port /dev/cu.usbmodem114401 \
         --rnode-port  /dev/cu.usbmodem11201  \
         --lora-freq   869525000              \
         --lora-bw     250000                 \
@@ -59,9 +59,9 @@ from kiss_serial import (
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--rtnode-port",
+        "--rgnode-port",
         default=None,
-        help="Serial port for the RTNode (Heltec V4 running FIREWALL_MODE firmware)",
+        help="Serial port for the RGNode (Heltec V4 running FIREWALL_MODE firmware)",
     )
     parser.addoption(
         "--rnode-port",
@@ -75,15 +75,15 @@ def pytest_addoption(parser):
         help="Serial baud rate (default: 115200)",
     )
     parser.addoption(
-        "--rtnode-host",
+        "--rgnode-host",
         default="mynode.local",
-        help="RTNode TCP server hostname (default: mynode.local)",
+        help="RGNode TCP server hostname (default: mynode.local)",
     )
     parser.addoption(
-        "--rtnode-tcp-port",
+        "--rgnode-tcp-port",
         default=4242,
         type=int,
-        help="RTNode TCP server port (default: 4242)",
+        help="RGNode TCP server port (default: 4242)",
     )
     parser.addoption(
         "--rx-timeout",
@@ -95,8 +95,8 @@ def pytest_addoption(parser):
         "--announce-timeout",
         default=120.0,
         type=float,
-        help="Seconds to wait for an RTNode LoRa transmission to be picked up "
-             "by the RNode probe (default: 120).  RTNode announces periodically; "
+        help="Seconds to wait for an RGNode LoRa transmission to be picked up "
+             "by the RNode probe (default: 120).  RGNode announces periodically; "
              "increase if your device has a long announce interval.",
     )
     parser.addoption(
@@ -161,12 +161,12 @@ def _auto_detect_port(exclude: str | None = None) -> str | None:
 # ── fixtures ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture(scope="session")
-def rtnode_port(request) -> str:
-    port = request.config.getoption("--rtnode-port")
+def rgnode_port(request) -> str:
+    port = request.config.getoption("--rgnode-port")
     if port is None:
         port = _auto_detect_port()
     if port is None:
-        pytest.skip("No RTNode port found; pass --rtnode-port /dev/cu.XXX")
+        pytest.skip("No RGNode port found; pass --rgnode-port /dev/cu.XXX")
     return port
 
 
@@ -181,10 +181,10 @@ def baud(request) -> int:
 
 
 @pytest.fixture(scope="session")
-def rtnode_tcp_endpoint(request) -> tuple[str, int]:
+def rgnode_tcp_endpoint(request) -> tuple[str, int]:
     return (
-        request.config.getoption("--rtnode-host"),
-        request.config.getoption("--rtnode-tcp-port"),
+        request.config.getoption("--rgnode-host"),
+        request.config.getoption("--rgnode-tcp-port"),
     )
 
 
@@ -210,7 +210,7 @@ def channel_config(request) -> RadioConfig:
 
     Sourced from CLI options; defaults to the Reticulum EU868 medium-fast
     preset.  Pass --lora-freq / --lora-bw / --lora-sf / --lora-cr to
-    match the RTNode's EEPROM-provisioned channel.
+    match the RGNode's EEPROM-provisioned channel.
     """
     return RadioConfig(
         frequency=request.config.getoption("--lora-freq"),
@@ -223,11 +223,11 @@ def channel_config(request) -> RadioConfig:
 
 
 @pytest.fixture(scope="session")
-def rtnode_config(channel_config) -> RadioConfig:
+def rgnode_config(channel_config) -> RadioConfig:
     """
     Alias for channel_config.
 
-    The RTNode does not answer KISS config queries (serial_write() is a
+    The RGNode does not answer KISS config queries (serial_write() is a
     no-op in FIREWALL_MODE), so CLI-supplied values are the authoritative
     source of the device's channel configuration.
     """
@@ -235,16 +235,16 @@ def rtnode_config(channel_config) -> RadioConfig:
 
 
 @pytest.fixture(scope="session")
-def rtnode(rtnode_port, baud) -> KissSerial:
+def rgnode(rgnode_port, baud) -> KissSerial:
     """
-    Open a connection to the RTNode for the whole test session.
+    Open a connection to the RGNode for the whole test session.
 
     Resets the device via DTR/RTS at session start so the startup log
     (including ``[RGNode] LoRa: freq=... bw=... sf=... cr=... txp=...``)
     is always captured.  This makes ``test_channel_config`` reliable rather
     than dependent on the device having been rebooted externally.
     """
-    ks = KissSerial(port=rtnode_port, baud=baud)
+    ks = KissSerial(port=rgnode_port, baud=baud)
     ks.start()
     # Brief settle before toggling control lines
     time.sleep(0.5)
@@ -269,7 +269,7 @@ def rnode(rnode_port, baud, channel_config) -> "KissSerial | None":
     Open a connection to the RNode probe (if --rnode-port is provided).
 
     Configures the RNode with channel_config parameters so it is on the
-    same LoRa channel as the RTNode, enables promiscuous mode, and powers
+    same LoRa channel as the RGNode, enables promiscuous mode, and powers
     the radio on.
     """
     if rnode_port is None:

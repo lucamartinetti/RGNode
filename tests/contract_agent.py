@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""One Reticulum endpoint for the RTNode contract tests (bench_contracts.py).
+"""One Reticulum endpoint for the RGNode contract tests (bench_contracts.py).
 
 Joins the network through exactly one medium and takes JSON commands on stdin,
 one per line, answering with JSON events on stdout:
 
-    tcp     RTNode's local TCP server (LAN)
-    prnsd   a prnsd on this machine, which reaches RTNode over Bluetooth (LAN)
-    lora    an RNode on a serial port, which reaches RTNode over LoRa (LAN)
-    wan     a private backbone rnsd that RTNode's backbone slot connects to
+    tcp     RGNode's local TCP server (LAN)
+    prnsd   a prnsd on this machine, which reaches RGNode over Bluetooth (LAN)
+    lora    an RNode on a serial port, which reaches RGNode over LoRa (LAN)
+    wan     a private backbone rnsd that RGNode's backbone slot connects to
 
-It owns two destinations, rtnodebench.contract.<name> (announced on command)
-and rtnodebench.contract.<name>.silent (never announced, so the only way to
+It owns two destinations, rgnodebench.contract.<name> (announced on command)
+and rgnodebench.contract.<name>.silent (never announced, so the only way to
 find it is a path request answered by this agent). Both accept links, echo
 every packet sent over a link, and accept resources, reporting their size and
 SHA-256.
@@ -35,7 +35,7 @@ import time
 
 import RNS
 
-APP = "rtnodebench"
+APP = "rgnodebench"
 
 
 def emit(**event):

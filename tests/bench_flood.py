@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Announce a stream of fresh destinations into an RTNode's local TCP server,
+"""Announce a stream of fresh destinations into an RGNode's local TCP server,
 the way a transport rnsd on the LAN side does in issue #43
 (PERFORMANCE_STRATEGY.md, scenario B). Run by bench_load.py; needs RNS, so use
 the workspace venv:
@@ -37,7 +37,7 @@ def main():
             "[logging]\n"
             "  loglevel = 4\n"
             "[interfaces]\n"
-            "  [[RTNode local TCP]]\n"
+            "  [[RGNode local TCP]]\n"
             "    type = TCPClientInterface\n"
             "    enabled = yes\n"
             f"    target_host = {host}\n"
@@ -45,7 +45,7 @@ def main():
         )
 
     RNS.Reticulum(config_dir)
-    interface = next(i for i in RNS.Transport.interfaces if "RTNode local TCP" in str(i))
+    interface = next(i for i in RNS.Transport.interfaces if "RGNode local TCP" in str(i))
 
     kept = []  # destinations stay registered for the whole run
     interval = 1.0 / rate
@@ -60,7 +60,7 @@ def main():
             was_online = online
         if time.time() >= next_announce:
             destination = RNS.Destination(
-                RNS.Identity(), RNS.Destination.IN, RNS.Destination.SINGLE, "rtnodebench", f"d{count}"
+                RNS.Identity(), RNS.Destination.IN, RNS.Destination.SINGLE, "rgnodebench", f"d{count}"
             )
             destination.announce()
             kept.append(destination)

@@ -1193,7 +1193,7 @@ void setup() {
       // tests/bench_advert_ifac.py): IFAC and advertising on with throwaway
       // credentials. publish_ifac stays as saved unless RGNODE_BENCH_PUBLISH_IFAC.
       firewall_state.ifac_enabled = true;
-      strncpy(firewall_state.ifac_netname, "rtnode-bench", sizeof(firewall_state.ifac_netname) - 1);
+      strncpy(firewall_state.ifac_netname, "rgnode-bench", sizeof(firewall_state.ifac_netname) - 1);
       strncpy(firewall_state.ifac_passphrase, "bench-only-not-secret", sizeof(firewall_state.ifac_passphrase) - 1);
       firewall_state.advert_enabled = true;
 #ifdef RGNODE_BENCH_PUBLISH_IFAC

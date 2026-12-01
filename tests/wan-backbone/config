@@ -1,4 +1,4 @@
-# Stand-in WAN backbone for RTNode's WAN contract tests
+# Stand-in WAN backbone for RGNode's WAN contract tests
 # (tests/bench_contracts.py wan). A bench build with RGNODE_BENCH_WAN_HOST
 # points backbone 1 here, and the tests' WAN agents connect here too. It is a
 # transport node with this one TCP server and nothing else, so no test
@@ -9,7 +9,7 @@
 # mode = gateway: a transport node looks for unknown paths only on requests
 # from gateway-mode interfaces (RNS DISCOVER_PATHS_FOR), and the tests look
 # up never-announced destinations across it. ingress_control = No: floods
-# must reach RTNode, whose own filtering is what is under test.
+# must reach RGNode, whose own filtering is what is under test.
 [reticulum]
   enable_transport = Yes
   share_instance = No

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Does RTNode repeat traffic between two LoRa devices that hear each other?
+"""Does RGNode repeat traffic between two LoRa devices that hear each other?
 
 Reticulum addresses every hop but the last: a packet in transport carries the
 next hop's transport id, and only that node relays it. On the last hop the
@@ -8,15 +8,15 @@ destination is in range, so the packet goes out with no next-hop field
 one RNode:
 
 1. The RNode joins as a Reticulum endpoint (contract_agent.py) and
-   announces, so RTNode learns that destination one LoRa hop away.
+   announces, so RGNode learns that destination one LoRa hop away.
 2. The same RNode, driven raw over KISS, then sends what a neighbour next to
    it would: a data packet for that destination with no next-hop field, a
-   link request, and a packet on that link — and listens for RTNode sending
+   link request, and a packet on that link — and listens for RGNode sending
    any of them again.
 
     ../.venv/bin/python tests/bench_lora_neighbour.py --node-log <serial log>
 
-PASS: RTNode repeats none of them (the destination heard them directly).
+PASS: RGNode repeats none of them (the destination heard them directly).
 """
 import argparse
 import hashlib
@@ -43,7 +43,7 @@ def flags(packet_type, destination_type):
 
 
 def learn_destination(args):
-    """The RNode as a Reticulum endpoint: announce, so RTNode learns it."""
+    """The RNode as a Reticulum endpoint: announce, so RGNode learns it."""
     agent = subprocess.Popen([PYTHON, os.path.join(HERE, "contract_agent.py"), "--name", f"nb{int(time.time()) % 10000}",
                               "--medium", "lora", "--rnode-port", args.rnode_port, "--txpower", str(args.txpower)],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -59,7 +59,7 @@ def learn_destination(args):
         sys.exit("the LoRa agent did not start")
     agent.stdin.write(json.dumps({"cmd": "announce"}) + "\n")
     agent.stdin.flush()
-    time.sleep(args.learn_s)  # the announce's airtime, and RTNode's rebroadcast
+    time.sleep(args.learn_s)  # the announce's airtime, and RGNode's rebroadcast
     agent.stdin.write(json.dumps({"cmd": "quit"}) + "\n")
     agent.stdin.flush()
     try:
@@ -89,7 +89,7 @@ def open_rnode(args):
 
 def send_and_listen(ks, raw, listen_s):
     """Sends raw on air and returns any packet heard back whose destination
-    and payload match it (RTNode's repeat carries its own flags and hops)."""
+    and payload match it (RGNode's repeat carries its own flags and hops)."""
     since = time.time()
     ks.send_packet(raw)
     time.sleep(listen_s)
@@ -127,7 +127,7 @@ def main():
 
     started = time.time()
     destination = learn_destination(args)
-    print(f"RTNode has heard destination {destination.hex()[:8]} one LoRa hop away", flush=True)
+    print(f"RGNode has heard destination {destination.hex()[:8]} one LoRa hop away", flush=True)
 
     ks = open_rnode(args)
     failures = []
@@ -135,24 +135,24 @@ def main():
         # 1. A data packet for the neighbour, no next-hop field.
         data = bytes([flags(DATA, SINGLE), 0]) + destination + b"\x00" + os.urandom(64)
         repeats = send_and_listen(ks, data, args.listen_s)
-        print(f"1. data packet, no next hop: RTNode sent it again {len(repeats)} time(s)", flush=True)
+        print(f"1. data packet, no next hop: RGNode sent it again {len(repeats)} time(s)", flush=True)
         if repeats:
-            failures.append("RTNode repeated a data packet between direct neighbours")
+            failures.append("RGNode repeated a data packet between direct neighbours")
 
         # 2. A link request for the neighbour.
         request = bytes([flags(LINKREQUEST, SINGLE), 0]) + destination + b"\x00" + os.urandom(64)
         link_id = hashlib.sha256(bytes([request[0] & 0x0F]) + request[2:]).digest()[:16]
         repeats = send_and_listen(ks, request, args.listen_s)
-        print(f"2. link request, no next hop: RTNode sent it again {len(repeats)} time(s)", flush=True)
+        print(f"2. link request, no next hop: RGNode sent it again {len(repeats)} time(s)", flush=True)
         if repeats:
-            failures.append("RTNode repeated a link request between direct neighbours")
+            failures.append("RGNode repeated a link request between direct neighbours")
 
         # 3. A packet on that link.
         on_link = bytes([flags(DATA, LINK), 0]) + link_id + b"\x00" + os.urandom(48)
         repeats = send_and_listen(ks, on_link, args.listen_s)
-        print(f"3. packet on link {link_id.hex()[:8]}: RTNode sent it again {len(repeats)} time(s)", flush=True)
+        print(f"3. packet on link {link_id.hex()[:8]}: RGNode sent it again {len(repeats)} time(s)", flush=True)
         if repeats:
-            failures.append("RTNode repeated link traffic between direct neighbours")
+            failures.append("RGNode repeated link traffic between direct neighbours")
     finally:
         ks.stop()
 
@@ -163,7 +163,7 @@ def main():
     for failure in failures:
         print("FAIL: " + failure, flush=True)
     if not failures:
-        print("PASS: RTNode left traffic between direct LoRa neighbours alone", flush=True)
+        print("PASS: RGNode left traffic between direct LoRa neighbours alone", flush=True)
     sys.exit(1 if failures else 0)
 
 

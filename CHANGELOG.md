@@ -20,6 +20,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `RGNODE_BENCH_WAN_HOST`, …), where they were `RTNODE_*`. A build given an
   old one stops and names the new one, rather than leaving out what the
   flag turned on.
+- The bench and test names say RGNode too: the bench build's IFAC network
+  `rgnode-bench`, the LoRa suite's options (`--rgnode-port`,
+  `--rgnode-host`, `--rgnode-tcp-port`), and the app names the bench and
+  interop scripts announce (`rgnodebench`, `rgnodestamps`, `rgnode_probe`).
 - Version 2.0.0, following RTNode 1.0.54, so that versions keep rising for
   nodes that ran RTNode.
 - Unchanged, so that a node updated from RTNode keeps its settings, address

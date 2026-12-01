@@ -20,7 +20,7 @@ The control file (default tests/bench-results/ble-peer/control.json) holds
 traffic), {"mode": "off"} (disconnected) or {"mode": "relay"}; it is read
 every second. Records go to tests/bench-results/ble-peer/log.jsonl.
 
-Relay mode is for the RTNode Bluetooth interface (BleInterface.h): the peer
+Relay mode is for the RGNode Bluetooth interface (BleInterface.h): the peer
 acts as a ble-reticulum v2.2 central, as Columba does — reads the node's
 identity, subscribes to TX, writes its own 16-byte identity to RX, sends a
 0x00 keepalive every 15 s — and bridges whole Reticulum packets to and from

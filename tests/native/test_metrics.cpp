@@ -1,4 +1,4 @@
-// Host-side tests for Metrics.h: the table of what RTNode reports, and the
+// Host-side tests for Metrics.h: the table of what RGNode reports, and the
 // Sideband telemetry a reply carries it in (RETICULUM_BEHAVIOUR.md §9).
 // Run with tests/native/run.sh — no board needed.
 //

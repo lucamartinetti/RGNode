@@ -1,4 +1,4 @@
-// RTNode's transport on a host: lib/microReticulum, compiled as the V4
+// RGNode's transport on a host: lib/microReticulum, compiled as the V4
 // firmware compiles it (FIREWALL_MODE), with TCP links where a board has its
 // radio and its backbone. For checking what the node says to Python Reticulum
 // without a board (tests/host_node/stamp_interop.py; CONTRACT_TESTS.md,

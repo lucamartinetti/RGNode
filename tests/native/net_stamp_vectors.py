@@ -7,7 +7,7 @@
 `make` asks the installed Reticulum for targets, values, stamps, a path
 request and an announce; the stamps are new each time. `check` goes the
 other way: it gives Reticulum the stamps,
-the path request and the announce extension RTNode's code made, and fails
+the path request and the announce extension RGNode's code made, and fails
 unless Reticulum accepts every one at its default costs.
 """
 
@@ -62,7 +62,7 @@ def meets(chosen, cost_fp):
 
 def quiet_reticulum():
     """A Reticulum instance with no interfaces and no shared instance."""
-    configdir = tempfile.mkdtemp(prefix="rtnode-vectors-")
+    configdir = tempfile.mkdtemp(prefix="rgnode-vectors-")
     with open(os.path.join(configdir, "config"), "w") as config:
         config.write("[reticulum]\nenable_transport = no\nshare_instance = no\n\n[interfaces]\n")
     return RNS.Reticulum(configdir=configdir, loglevel=RNS.LOG_CRITICAL)
@@ -130,12 +130,12 @@ def make():
     reticulum = quiet_reticulum()
     RNS.Transport.DESTINATION_VALUE = 12.25
     identity = RNS.Identity()
-    destination = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, "rtnode", "vectors")
+    destination = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, "rgnode", "vectors")
     destination.set_link_cost(12.5)
-    packet = destination.announce(app_data=b"RTNode", send=False)
+    packet = destination.announce(app_data=b"RGNode", send=False)
     if packet is None:
         # The stamp was not ready: Reticulum queued the announce. Make it now.
-        packet = destination._announce(app_data=b"RTNode", send=False)
+        packet = destination._announce(app_data=b"RGNode", send=False)
     packet.pack()
     data = packet.data
     app_data = data[64 + 10 + 10 + 64:]
@@ -144,7 +144,7 @@ def make():
     assert destination.stamp_material() == stamp_material
     assert ext[2:16] == destination.stamp
     print("// An announce from Reticulum: destination hash, then the packet's data")
-    print("// (public key, name hash, random hash, signature, app data \"RTNode\" + extension).")
+    print("// (public key, name hash, random hash, signature, app data \"RGNode\" + extension).")
     print(c_bytes("ANNOUNCE_DESTINATION", destination.hash))
     print(c_bytes("ANNOUNCE_DATA", data))
     print("static const uint32_t ANNOUNCE_STAMP_VALUE = %d;  // made for 12.25" % value_fp(stamp_material, destination.stamp))
@@ -167,7 +167,7 @@ def check():
         if not ok:
             failures.append(what)
 
-    # A path request RTNode stamped, as Reticulum reads one off the wire.
+    # A path request RGNode stamped, as Reticulum reads one off the wire.
     request = given["path_request"]
     parsed = RNS.Transport.parse_path_request(request)
     expect(len(request) == RNS.Transport.PR_STAMPED_LENGTH and parsed is not None, "path request has the stamped length and parses")
@@ -176,9 +176,9 @@ def check():
     stamp = ext[RNS.Transport.PR_EXT_HEADERLENGTH:]
     expect(RNS.Transport.validate_pr_stamp(stamp, destination_hash, tag), "Reticulum accepts its stamp at the default cost (%s)" % RNS.Transport.PR_COST)
     value = Stamps.stamp_value(RNS.Transport.pr_stamp_material(destination_hash, tag), stamp)
-    expect(round(value * 256) == int.from_bytes(given["path_request_value"], "big"), "Reticulum gives it the value RTNode did (%s)" % value)
+    expect(round(value * 256) == int.from_bytes(given["path_request_value"], "big"), "Reticulum gives it the value RGNode did (%s)" % value)
 
-    # An announce extension RTNode made for a destination's stamp material.
+    # An announce extension RGNode made for a destination's stamp material.
     material = given["announce_material"]
     ext = given["announce_ext"]
     expect(len(ext) == RNS.Identity.EXTPAYLOADLENGTH and ext[0] == RNS.Identity.EXTPAYLOADMARKER and ext[1] == 0x00, "announce extension has the length, the marker and no flags")
@@ -186,7 +186,7 @@ def check():
     expect(Stamps.stamp_valid(stamp, RNS.Transport.DESTINATION_VALUE, material), "Reticulum accepts its stamp at the value announces are made for (%s)" % RNS.Transport.DESTINATION_VALUE)
     expect(Stamps.stamp_valid(stamp, RNS.Transport.DESTINATION_COST, material), "and at the cost announces must meet (%s)" % RNS.Transport.DESTINATION_COST)
     value = Stamps.stamp_value(material, stamp)
-    expect(round(value * 256) == int.from_bytes(given["announce_value"], "big"), "Reticulum gives it the value RTNode did (%s)" % value)
+    expect(round(value * 256) == int.from_bytes(given["announce_value"], "big"), "Reticulum gives it the value RGNode did (%s)" % value)
     anchor = ext[-1]
     link_cost = Stamps.cost_from_bytes(bytes([anchor & 0x7F, ext[-2]]))
     expect(not anchor & 0x80 and Stamps.cost_to_fp(link_cost) == int.from_bytes(given["announce_link_cost"], "big"), "the extension's link cost reads back (%s)" % link_cost)

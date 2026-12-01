@@ -4,10 +4,10 @@
     lxmf_vectors.py make > lxmf_vectors.h    fresh vectors (needs lxmf 1.3.1 or later)
     lxmf_vectors.py check < lines            check what `test_metrics --emit` printed
 
-`make` has LXMF pack the messages RTNode has to read: telemetry requests as
+`make` has LXMF pack the messages RGNode has to read: telemetry requests as
 Sideband sends them and in a few other shapes, messages that are no request,
 and content that is no message at all. `check` goes the other way: it gives
-LXMF a telemetry reply and an announce RTNode's code wrote, and fails unless
+LXMF a telemetry reply and an announce RGNode's code wrote, and fails unless
 LXMF reads them as the message and the name they are meant to be, and the
 collector (tools/rtnode_telemetry.py) reads every value in the telemetry.
 
