@@ -33,6 +33,8 @@ def main():
     parser.add_argument("--name", required=True)
     parser.add_argument("--config", required=True, help="a Reticulum config file")
     parser.add_argument("--workdir", required=True, help="this instance's Reticulum directory; its log goes there")
+    parser.add_argument("--stamp-silent", action="store_true",
+                        help="make the silent destination's announce stamp before reporting ready")
     parser.add_argument("--no-stamps", action="store_true",
                         help="put no stamps on path requests and announces, as Reticulum before 1.6")
     args = parser.parse_args()
@@ -50,6 +52,16 @@ def main():
         destination = RNS.Destination(identity, RNS.Destination.IN, RNS.Destination.SINGLE, "rtnodestamps", *aspects)
         destination.set_proof_strategy(RNS.Destination.PROVE_ALL)
         destinations[key] = destination
+
+    # A path request for a destination that was never announced is answered
+    # with an announce, whose stamp (Reticulum 1.6) is made then: seconds of
+    # proof of work, at times more than the 15 s a transport keeps the
+    # request open (Transport.PATH_REQUEST_TIMEOUT), and the answer is then
+    # not passed back. Made here instead, it is ready (and kept) when asked
+    # for, and phone-path-silent measures the path request's way through the
+    # node rather than the remote's luck.
+    if args.stamp_silent and getattr(RNS.Transport, "STAMP_DESTINATIONS", False) and hasattr(destinations["silent"], "_await_stamp"):
+        destinations["silent"]._await_stamp()
 
     time.sleep(1.5)  # the interfaces coming up
     emit(event="ready", name=args.name, version=RNS.__version__, dest=destinations["main"].hash.hex(),

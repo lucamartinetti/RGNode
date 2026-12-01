@@ -109,12 +109,14 @@ then belong on the bench list at the end.
 
 ## Found along the way
 
-- [ ] **18. `phone-path-silent` in `tests/host_node/run.sh` is flaky.** About
-  one run in two, one scenario's phone gets no path to a destination that
-  was never announced within the 30 s it waits. It happens on the base
-  branch (#7) as well (a different scenario each time), so none of this
-  branch's changes is the cause; the path request or its answer is lost
-  somewhere between the node, the server and the remote. To look into.
+- [x] **18. `phone-path-silent` in `tests/host_node/run.sh` was flaky.** About
+  one run in two, one scenario's phone got no path to a destination that
+  was never announced; on the base branch (#7) too. The node passed the
+  request on and the remote answered, but made its announce's stamp first
+  (Reticulum 1.6): proof of work that at times took longer than the 15 s a
+  transport keeps a path request open, so the answer was not passed back.
+  The remote now makes that stamp before the scenario (`stamp_agent.py
+  --stamp-silent`); 24 runs of the three scenarios it hit, all passed.
 
 ## Blocked
 
