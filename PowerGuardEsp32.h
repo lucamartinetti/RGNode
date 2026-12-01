@@ -23,7 +23,7 @@
 #define HAS_POWER_GUARD 1
 
 #include <Arduino.h>
-#include <Preferences.h>
+#include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 #include <esp_sleep.h>
 #include <esp_system.h>
 #include <driver/gpio.h>

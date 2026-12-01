@@ -342,13 +342,15 @@ static void search_finds_valid_stamps() {
     search.stop();
     check(!search.running() && !search.found() && !search.run(1000), "and can be stopped");
 
-    // Every length the last block can and cannot take.
+    // Every material length up to the longest a search takes (an announce's,
+    // with room to spare): each candidate is hashed whole, so any length up
+    // to that, over one block or two, gives a valid stamp.
     uint8_t long_material[200];
     for (size_t i = 0; i < sizeof(long_material); i++) { long_material[i] = (uint8_t)(i * 7); }
     for (size_t length = 0; length <= sizeof(long_material); length++) {
-        bool fits = (length % 64) + STAMP_LENGTH + 9 <= 64;
+        bool fits = length <= Search::MATERIAL_MAX;
         bool began = search.begin(long_material, length, cost(6), SEED_A);
-        check(began == fits, "a search begins exactly when stamp and padding fit the last block");
+        check(began == fits, "a search begins for any material up to MATERIAL_MAX");
         if (began) {
             while (!search.run(4096)) {}
             check(valid(long_material, length, search.stamp(), STAMP_LENGTH, cost(6)), "and its stamp is valid for material of that length");

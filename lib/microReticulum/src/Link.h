@@ -202,6 +202,7 @@ namespace RNS {
 		void teardown_packet(const Packet& packet);
 		void link_closed();
 		void start_watchdog();
+		void watchdog_job();
 		void __watchdog_job();
 		void send_keepalive();
 		void handle_request(const Bytes& request_id, const ResourceRequest& unpacked_request);

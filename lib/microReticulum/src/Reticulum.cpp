@@ -8,7 +8,7 @@
 #include "Log.h"
 
 //#include <TransistorNoiseSource.h>
-#include <RNG.h>
+#include "Cryptography/Backend.h"
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -51,10 +51,10 @@ pass any traffic before being instantiated.
 Reticulum::Reticulum() : _object(new Object()) {
 	MEM("Reticulum default object creating..., this: " + std::to_string((uintptr_t)this) + ", data: " + std::to_string((uintptr_t)_object.get()));
 
-	// Initialize random number generator
-	TRACE("Initializing RNG...");
-	RNG.begin("Reticulum");
-	TRACE("RNG initial random value: " + std::to_string(Cryptography::randomnum()));
+	// Start the cryptographic libraries (Cryptography/Backend.h).
+	if (!Cryptography::backend_ready()) {
+		HEAD("The cryptographic libraries could not start", LOG_CRITICAL);
+	}
 
 #ifdef ARDUINO
 	// Add a noise source to the list of sources known to RNG.
@@ -81,7 +81,7 @@ Reticulum::Reticulum() : _object(new Object()) {
 	// load time offset from file if it exists
 	try {
 		char time_offset_path[FILEPATH_MAXSIZE];
-		snprintf(time_offset_path, FILEPATH_MAXSIZE, "%s/time_offset", _storagepath);
+		OS::join_path(time_offset_path, sizeof(time_offset_path), _storagepath, "time_offset");
 		if (OS::file_exists(time_offset_path)) {
 			Bytes buf;
 			if (OS::read_file(time_offset_path, buf) == 8) {
@@ -157,8 +157,6 @@ void Reticulum::loop() {
 			              (unsigned long)((t_fs - t_ifaces) / 1000), (unsigned long)((t_end - t_fs) / 1000));
 		}
 	}
-	// Perform random number gnerator housekeeping
-	RNG.loop();
 }
 
 void Reticulum::jobs() {
@@ -238,7 +236,7 @@ void Reticulum::persist_time_offset() {
 	// write time offset to file
 	try {
 		char time_offset_path[FILEPATH_MAXSIZE];
-		snprintf(time_offset_path, FILEPATH_MAXSIZE, "%s/time_offset", _storagepath);
+		OS::join_path(time_offset_path, sizeof(time_offset_path), _storagepath, "time_offset");
 		uint64_t offset = OS::ltime();
 		DEBUGF("Writing time offset of %llu to file %s", offset, time_offset_path);
 		Bytes buf((uint8_t*)&offset, sizeof(offset));
@@ -263,7 +261,7 @@ void Reticulum::clean_caches() {
 		try {
 			if (filename.length() == (Type::Identity::HASHLENGTH//8)*2) {
 				char filepath[FILEPATH_MAXSIZE];
-				snprintf(filepath, FILEPATH_MAXSIZE, "%s/%s", _resourcepath, filename.c_str());
+				OS::join_path(filepath, sizeof(filepath), _resourcepath, filename.c_str());
 			}
 		}
 		catch (std::exception& e) {
@@ -276,7 +274,7 @@ void Reticulum::clean_caches() {
 		try {
 			if (filename.length() == (Type::Identity::HASHLENGTH/8)*2) {
 				char filepath[FILEPATH_MAXSIZE];
-				snprintf(filepath, FILEPATH_MAXSIZE, "%s/%s", _cachepath, filename.c_str());
+				OS::join_path(filepath, sizeof(filepath), _cachepath, filename.c_str());
 			}
 		}
 		catch (std::exception& e) {
@@ -298,14 +296,14 @@ void Reticulum::clear_caches() {
 
 	try {
 		char destination_table_path[FILEPATH_MAXSIZE];
-		snprintf(destination_table_path, FILEPATH_MAXSIZE, "%s/destination_table", _storagepath);
+		OS::join_path(destination_table_path, sizeof(destination_table_path), _storagepath, "destination_table");
 		OS::remove_file(destination_table_path);
 
 		OS::remove_directory(_cachepath);
 
 #ifdef ARDUINO
 		char time_offset_path[FILEPATH_MAXSIZE];
-		snprintf(time_offset_path, FILEPATH_MAXSIZE, "%s/time_offset", _storagepath);
+		OS::join_path(time_offset_path, sizeof(time_offset_path), _storagepath, "time_offset");
 		OS::remove_file(time_offset_path);
 #endif
 	}

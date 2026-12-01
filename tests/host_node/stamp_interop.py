@@ -164,11 +164,12 @@ def run_scenario(node, python, phone_python, phone_stamps, require_stamps, expec
         agents.append(server)
         if not server.wait("ready", 30):
             raise RuntimeError("the server did not start")
-        remote = Agent(python, "remote", config(False, tcp_client("far", far_port), require_stamps), work)
+        remote = Agent(python, "remote", config(False, tcp_client("far", far_port), require_stamps), work,
+                       extra=("--stamp-silent",))
         agents.append(remote)
         phone = Agent(phone_python, "phone", config(False, tcp_server("lan", lan_port)), work, () if phone_stamps else ("--no-stamps",))
         agents.append(phone)
-        remote_ready = remote.wait("ready", 30)
+        remote_ready = remote.wait("ready", 240)   # it makes its silent destination's stamp first
         phone_ready = phone.wait("ready", 30)
         if not remote_ready or not phone_ready:
             raise RuntimeError("the remote or the phone did not start")

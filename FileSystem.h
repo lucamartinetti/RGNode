@@ -9,6 +9,37 @@
 
 #include <Stream.h>
 
+#include "Boards.h"
+
+#if MCU_VARIANT == MCU_ESP32 && !defined(USE_FLASHFS)
+// The ESP32 builds: LittleFS through ESP-IDF's VFS and POSIX calls
+// (PosixFileSystem.h, FileSystemEsp32.cpp), not Arduino's LittleFS and FS.
+#define RTNODE_POSIX_FS 1
+#include "PosixFileSystem.h"
+
+class FileSystem : public PosixFileSystem {
+
+public:
+	FileSystem() : PosixFileSystem("") {}
+
+	bool init();
+	bool format();
+	bool reformat();
+
+public:
+	// As PosixFileSystem, timed for ResourceMonitor's flash-operation log.
+	size_t write_file(const char* file_path, const RNS::Bytes& data) override;
+	bool remove_file(const char* file_path) override;
+	bool rename_file(const char* from_file_path, const char* to_file_path) override;
+	bool create_directory(const char* directory_path) override;
+	bool remove_directory(const char* directory_path) override;
+	size_t storage_size() override;
+	size_t storage_available() override;
+
+};
+
+#else
+
 class FileSystem : public RNS::FileSystemImpl {
 
 public:
@@ -37,5 +68,7 @@ public:
 	virtual size_t storage_available();
 
 };
+
+#endif
 
 #endif

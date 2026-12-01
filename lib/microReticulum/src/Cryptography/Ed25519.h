@@ -1,20 +1,14 @@
-// microReticulum, by Chad Attermann, Apache-2.0 (lib/microReticulum/LICENSE).
-// Changed for RTNode (https://github.com/jrl290/RTNode-HeltecV4); the changes
-// are in RTNode's git history.
-
 #pragma once
 
-#include "Bytes.h"
-
-#include <Ed25519.h>
+#include "../Bytes.h"
+#include "Backend.h"
+#include "Random.h"
 
 #include <memory>
+#include <stdexcept>
 
-/*
-
-Note that the library currently in use for Ed25519 does not support generating keys from a seed.
-
-*/
+// Ed25519 (RFC 8032) through libsodium (Backend.h). The private key is the
+// 32-byte seed, as Reticulum stores it; libsodium expands it.
 
 namespace RNS { namespace Cryptography {
 
@@ -30,7 +24,6 @@ namespace RNS { namespace Cryptography {
 		~Ed25519PublicKey() {}
 
 	public:
-		// creates a new instance with specified seed
 		static inline Ptr from_public_bytes(const Bytes& publicKey) {
 			return Ptr(new Ed25519PublicKey(publicKey));
 		}
@@ -40,10 +33,11 @@ namespace RNS { namespace Cryptography {
 		}
 
 		inline bool verify(const Bytes& signature, const Bytes& message) {
-			if (signature.size() != 64 || _publicKey.size() != 32) {
+			if (signature.size() != crypto_sign_BYTES || _publicKey.size() != crypto_sign_PUBLICKEYBYTES) {
 				return false;
 			}
-			return Ed25519::verify(signature.data(), _publicKey.data(), message.data(), message.size());
+			require_backend();
+			return crypto_sign_verify_detached(signature.data(), nonnull(message.data()), message.size(), _publicKey.data()) == 0;
 		}
 
 	private:
@@ -58,28 +52,27 @@ namespace RNS { namespace Cryptography {
 
 	public:
 		Ed25519PrivateKey(const Bytes& privateKey) {
+			require_backend();
 			if (privateKey) {
-				// use specified private key
+				if (privateKey.size() != crypto_sign_SEEDBYTES) {
+					throw std::invalid_argument("Ed25519 private key must be 32 bytes");
+				}
 				_privateKey = privateKey;
 			}
 			else {
-				// create random private key
-				Ed25519::generatePrivateKey(_privateKey.writable(32));
+				_privateKey = random(crypto_sign_SEEDBYTES);
 			}
-			// derive public key from private key
-			Ed25519::derivePublicKey(_publicKey.writable(32), _privateKey.data());
+			if (crypto_sign_seed_keypair(_publicKey.writable(crypto_sign_PUBLICKEYBYTES), _expanded.writable(crypto_sign_SECRETKEYBYTES), _privateKey.data()) != 0) {
+				throw std::runtime_error("Ed25519 key could not be made");
+			}
 		}
 		~Ed25519PrivateKey() {}
 
 	public:
-		// creates a new instance with a random seed
 		static inline Ptr generate() {
-			// CBA TODO determine why below is confused with (implicit) copy constructor
-			//return Ptr(new Ed25519PrivateKey({Bytes::NONE}));
 			return Ptr(new Ed25519PrivateKey(Bytes::NONE));
 		}
 
-		// creates a new instance with specified seed
 		static inline Ptr from_private_bytes(const Bytes& privateKey) {
 			return Ptr(new Ed25519PrivateKey(privateKey));
 		}
@@ -88,20 +81,22 @@ namespace RNS { namespace Cryptography {
 			return _privateKey;
 		}
 
-		// creates a new instance of public key for this private key
 		inline Ed25519PublicKey::Ptr public_key() {
 			return Ed25519PublicKey::from_public_bytes(_publicKey);
 		}
 
 		inline const Bytes sign(const Bytes& message) {
 			Bytes signature;
-			Ed25519::sign(signature.writable(64), _privateKey.data(), _publicKey.data(), message.data(), message.size());
+			if (crypto_sign_detached(signature.writable(crypto_sign_BYTES), nullptr, nonnull(message.data()), message.size(), _expanded.data()) != 0) {
+				throw std::runtime_error("Ed25519 signing failed");
+			}
 			return signature;
 		}
 
 	private:
-		Bytes _privateKey;
+		Bytes _privateKey;   // the seed
 		Bytes _publicKey;
+		Bytes _expanded;     // seed and public key, as libsodium signs with
 
 	};
 

@@ -15,7 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <SHA256.h>
+#include "Cryptography/Hashes.h"
 
 namespace RNS { namespace NetStamp {
 
@@ -59,10 +59,10 @@ namespace Sha256 {
 
 // SHA-256 of first followed by second, into hash (32 bytes).
 inline void of(const uint8_t* first, size_t first_length, const uint8_t* second, size_t second_length, uint8_t* hash) {
-	SHA256 sha;
+	RNS::Cryptography::Sha256 sha;
 	sha.update(first, first_length);
 	sha.update(second, second_length);
-	sha.finalize(hash, SHA256::HASH_SIZE);
+	sha.finalize(hash, RNS::Cryptography::Sha256::HASH_SIZE);
 }
 
 }  // namespace Sha256
@@ -227,24 +227,26 @@ inline uint32_t value_of(const uint8_t* material, size_t material_length, const 
 // ─── Search ─────────────────────────────────────────────────────────────────
 
 // Looks for a stamp a few candidates at a time, so a caller with other work
-// can come back to it. The material is hashed once; every candidate then
-// continues from a copy of that state and costs one more block.
+// can come back to it. Each candidate (the material, then the stamp) is
+// hashed in one call: on a V4 that is faster than continuing from a copy of
+// the material's state, by about half for a path request's one block and
+// about even for an announce's two (tests/bench_sha).
 class Search {
 public:
+	// The longest material: an announce's (destination, public key, name hash).
+	static const size_t MATERIAL_MAX = 96;
+
 	// Starts looking for a stamp over material at cost, from seed
-	// (STAMP_LENGTH random bytes). False when the stamp and the padding do
-	// not fit the material's last block (a length that leaves more than 41
-	// bytes over): no stamp Reticulum uses does that, and it keeps every
-	// candidate to one block.
+	// (STAMP_LENGTH random bytes). False when the material is longer than
+	// any Reticulum stamps.
 	bool begin(const uint8_t* material, size_t length, Cost cost, const uint8_t* seed) {
 		_running = false;
 		_found = false;
 		_tried = 0;
-		size_t over = length % 64;
-		if (over + STAMP_LENGTH + 9 > 64) { return false; }
-		_prefix.reset();
-		_prefix.update(material, length);
-		memcpy(_stamp, seed, STAMP_LENGTH);
+		if (length > MATERIAL_MAX) { return false; }
+		memcpy(_input, material, length);
+		_material_length = length;
+		memcpy(_input + length, seed, STAMP_LENGTH);
 		target_for(cost, _target);
 		_running = true;
 		return true;
@@ -254,13 +256,12 @@ public:
 	bool run(uint32_t candidates) {
 		if (_found) { return true; }
 		if (!_running) { return false; }
+		uint8_t* stamp = _input + _material_length;
 		while (candidates-- > 0) {
 			// Count up through the stamp's first 8 bytes.
-			for (int i = 0; i < 8 && ++_stamp[i] == 0; i++) {}
-			SHA256 sha(_prefix);
-			sha.update(_stamp, STAMP_LENGTH);
-			uint8_t digest[SHA256::HASH_SIZE];
-			sha.finalize(digest, sizeof(digest));
+			for (int i = 0; i < 8 && ++stamp[i] == 0; i++) {}
+			uint8_t digest[32];
+			RNS::Cryptography::sha256_into(_input, _material_length + STAMP_LENGTH, digest);
 			uint32_t words[8];
 			words_from(digest, words);
 			_tried++;
@@ -278,12 +279,12 @@ public:
 	bool found() const { return _found; }
 	uint64_t tried() const { return _tried; }
 	// The stamp found (STAMP_LENGTH bytes); meaningful once found().
-	const uint8_t* stamp() const { return _stamp; }
+	const uint8_t* stamp() const { return _input + _material_length; }
 
 private:
-	SHA256   _prefix;      // SHA-256 after the material
+	uint8_t  _input[MATERIAL_MAX + STAMP_LENGTH];   // the material, then the stamp
+	size_t   _material_length = 0;
 	uint32_t _target[8];
-	uint8_t  _stamp[STAMP_LENGTH];
 	bool     _running = false;
 	bool     _found = false;
 	uint64_t _tried = 0;

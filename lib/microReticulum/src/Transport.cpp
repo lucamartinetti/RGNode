@@ -102,6 +102,7 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 /*static*/ std::vector<Transport::CachedAnnounce> Transport::_announce_cache;
 /*static*/ std::vector<std::pair<Bytes, Transport::ReverseEntry>> Transport::_reverse_table;
 /*static*/ std::map<Bytes, Transport::LinkEntry> Transport::_link_table;
+/*static*/ std::map<Bytes, Transport::AnnounceHistory> Transport::_announce_history;
 /*static*/ std::map<Bytes, Transport::AnnounceEntry> Transport::_held_announces;
 /*static*/ std::set<HAnnounceHandler> Transport::_announce_handlers;
 /*static*/ std::map<Bytes, Transport::TunnelEntry> Transport::_tunnels;
@@ -354,7 +355,7 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 
 	if (!_identity) {
 		char transport_identity_path[Type::Reticulum::FILEPATH_MAXSIZE];
-		snprintf(transport_identity_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/transport_identity", Reticulum::_storagepath);
+		OS::join_path(transport_identity_path, sizeof(transport_identity_path), Reticulum::_storagepath, "transport_identity");
 		DEBUG("Checking for transport identity...");
 		try {
 			if (OS::file_exists(transport_identity_path)) {
@@ -422,6 +423,9 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 		clean_cache_files();
 
 		read_tunnel_table();
+
+		// The identities of known destinations, saved with the paths.
+		Identity::load_known_destinations();
 
 		// Create transport-specific destination for probe requests
 		if (Reticulum::probe_destination_enabled()) {
@@ -507,6 +511,9 @@ static uint32_t ingress_dropped = 0;
 	size_t _jobs_heap_entry = OS::heap_available();
 
 	std::vector<Packet> outgoing;
+	// Links whose watchdog runs once the jobs are done: it may send (a
+	// keepalive, a LINKCLOSE), and outbound() waits for the jobs to finish.
+	std::vector<Link> watched_links;
 	std::set<Bytes> path_requests;
 	int count;
 	_jobs_running = true;
@@ -523,6 +530,7 @@ static uint32_t ingress_dropped = 0;
 			if (OS::time() > (_links_last_checked + _links_check_interval)) {
 				std::set<Link> pending_links(_pending_links);
 				for (auto& link : pending_links) {
+					watched_links.push_back(link);
 					if (link.status() == Type::Link::CLOSED) {
 						// If we are not a Transport Instance, finding a pending link
 						// that was never activated will trigger removal of the path
@@ -564,6 +572,7 @@ static uint32_t ingress_dropped = 0;
 				}
 				std::set<Link> active_links(_active_links);
 				for (auto& link : active_links) {
+					watched_links.push_back(link);
 					if (link.status() == Type::Link::CLOSED) {
 						_active_links.erase(link);
 					}
@@ -984,6 +993,17 @@ static uint32_t ingress_dropped = 0;
 	// 		VERBOSEF("[HEAP-TEL] jobs: %d bytes (heap=%u)", _jobs_delta, (uint32_t)_jobs_heap_exit);
 	// 	}
 	// }
+
+	// The links' watchdogs (Link::watchdog_job); one closed now leaves the
+	// tables at the next pass.
+	for (auto& link : watched_links) {
+		try {
+			link.watchdog_job();
+		}
+		catch (std::exception& e) {
+			ERRORF("Link watchdog failed: %s", e.what());
+		}
+	}
 
 	// CBA send announce retransmission packets
 	for (auto& packet : outgoing) {
@@ -2519,8 +2539,23 @@ static uint32_t ingress_dropped = 0;
 					// All valid announces coexist; select_path() picks best at forwarding time.
 					Bytes random_blob = packet.data().mid(Type::Identity::KEYSIZE/8 + Type::Identity::NAME_HASH_LENGTH/8, Type::Identity::RANDOM_HASH_LENGTH/8);
 
-					// Step 1: Anti-replay via global blob set
+					// Step 1: Anti-replay via global blob set (the last
+					// announces heard, for any destination).
+					// Step 2: Reticulum's own check, per destination: a blob
+					// heard before for it is a replay, and an announce with
+					// more hops than the path it would join must be newer
+					// than the newest heard (Transport.inbound, "Make sure we
+					// haven't heard the random blob before, so announces
+					// can't be replayed to forge paths"). The global set
+					// holds 16 blobs for all destinations, so on a busy
+					// network an announce recorded minutes earlier passed it,
+					// and its replay refreshed an old path as the newest.
+					// As in Reticulum, a blob is remembered only for an
+					// announce that is taken.
 					if (std::find(_global_blobs.begin(), _global_blobs.end(), random_blob) != _global_blobs.end()) {
+						should_add = false;
+					} else if (!announce_is_fresh(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops())) {
+						DEBUG("Announce for " + packet.destination_hash().toHex() + " heard before, or older than one heard, with more hops: ignored");
 						should_add = false;
 					} else {
 						should_add = true;
@@ -3334,7 +3369,7 @@ Deregisters an announce handler.
 			packet.sent_at(cached.sent_at);
 			packet.unpack();
 			char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, packet_hash.toHex().c_str());
+			OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, packet_hash.toHex().c_str());
 			cached.on_flash = (Persistence::serialize(packet, packet_cache_path) > 0);
 		}
 		catch (std::exception& e) {
@@ -3361,7 +3396,7 @@ Deregisters an announce handler.
 	try {
 
 		char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-		snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, packet_hash.toHex().c_str());
+		OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, packet_hash.toHex().c_str());
 		Packet packet({Type::NONE});
 		if (Persistence::deserialize(packet, packet_cache_path) > 0) {
 			packet.unpack();
@@ -3384,7 +3419,7 @@ Deregisters an announce handler.
 		_announce_cache.end());
 	try {
 		char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-		snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, packet_hash.toHex().c_str());
+		OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, packet_hash.toHex().c_str());
 		double start_time = OS::time();
 		bool success = RNS::Utilities::OS::remove_file(packet_cache_path);
 		double diff_time = OS::time() - start_time;
@@ -4048,7 +4083,23 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 	PathRequestStampJob& job = _path_request_stamp_jobs[0];
 	bool done = false;
 
-	if (OS::time() > job.queued + Type::Transport::PATH_REQUEST_TIMEOUT) {
+	// A path learnt since the request was queued has answered it (a waiting
+	// request is answered from the announce): sending it now would spend
+	// airtime on a question already answered.
+	bool answered = false;
+	auto paths = _destination_table.find(job.destination_hash);
+	if (paths != _destination_table.end()) {
+		const double now = OS::time();
+		for (const auto& entry : paths->second) {
+			if (!entry.is_expired(now) && entry.timestamp >= job.queued) { answered = true; break; }
+		}
+	}
+
+	if (answered) {
+		NOTICE("PATH-REQ-STAMP - " + job.destination_hash.toHex().substr(0,8) + " answered while waiting for its stamp, not sent");
+		done = true;
+	}
+	else if (OS::time() > job.queued + Type::Transport::PATH_REQUEST_TIMEOUT) {
 		// Whoever asked has stopped waiting.
 		NOTICE("PATH-REQ-STAMP - gave up on " + job.destination_hash.toHex().substr(0,8) + " after " + std::to_string((unsigned long)_path_request_stamp_search.tried()) + " tries");
 		done = true;
@@ -4310,7 +4361,7 @@ static double cap_busy_for(const Interface& interface, size_t bytes) {
 	DEBUG("Transport::read_path_table");
 #if defined(RNS_USE_FS) && defined(RNS_PERSIST_PATHS)
 	char destination_table_path[Type::Reticulum::FILEPATH_MAXSIZE];
-	snprintf(destination_table_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/destination_table", Reticulum::_storagepath);
+	OS::join_path(destination_table_path, sizeof(destination_table_path), Reticulum::_storagepath, "destination_table");
 	if (!_owner.is_connected_to_shared_instance() && OS::file_exists(destination_table_path)) {
 		try {
 #if CUSTOM
@@ -4503,7 +4554,7 @@ TRACE("Transport::write_path_table: buffer addr: " + std::to_string((long)buffer
 		}
 		if (Persistence::_buffer.size() > 0) {
 			char destination_table_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(destination_table_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/destination_table", Reticulum::_storagepath);
+			OS::join_path(destination_table_path, sizeof(destination_table_path), Reticulum::_storagepath, "destination_table");
 #ifndef NDEBUG
 			// CBA DEBUG Dump path table
 TRACE("Transport::write_path_table: buffer addr: " + std::to_string((long)Persistence::_buffer.data()));
@@ -4544,7 +4595,7 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 		else {
 			TRACE("Transport::write_path_table: change detected, writing...");
 			char destination_table_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(destination_table_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/destination_table", Reticulum::_storagepath);
+			OS::join_path(destination_table_path, sizeof(destination_table_path), Reticulum::_storagepath, "destination_table");
 			if (Persistence::serialize(persist_table, destination_table_path, _destination_table_crc) > 0) {
 				TRACEF("Transport::write_path_table: wrote %d entries, %d bytes", persist_table.size(), Persistence::_buffer.size());
 				success = true;
@@ -4627,7 +4678,7 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 		if (!found) {
 			TRACE("Transport::clean_caches: No matching path found, removing cached packet " + file);
 			char packet_cache_path[Type::Reticulum::FILEPATH_MAXSIZE];
-			snprintf(packet_cache_path, Type::Reticulum::FILEPATH_MAXSIZE, "%s/%s", Reticulum::_cachepath, file.c_str());
+			OS::join_path(packet_cache_path, sizeof(packet_cache_path), Reticulum::_cachepath, file.c_str());
 			OS::remove_file(packet_cache_path);
 		}
 	}
@@ -4637,18 +4688,26 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 /*static*/ void Transport::clear_caches_in_memory() {
 	TRACE("Transport::clear_caches_in_memory()");
 
-	// Clear the packet hashlist (duplicate detection, ~100 × 40 bytes = ~4KB)
-	if (!_packet_hashlist.empty()) {
-		size_t before = _packet_hashlist.size();
-		_packet_hashlist.clear();
-		DEBUGF("Transport::clear_caches_in_memory: cleared %d packet hashlist entries", before);
+	// The packet hashlist (the duplicate filter, ~4 KB) and the anti-replay
+	// blobs (~1 KB) stay: clearing them freed little and let replays in.
+	// What can grow large goes instead: the older half of the reverse table
+	// (an entry per packet passed on, up to RNS_REVERSE_TABLE_MAX; a proof
+	// that late rarely comes) and the link requests still waiting for their
+	// proof (established links stay).
+	if (!_reverse_table.empty()) {
+		const size_t before = _reverse_table.size();
+		_reverse_table.erase(_reverse_table.begin(), _reverse_table.begin() + before / 2 + (before % 2));
+		DEBUGF("Transport::clear_caches_in_memory: released %d of %d reverse table entries", (int)(before - _reverse_table.size()), (int)before);
 	}
-
-	// Clear global anti-replay blobs (capped at 8 × ~80 bytes = ~640 bytes)
-	if (!_global_blobs.empty()) {
-		size_t before = _global_blobs.size();
-		_global_blobs.clear();
-		DEBUGF("Transport::clear_caches_in_memory: cleared %d global blobs", before);
+	{
+		size_t released = 0;
+		for (auto it = _link_table.begin(); it != _link_table.end(); ) {
+			if (!it->second._validated) { it = _link_table.erase(it); ++released; }
+			else { ++it; }
+		}
+		if (released) {
+			DEBUGF("Transport::clear_caches_in_memory: released %d link requests waiting for a proof", (int)released);
+		}
 	}
 
 	// Clear announce rate table
@@ -4689,7 +4748,7 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	// _reverse_table
 	// _announce_table
 	// _held_announces
-	HEADF(LOG_VERBOSE, "heap: %u/%u (%u%%) [%+d] flash: %u/%u (%u%%) [%+d] paths: %u dsts: %u revr: %u annc: %u held: %u", mem_used, OS::heap_size(), (int)((double)mem_used / (double)OS::heap_size() * 100.0), mem_used - _last_memory, flash_used, OS::storage_size(), (int)((double)flash_used / (double)OS::storage_size() * 100.0), flash_used - _last_flash, _destination_table.size(), _destinations.size(), _reverse_table.size(), _announce_table.size(), _held_announces.size());
+	HEADF(LOG_VERBOSE, "heap: %u/%u (%u%%) [%+d] flash: %u/%u (%u%%) [%+d] paths: %u dsts: %u revr: %u annc: %u held: %u", mem_used, OS::heap_size(), (int)(OS::heap_size() ? (double)mem_used / (double)OS::heap_size() * 100.0 : 0.0), mem_used - _last_memory, flash_used, OS::storage_size(), (int)(OS::storage_size() ? (double)flash_used / (double)OS::storage_size() * 100.0 : 0.0), flash_used - _last_flash, _destination_table.size(), _destinations.size(), _reverse_table.size(), _announce_table.size(), _held_announces.size());
 
 	// _path_requests
 	// _discovery_path_requests
@@ -4825,8 +4884,64 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 			DEBUG("Removed " + std::to_string(count) + " path(s) from path table");
 		}
 	}
+
+	// The announce histories of destinations with no path left go too.
+	for (auto it = _announce_history.begin(); it != _announce_history.end(); ) {
+		auto paths = _destination_table.find(it->first);
+		if (paths == _destination_table.end() || paths->second.empty()) { it = _announce_history.erase(it); }
+		else { ++it; }
+	}
 }
 	
+bool Transport::AnnounceHistory::has(const Bytes& blob) const {
+	if (blob.size() != 10) return false;
+	for (uint8_t i = 0; i < count; i++) {
+		if (memcmp(blobs[i], blob.data(), 10) == 0) return true;
+	}
+	return false;
+}
+
+void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted) {
+	if (blob.size() == 10) {
+		memcpy(blobs[next], blob.data(), 10);
+		next = (uint8_t)((next + 1) % ANNOUNCE_HISTORY_BLOBS);
+		if (count < ANNOUNCE_HISTORY_BLOBS) count++;
+	}
+	if (emitted > newest_emitted) newest_emitted = emitted;
+}
+
+// Whether an announce may join its destination's paths, as Reticulum decides
+// (Transport.inbound): never one whose random blob was heard for it before;
+// with no more hops than its best live path, any other; with more, only one
+// emitted after the newest heard. The history goes with the destination's
+// last path, as Reticulum's goes with its path entry. Records the announce
+// when it may join.
+/*static*/ bool Transport::announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops) {
+	const double now = OS::time();
+	auto paths = _destination_table.find(destination_hash);
+	bool has_live_path = false;
+	uint8_t best_hops = 0xFF;
+	if (paths != _destination_table.end()) {
+		for (const auto& entry : paths->second) {
+			if (entry.is_expired(now)) continue;
+			has_live_path = true;
+			if (entry.hops < best_hops) best_hops = entry.hops;
+		}
+	}
+	if (paths == _destination_table.end() || paths->second.empty()) {
+		_announce_history.erase(destination_hash);
+	}
+	AnnounceHistory& history = _announce_history[destination_hash];
+	if (history.has(random_blob)) {
+		return false;
+	}
+	if (has_live_path && hops > best_hops && emitted <= history.newest_emitted) {
+		return false;
+	}
+	history.add(random_blob, emitted);
+	return true;
+}
+
 // The reverse table holds an entry per packet passed on until its proof comes
 // back or 30 minutes pass. It had no cap, so a peer sending unique packets to
 // a reachable destination grew it at line rate. At the cap the oldest entry

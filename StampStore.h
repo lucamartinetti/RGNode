@@ -20,7 +20,7 @@
 #include <stdio.h>
 
 #if defined(ESP32)
-    #include <Preferences.h>
+    #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 
 static const char* STAMP_STORE_NVS_NS = "rtnode";
 

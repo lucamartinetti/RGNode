@@ -56,6 +56,15 @@ inline int report(const char* name) {
 
 inline RNS::Bytes hex(const char* h) { RNS::Bytes b; b.assignHex(h); return b; }
 
+// A copy of b with the byte at `at` set to value. (Not b.writable(): on a
+// Bytes that shares its buffer it hands back a fresh, zeroed one.)
+inline RNS::Bytes with_byte(const RNS::Bytes& b, size_t at, uint8_t value) {
+    std::vector<uint8_t> v(b.data(), b.data() + b.size());
+    v.at(at) = value;
+    return RNS::Bytes(v.data(), v.size());
+}
+inline RNS::Bytes flipped(const RNS::Bytes& b, size_t at) { return with_byte(b, at, b.data()[at] ^ 0x01); }
+
 // Logs off unless HOST_LOG is set (then everything, down to TRACE).
 inline const bool quiet_logs = [] {
     RNS::loglevel(std::getenv("HOST_LOG") ? RNS::LOG_TRACE : RNS::LOG_CRITICAL);
@@ -69,6 +78,9 @@ class MemFileSystem;
 class MemFileStream : public RNS::FileStreamImpl {
 public:
     MemFileStream(MemFileSystem& fs, std::string path, RNS::FileStream::MODE mode);
+    // As the board's FileStream (FileStream.h): closed, and so written, when
+    // dropped. Persistence::serialize() relies on it.
+    ~MemFileStream() override { if (!_closed) close(); }
 protected:
     const char* name() override { return _path.c_str(); }
     size_t size() override { return _data.size(); }
@@ -85,6 +97,7 @@ private:
     RNS::FileStream::MODE _mode;
     std::vector<uint8_t> _data;
     size_t _pos = 0;
+    bool _closed = false;
 };
 
 class MemFileSystem : public RNS::FileSystemImpl {
@@ -141,6 +154,8 @@ inline MemFileStream::MemFileStream(MemFileSystem& fs, std::string path, RNS::Fi
 }
 
 inline void MemFileStream::close() {
+    if (_closed) return;
+    _closed = true;
     if (_mode != RNS::FileStream::MODE_READ) {
         _fs.files[_path] = _data;
         ++_fs.writes;

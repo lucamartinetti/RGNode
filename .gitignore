@@ -51,3 +51,7 @@ tests/bench-results/
 # Host test dependencies (tests/host/deps.sh)
 tests/host/.deps/
 tests/host/.build/
+# Fuzz targets (tests/fuzz/run.sh)
+tests/fuzz/.build/
+tests/fuzz/.corpus/
+tests/fuzz/.crash/

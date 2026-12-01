@@ -9,6 +9,7 @@
 #include "Packet.h"
 #include "Log.h"
 #include "Utilities/OS.h"
+#include "Utilities/Crc.h"
 #include "Cryptography/Ed25519.h"
 #include "Cryptography/X25519.h"
 #include "Cryptography/HKDF.h"
@@ -16,6 +17,7 @@
 #include "Cryptography/Random.h"
 
 #include <algorithm>
+#include <vector>
 #include <string.h>
 
 using namespace RNS;
@@ -257,103 +259,190 @@ Recall last heard app_data for a destination hash.
 	}
 }
 
-/*static*/ bool Identity::save_known_destinations() {
-	// TODO: Improve the storage method so we don't have to
-	// deserialize and serialize the entire table on every
-	// save, but the only changes. It might be possible to
-	// simply overwrite on exit now that every local client
-	// disconnect triggers a data persist.
+// Known destinations on flash: the identities the node learnt from
+// announces, without which it cannot check a link proof it relays or a
+// signed message it receives, until the destination announces again.
+//
+// The file is this fork's own (Python Reticulum keeps a msgpack dict), little
+// endian: "RKD1", a u16 count, then per entry the 16-byte destination hash,
+// the timestamp (an IEEE 754 double), a u8-length packet hash, a u8-length
+// public key, a u16-length app data; then a CRC-32 of all of it. Written to a
+// temporary file and renamed over the old one, so a power cut while saving
+// leaves the previous file whole.
+namespace {
+	const char KNOWN_MAGIC[4] = {'R', 'K', 'D', '1'};
+	const size_t KNOWN_LOAD_MAX = 1024;
+	const size_t KNOWN_APP_DATA_MAX = 1024;
 
+	struct KnownWriter {
+		RNS::FileStream& stream;
+		uint32_t crc = 0;
+		bool ok = true;
+		void put(const uint8_t* data, size_t length) {
+			if (length == 0) return;
+			crc = RNS::Utilities::Crc::crc32(crc, data, length);
+			if (stream.write(data, length) != length) ok = false;
+		}
+		void u8(uint8_t v) { put(&v, 1); }
+		void u16(uint16_t v) { uint8_t b[2] = {(uint8_t)v, (uint8_t)(v >> 8)}; put(b, 2); }
+		void bytes(const RNS::Bytes& b) { put(b.data(), b.size()); }
+	};
+
+	struct KnownReader {
+		RNS::FileStream& stream;
+		uint32_t crc = 0;
+		bool ok = true;
+		bool get(uint8_t* out, size_t length) {
+			for (size_t i = 0; i < length && ok; i++) {
+				const int c = stream.read();
+				if (c < 0) { ok = false; break; }
+				out[i] = (uint8_t)c;
+			}
+			if (ok && length) crc = RNS::Utilities::Crc::crc32(crc, out, length);
+			return ok;
+		}
+		uint8_t u8() { uint8_t v = 0; get(&v, 1); return v; }
+		uint16_t u16() { uint8_t b[2] = {0, 0}; get(b, 2); return (uint16_t)(b[0] | (b[1] << 8)); }
+		RNS::Bytes bytes(size_t length) {
+			RNS::Bytes out;
+			if (length == 0 || !ok) return out;
+			uint8_t* buffer = out.writable(length);
+			if (!get(buffer, length)) return RNS::Bytes();
+			return out;
+		}
+	};
+
+	void known_paths(char* file, char* temporary, size_t size) {
+		snprintf(file, size, "%s/known_destinations", RNS::Reticulum::_storagepath);
+		snprintf(temporary, size, "%s/known_destinations.new", RNS::Reticulum::_storagepath);
+	}
+
+	// A template, so it needs no name for Identity's private entry type.
+	template <typename Entry>
+	bool known_entry_fits(const RNS::Bytes& hash, const Entry& entry) {
+		return hash.size() == RNS::Type::Reticulum::DESTINATION_LENGTH
+			&& entry._public_key.size() == RNS::Type::Identity::KEYSIZE / 8
+			&& entry._packet_hash.size() <= 255
+			&& entry._app_data.size() <= KNOWN_APP_DATA_MAX;
+	}
+}
+
+/*static*/ bool Identity::save_known_destinations() {
+	if (_saving_known_destinations) return false;
+	_saving_known_destinations = true;
 	bool success = false;
 	try {
-		if (_saving_known_destinations) {
-			double wait_interval = 0.2;
-			double wait_timeout = 5;
-			double wait_start = OS::time();
-			while (_saving_known_destinations) {
-				OS::sleep(wait_interval);
-				if (OS::time() > (wait_start + wait_timeout)) {
-					ERROR("Could not save known destinations to storage, waiting for previous save operation timed out.");
-					return false;
-				}
-			}
+		const double save_start = OS::time();
+		char file[Type::Reticulum::FILEPATH_MAXSIZE + 32];
+		char temporary[Type::Reticulum::FILEPATH_MAXSIZE + 32];
+		known_paths(file, temporary, sizeof(file));
+
+		uint16_t count = 0;
+		for (auto& [hash, entry] : _known_destinations) {
+			if (known_entry_fits(hash, entry) && count < 0xFFFF) count++;
 		}
 
-		_saving_known_destinations = true;
-		double save_start = OS::time();
-
-		std::map<Bytes, IdentityEntry> storage_known_destinations;
-// TODO
-/*
-		if os.path.isfile(RNS.Reticulum.storagepath+"/known_destinations"):
-			try:
-				file = open(RNS.Reticulum.storagepath+"/known_destinations","rb")
-				storage_known_destinations = umsgpack.load(file)
-				file.close()
-			except:
-				pass
-*/
-
-		for (auto& [destination_hash, identity_entry] : storage_known_destinations) {
-			if (_known_destinations.find(destination_hash) == _known_destinations.end()) {
-				//_known_destinations[destination_hash] = storage_known_destinations[destination_hash];
-				//_known_destinations[destination_hash] = identity_entry;
-				// CBA ACCUMULATES
-				_known_destinations.insert({destination_hash, identity_entry});
-			}
-		}
-
-// TODO
-/*
-		DEBUG("Saving " + std::to_string(_known_destinations.size()) + " known destinations to storage...");
-		file = open(RNS.Reticulum.storagepath+"/known_destinations","wb")
-		umsgpack.dump(Identity.known_destinations, file)
-		file.close()
-*/
-
-		std::string time_str;
-		double save_time = OS::time() - save_start;
-		if (save_time < 1) {
-			time_str = std::to_string((int)(save_time*1000)) + " ms";
+		FileStream stream = OS::open_file(temporary, FileStream::MODE_WRITE);
+		if (!stream) {
+			ERROR("Could not open the known destinations file for writing");
 		}
 		else {
-			time_str = std::to_string(OS::round(save_time, 1)) + " s";
+			KnownWriter w{stream};
+			w.put((const uint8_t*)KNOWN_MAGIC, sizeof(KNOWN_MAGIC));
+			w.u16(count);
+			uint16_t written = 0;
+			for (auto& [hash, entry] : _known_destinations) {
+				if (written == count) break;
+				if (!known_entry_fits(hash, entry)) continue;
+				w.bytes(hash);
+				uint8_t timestamp[8];
+				memcpy(timestamp, &entry._timestamp, sizeof(timestamp));
+				w.put(timestamp, sizeof(timestamp));
+				w.u8((uint8_t)entry._packet_hash.size());
+				w.bytes(entry._packet_hash);
+				w.u8((uint8_t)entry._public_key.size());
+				w.bytes(entry._public_key);
+				w.u16((uint16_t)entry._app_data.size());
+				w.bytes(entry._app_data);
+				written++;
+			}
+			const uint32_t crc = w.crc;
+			const uint8_t trailer[4] = {(uint8_t)crc, (uint8_t)(crc >> 8), (uint8_t)(crc >> 16), (uint8_t)(crc >> 24)};
+			const bool trailer_ok = stream.write(trailer, sizeof(trailer)) == sizeof(trailer);
+			stream.close();
+			if (w.ok && trailer_ok && OS::rename_file(temporary, file)) {
+				success = true;
+				DEBUGF("Saved %u known destinations in %d ms", (unsigned)count, (int)((OS::time() - save_start) * 1000));
+			}
+			else {
+				ERROR("Could not save the known destinations");
+				OS::remove_file(temporary);
+			}
 		}
-
-		DEBUG("Saved known destinations to storage in " + time_str);
-
-		success = true;
 	}
 	catch (std::exception& e) {
 		ERRORF("Error while saving known destinations to disk, the contained exception was: %s", e.what());
 	}
-
 	_saving_known_destinations = false;
-
 	return success;
 }
 
 /*static*/ void Identity::load_known_destinations() {
-// TODO
-/*
-	if os.path.isfile(RNS.Reticulum.storagepath+"/known_destinations"):
-		try:
-			file = open(RNS.Reticulum.storagepath+"/known_destinations","rb")
-			loaded_known_destinations = umsgpack.load(file)
-			file.close()
-
-			Identity.known_destinations = {}
-			for known_destination in loaded_known_destinations:
-				if len(known_destination) == RNS.Reticulum.TRUNCATED_HASHLENGTH//8:
-					Identity.known_destinations[known_destination] = loaded_known_destinations[known_destination]
-
-			RNS.log("Loaded "+str(len(Identity.known_destinations))+" known destination from storage", RNS.LOG_VERBOSE)
-		except:
-			RNS.log("Error loading known destinations from disk, file will be recreated on exit", RNS.LOG_ERROR)
-	else:
-		RNS.log("Destinations file does not exist, no known destinations loaded", RNS.LOG_VERBOSE)
-*/
-
+	try {
+		char file[Type::Reticulum::FILEPATH_MAXSIZE + 32];
+		char temporary[Type::Reticulum::FILEPATH_MAXSIZE + 32];
+		known_paths(file, temporary, sizeof(file));
+		if (!OS::file_exists(file)) {
+			VERBOSE("No known destinations file, none loaded");
+			return;
+		}
+		FileStream stream = OS::open_file(file, FileStream::MODE_READ);
+		if (!stream) return;
+		KnownReader r{stream};
+		uint8_t magic[4];
+		r.get(magic, sizeof(magic));
+		const uint16_t count = r.u16();
+		if (!r.ok || memcmp(magic, KNOWN_MAGIC, sizeof(magic)) != 0 || count > KNOWN_LOAD_MAX) {
+			ERROR("The known destinations file is not one this firmware wrote; ignored");
+			stream.close();
+			return;
+		}
+		std::vector<std::pair<Bytes, IdentityEntry>> loaded;
+		loaded.reserve(count);
+		for (uint16_t i = 0; i < count && r.ok; i++) {
+			Bytes hash = r.bytes(Type::Reticulum::DESTINATION_LENGTH);
+			uint8_t timestamp_bytes[8] = {0};
+			r.get(timestamp_bytes, sizeof(timestamp_bytes));
+			double timestamp = 0;
+			memcpy(&timestamp, timestamp_bytes, sizeof(timestamp));
+			Bytes packet_hash = r.bytes(r.u8());
+			const uint8_t key_length = r.u8();
+			if (key_length != Type::Identity::KEYSIZE / 8) { r.ok = false; break; }
+			Bytes public_key = r.bytes(key_length);
+			const uint16_t app_length = r.u16();
+			if (app_length > KNOWN_APP_DATA_MAX) { r.ok = false; break; }
+			Bytes app_data = r.bytes(app_length);
+			if (r.ok) loaded.push_back({hash, IdentityEntry(timestamp, packet_hash, public_key, app_data)});
+		}
+		const uint32_t crc = r.crc;
+		uint8_t trailer[4] = {0};
+		const bool trailer_ok = r.ok && r.get(trailer, sizeof(trailer));
+		stream.close();
+		const uint32_t stored = (uint32_t)trailer[0] | ((uint32_t)trailer[1] << 8) | ((uint32_t)trailer[2] << 16) | ((uint32_t)trailer[3] << 24);
+		if (!trailer_ok || stored != crc) {
+			ERROR("The known destinations file is damaged; ignored");
+			return;
+		}
+		size_t added = 0;
+		for (auto& [hash, entry] : loaded) {
+			// What the node learnt since it started is newer than the file.
+			if (_known_destinations.insert({hash, entry}).second) added++;
+		}
+		VERBOSEF("Loaded %u known destinations from storage", (unsigned)added);
+	}
+	catch (std::exception& e) {
+		ERRORF("Error while loading known destinations, the contained exception was: %s", e.what());
+	}
 }
 
 /*static*/ void Identity::cull_known_destinations() {

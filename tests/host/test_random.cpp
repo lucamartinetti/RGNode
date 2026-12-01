@@ -6,7 +6,6 @@
 #include <set>
 
 int main() {
-    RNG.begin("test_random");
     std::set<uint32_t> values;
     int high_differs = 0;
     for (int i = 0; i < 4096; i++) {

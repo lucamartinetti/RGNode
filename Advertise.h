@@ -36,10 +36,10 @@
 
 #include "FirewallMode.h"
 
-#include <SHA256.h>
+#include <Cryptography/Hashes.h>
 
 #if defined(ESP32)
-    #include <Preferences.h>
+    #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 #endif
 // Externally-defined LoRa parameters (see Config.h / RNode_Firmware.ino)
 extern uint32_t lora_freq;
@@ -306,7 +306,7 @@ static struct {
     RNS::Bytes packed;          // the info being stamped; sent with the stamp
     RNS::Bytes infohash;
     uint8_t    round = 0;       // workblock rounds hashed in so far
-    SHA256     workblock;       // SHA-256 state over the workblock so far
+    RNS::Cryptography::Sha256 workblock;       // SHA-256 state over the workblock so far
     uint8_t    candidate[ADV_STAMP_SIZE];
     uint32_t   attempts = 0;
     uint32_t   started_ms = 0;
@@ -341,7 +341,7 @@ static bool adv_search_slice() {
     do {
         // Count up through the first 8 bytes of a random starting candidate.
         for (int i = 0; i < 8 && ++adv_stamp.candidate[i] == 0; ++i) {}
-        SHA256 attempt = adv_stamp.workblock;
+        RNS::Cryptography::Sha256 attempt = adv_stamp.workblock;
         attempt.update(adv_stamp.candidate, ADV_STAMP_SIZE);
         attempt.finalize(h, sizeof(h));
         adv_stamp.attempts++;

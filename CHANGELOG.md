@@ -23,6 +23,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   tests, the telemetry and network stamp checks against Reticulum and LXMF,
   the collector and portal checks, and the V4, V4 R8 and V3 builds, on every
   push.
+- Fuzzing (`tests/fuzz/run.sh`, in CI): libFuzzer on `Transport::inbound`
+  and everything behind it, on a node set up as a board is (transport on,
+  the probe destination, telemetry answering a collector), starting from
+  valid announces, path requests, link requests, proofs and a telemetry
+  request; and on the LXMF reader.
 - QEMU tests: `tests/qemu_upgrade` (a node's files and settings across the
   platform change) and `tests/qemu_firmware` (the whole V4 firmware starts,
   in the emulator build `rtnode_heltec_v4_emu`), with `tests/qemu_power`, in
@@ -32,6 +37,34 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Fixed
 
+- A path request waiting for the node's stamp went out even when the answer
+  had come in meanwhile, spending airtime on a question already answered.
+  Seen on a V4: a phone's request over Bluetooth was answered 4 s before the
+  stamp was found, and the request still went out on LoRa. A request whose
+  destination gains a path while it waits is now dropped.
+- The node's address could change by itself: when the filesystem could not
+  be mounted, or a test write failed (as it does when the filesystem is
+  full), it was formatted, and with it went the transport identity; the node
+  came back under a new address that no peer, path or collector knew. The
+  identity is now also kept in NVS and put back before Reticulum starts.
+- Known destinations (the identities learnt from announces, which a relayed
+  link's proof is checked against) were never saved: the library's save and
+  load were empty. After every restart, links through the node to a
+  destination failed until it announced again. They are now saved with the
+  paths, in a file with a checksum, written whole or not at all, and loaded
+  at the start.
+- Restarts the node chooses (the radio stuck mid-frame, WiFi gone for good,
+  the button held, the log port's `restart`) lost every path learnt since
+  the last daily save. Paths and known destinations are now saved first;
+  not before a restart for want of memory, which saving needs.
+- The heap watchdog looked at internal RAM only, while on the V4 Reticulum's
+  tables live in PSRAM: it noticed PSRAM filling up only once Reticulum had
+  started taking the internal RAM WiFi needs. Low PSRAM, and allocations
+  falling back to internal RAM, now call for relief too (`HeapWatch.h`).
+  The relief no longer clears the duplicate filter and the anti-replay
+  blobs (about 5 KB, and a replayed packet was then passed on again); it
+  releases the older half of the reverse table and the link requests still
+  waiting for a proof instead.
 - LoRa: after each transmission the next frame skipped its random contention
   window (its start was never reset, so all the time since the last frame
   counted as waited), and nodes relaying the same packet transmitted
@@ -86,6 +119,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   They no longer accept links (the probe and telemetry destinations already
   did not).
 
+- A link request for one of the node's plain destinations rebooted it: the
+  path request destination's hash is the same on every node, and Link's
+  constructor asserted on the destination's missing key. Only single
+  destinations take link requests now, as in Reticulum. Found by fuzzing.
 - A cache request naming an announce the node had cached rebooted the node:
   the announce was replayed without an interface and the firewall's check
   asserted. Such requests now go on as ordinary packets, and a packet without
@@ -152,6 +189,44 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- A backbone's DNS lookup and connect held up the main loop: each due
+  backbone could take a pass of seconds for the lookup and up to 6 s for the
+  connect (more when the cached address failed and the name was looked up
+  again), during which LoRa and Bluetooth waited. The lookup now runs in a
+  task of its own and the connect is non-blocking, both finished by later
+  passes of the loop. Not yet run on a board.
+- LoRa: each frame's airtime was counted short. RNode's estimate left out
+  the 4 symbols of the sync word and start of frame and the rounding up of
+  the payload's symbols (Semtech's formula has both), so the airtime the
+  node reports, and the airtime limits it enforces, were low by a few
+  percent (a full frame at SF10: 2.31 s counted, 2.38 s on air). The formula
+  is now Semtech's (`LoraAirtime.h`, checked against the published
+  calculators).
+- Links never timed out: the library's link watchdog was empty, so a link
+  left the tables only when its peer closed it. It now does what
+  Reticulum's does, from Transport's jobs: a link whose handshake does not
+  complete is closed after its establishment timeout, the initiator of a
+  quiet link sends keepalives, and a link that hears nothing for its stale
+  time is closed with a LINKCLOSE. (None of the node's own destinations
+  takes links today.)
+- A replayed announce could refresh an old path. The only replay check was
+  a set of the last 16 random blobs heard, for all destinations; on a busy
+  network an announce recorded minutes earlier was accepted again, and its
+  entry went first, as the newest path. As in Reticulum, the blobs are now
+  also kept per destination while it has a path (16 of them), and an
+  announce over more hops than its best path must be newer than the newest
+  heard; a blob is remembered only for an announce that is taken.
+- In firewall mode, what a host sent over USB still went to RNode's KISS
+  parser, though nothing ever answered it: a data frame went on air past
+  the firewall, and single commands stopped the radio, rewrote or erased the
+  settings in EEPROM, or restarted the node. RTNode's USB serial is its log;
+  what comes in is now read and dropped. (The WiFi KISS port, 7633, was
+  already never opened.)
+- Telemetry: a request recorded off the air was answered again after every
+  restart; the newest request answered from each collector was kept in RAM
+  only. It is now kept in NVS, and after a restart a request no newer than
+  it is refused, as before the restart. (A collector whose clock goes back
+  is refused until it passes that time again.)
 - Telemetry collector: a reply whose custom sensor was a number rather than a
   list raised a TypeError that ended `serve`. Malformed replies are now
   refused like any other reply that is not telemetry, and no error from one
@@ -159,6 +234,21 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Changed (security)
 
+- The cryptography runs on audited, maintained libraries that ship with
+  ESP-IDF: the PSA Crypto API (mbedTLS 4) for SHA-256/512, HMAC, HKDF,
+  AES-CBC and random numbers, on the ESP32-S3's SHA and AES units and its
+  hardware RNG, and libsodium for X25519 and Ed25519. They replace
+  `attermann/Crypto`, a one-commit copy of rweather's library with no known
+  review, idle upstream, which reached ESP-IDF's private AES functions with a
+  hand-written 40-byte context. Nothing on the wire or on flash changes:
+  identities stored by the old firmware keep their address (a test compares
+  the two libraries on keys the old one made), and Reticulum 1.6.1 agrees
+  with every result (`tests/host/test_crypto_vectors.cpp`, also run on the
+  emulated S3: `tests/qemu_crypto`). While there: a token's HMAC is now
+  compared in constant time, HKDF passes its context on (unused so far), an
+  all-zero X25519 shared secret is refused as OpenSSL refuses it, and raw
+  X25519 private keys are clamped, as Python Reticulum's are. Not yet timed
+  on a board: the stamp searches now copy a hash state through PSA.
 - Network stamps use the Crypto library's SHA-256, as the rest of the stack
   does, instead of a SHA-256 written for them. Stamps are unchanged: the
   tests check them against Reticulum's own vectors, and Reticulum 1.6.1
@@ -166,6 +256,21 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Removed
 
+- The MsgPack library and the three it needs (ArxContainer, ArxTypeTraits,
+  DebugLog): only a link's RTT, requests and responses used it.
+  `Utilities/Pack.h` reads and writes those, as Reticulum's umsgpack writes
+  them, checking every length (`tests/host/test_pack.cpp`, and fuzzed). The
+  V4 image is 17 KB smaller.
+- RNode's console (a web page with the RNode manual, served from SPIFFS)
+  from the RTNode builds: nothing in them can open it, yet it was compiled
+  and linked. The V4 image is 28 KB smaller.
+- Development leftovers tracked at the top of the tree: serial logs
+  (`crash.log`, `log.log`, `nohup.out`), a scratch note (`issue.txt`), an old
+  `platformio.ini.bak`, and two binaries the `.gitignore` already lists
+  (`rnodethv3_firmware.bin`, a 5.7 MB `rtnode_firmware.zip`). Releases are
+  built by `make release`; the flasher pages keep their own copies.
+- XPowersLib from the Heltec builds: it drives the T-Beam's power chip, was
+  compiled for every Heltec build and never linked.
 - Packet logging for a few destinations named in the source (`WATCH_LOG`), a
   development aid that was on in release builds. Its table grew with every
   link request and ratchet announce for those destinations, before the
@@ -173,12 +278,26 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- Storage runs on ESP-IDF, not Arduino's libraries: the settings image
+  (EEPROM) and the Preferences namespaces through NVS (`NvsStorage.h`), and
+  the files through LittleFS in ESP-IDF's VFS and POSIX calls
+  (`LittleFsMount.h`, `PosixFileSystem.h`). Both keep the layout Arduino's
+  libraries kept, so a node's settings and files carry over both ways
+  (`tests/qemu_upgrade`). A whole file is now written to a new file and
+  renamed over the old one; before, the old one was removed first, and a
+  power cut in between lost it (the path table among them). The V4 image is
+  6 KB smaller.
 - The ESP32 platform is espressif32 9.0.0: Arduino-ESP32 4.0 on ESP-IDF 6.1,
   GCC 15 (it was Arduino-ESP32 2.0.17 on ESP-IDF 4.4, which has had no
   security fixes since mid-2024, WiFi, lwIP and Bluetooth included), and
   NimBLE-Arduino 2.6.0. The partition table is the same, and a node's files,
   settings and identity carry over, under the new bootloader or the old one,
   and back (`tests/qemu_upgrade`). Not yet run on a board.
+- Format checks are on (`-Wno-format` is gone). What they had hidden: `%u`
+  given a `uint32_t` (the same width on the ESP32, so harmless), and file
+  paths built with unchecked `snprintf` into 96-byte buffers. Paths are now
+  joined by `OS::join_path()`, which gives an empty path rather than a cut-off
+  one naming another file.
 - Every library is pinned to an exact version in `platformio.ini`: the
   Crypto library came from the head of a git branch, and the others from
   ranges that pulled in whatever was newest (the display library had moved

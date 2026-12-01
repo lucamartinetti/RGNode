@@ -1,19 +1,47 @@
 #pragma once
 
 #include "../Bytes.h"
+#include "Backend.h"
 
-#include <Hash.h>
-#include <SHA256.h>
-#include <SHA512.h>
 #include <stdexcept>
 #include <memory>
-#include <cassert>
+
+// HMAC-SHA256 and HMAC-SHA512 through the PSA Crypto API (Backend.h).
 
 namespace RNS { namespace Cryptography {
 
-    class HMAC {
+	namespace hmac_detail {
 
-    public:
+		// A volatile PSA key for one HMAC computation, destroyed with it.
+		class Key {
+		public:
+			Key(const Bytes& key, psa_algorithm_t hash, psa_key_usage_t usage) {
+				require_backend();
+				if (key.size() == 0) {
+					throw std::invalid_argument("HMAC key cannot be empty");
+				}
+				psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+				psa_set_key_type(&attributes, PSA_KEY_TYPE_HMAC);
+				psa_set_key_bits(&attributes, PSA_BYTES_TO_BITS(key.size()));
+				psa_set_key_usage_flags(&attributes, usage);
+				psa_set_key_algorithm(&attributes, PSA_ALG_HMAC(hash));
+				if (psa_import_key(&attributes, key.data(), key.size(), &_id) != PSA_SUCCESS) {
+					throw std::runtime_error("HMAC key could not be imported");
+				}
+			}
+			~Key() { psa_destroy_key(_id); }
+			Key(const Key&) = delete;
+			Key& operator=(const Key&) = delete;
+			psa_key_id_t id() const { return _id; }
+		private:
+			psa_key_id_t _id = 0;
+		};
+
+	}
+
+	class HMAC {
+
+	public:
 		enum Digest {
 			DIGEST_NONE,
 			DIGEST_SHA256,
@@ -30,25 +58,22 @@ namespace RNS { namespace Cryptography {
 		digest: The underlying hash algorithm to use
 		*/
 		HMAC(const Bytes& key, const Bytes& msg = {Bytes::NONE}, Digest digest = DIGEST_SHA256) {
-
-			if (digest == DIGEST_NONE) {
-				throw std::invalid_argument("Cannot derive key from empty input material");
-			}
-
 			switch (digest) {
 			case DIGEST_SHA256:
-				_hash = std::unique_ptr<Hash>(new SHA256());
+				_hash = PSA_ALG_SHA_256;
+				_size = 32;
 				break;
 			case DIGEST_SHA512:
-				_hash = std::unique_ptr<Hash>(new SHA512());
+				_hash = PSA_ALG_SHA_512;
+				_size = 64;
 				break;
 			default:
-				throw std::invalid_argument("Unknown ior unsuppored digest");
+				throw std::invalid_argument("Unknown or unsupported digest");
 			}
-
+			if (!key) {
+				throw std::invalid_argument("HMAC key cannot be empty");
+			}
 			_key = key;
-			_hash->resetHMAC(key.data(), key.size());
-
 			if (msg) {
 				update(msg);
 			}
@@ -58,31 +83,38 @@ namespace RNS { namespace Cryptography {
 		Feed data from msg into this hashing object.
 		*/
 		void update(const Bytes& msg) {
-			assert(_hash);
-			_hash->update(msg.data(), msg.size());
+			_message.append(msg);
 		}
 
 		/*
 		Return the hash value of this hashing object.
-		This returns the hmac value as bytes.  The object is
-		not altered in any way by this function; you can continue
-		updating the object after calling this function.
+		The object is not altered; you can go on updating it afterwards.
 		*/
 		Bytes digest() {
-			assert(_hash);
+			hmac_detail::Key key(_key, _hash, PSA_KEY_USAGE_SIGN_MESSAGE);
 			Bytes result;
-			_hash->finalizeHMAC(_key.data(), _key.size(), result.writable(_hash->hashSize()), _hash->hashSize());
+			size_t written = 0;
+			if (psa_mac_compute(key.id(), PSA_ALG_HMAC(_hash), nonnull(_message.data()), _message.size(),
+			                    result.writable(_size), _size, &written) != PSA_SUCCESS || written != _size) {
+				throw std::runtime_error("HMAC failed");
+			}
 			return result;
 		}
 
 		/*
+		True when mac is this object's HMAC, compared in constant time.
+		*/
+		bool verify(const Bytes& mac) {
+			if (mac.size() != _size) {
+				return false;
+			}
+			hmac_detail::Key key(_key, _hash, PSA_KEY_USAGE_VERIFY_MESSAGE);
+			return psa_mac_verify(key.id(), PSA_ALG_HMAC(_hash), nonnull(_message.data()), _message.size(),
+			                      mac.data(), mac.size()) == PSA_SUCCESS;
+		}
+
+		/*
 		Create a new hashing object and return it.
-		key: bytes or buffer, The starting key for the hash.
-		msg: bytes or buffer, Initial input for the hash, or None.
-		digest: The underlying hash algorithm to use.
-		You can now feed arbitrary bytes into the object using its update()
-		method, and can ask for the hash value at any time by calling its digest()
-		method.
 		*/
 		static inline Ptr generate(const Bytes& key, const Bytes& msg = {Bytes::NONE}, Digest digest = DIGEST_SHA256) {
 			return Ptr(new HMAC(key, msg, digest));
@@ -90,19 +122,17 @@ namespace RNS { namespace Cryptography {
 
 	private:
 		Bytes _key;
-		std::unique_ptr<Hash> _hash;
+		Bytes _message;
+		psa_algorithm_t _hash = PSA_ALG_SHA_256;
+		size_t _size = 32;
 
 	};
 
 	/*
-	Fast inline implementation of HMAC.
-	key: bytes or buffer, The key for the keyed hash object.
-	msg: bytes or buffer, Input message.
-	digest: The underlying hash algorithm to use.
+	HMAC of msg under key, in one call.
 	*/
 	inline const Bytes digest(const Bytes& key, const Bytes& msg, HMAC::Digest digest = HMAC::DIGEST_SHA256) {
 		HMAC hmac(key, msg, digest);
-		hmac.update(msg);
 		return hmac.digest();
 	}
 

@@ -138,9 +138,18 @@ about a quarter of an hour, most of it Python making value-25 stamps.
 | Check | Yes when |
 |---|---|
 | phone-path | the phone finds a path to the remote's announced destination (asked 12 s after the server heard the announce, so the path comes from the request) |
-| phone-path-silent | the phone finds a path to a destination the remote never announced |
+| phone-path-silent | the phone finds a path to a destination the remote never announced (the remote makes that destination's stamp before the scenario starts; see below) |
 | phone-announce | the server learns of the phone from the phone's announce |
 | node-announce | the server learns of the node's probe destination from the node's announce |
+
+A Reticulum 1.6 destination answers a path request with an announce, and
+makes its stamp then if it has none: seconds of proof of work, at times
+more than the 15 s a transport keeps a path request open
+(`PATH_REQUEST_TIMEOUT`, the same in the node). The answer then comes back
+too late to be passed on, and phone-path-silent failed about one scenario in
+ten, on any build. The remote therefore makes its silent destination's stamp
+before it reports ready (`stamp_agent.py --stamp-silent`), so the check
+measures the request's way through the node.
 
 What should come out, and did on 2026-11-27 (rns 1.6.1; the old phone on
 rns 1.5.7):

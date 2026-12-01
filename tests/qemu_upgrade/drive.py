@@ -147,6 +147,25 @@ def main():
     report.check(wrote(boot(args.qemu, flash, log)), "the new build on blank flash formats and writes")
     report.check(kept(boot(args.qemu, flash, log)), "and reads them back")
 
+    # The firmware's own storage code (NvsStorage.h, LittleFsMount.h,
+    # PosixFileSystem.h), in place of Arduino's EEPROM, Preferences and
+    # LittleFS: both ways with what Arduino's libraries keep.
+    storage = build(args.pio, "storage")
+    blank(flash)
+    flash_build(flash, old)
+    report.check(wrote(boot(args.qemu, flash, log)), "the old build writes a node's files and settings again")
+    flash_build(flash, storage)
+    lines = boot(args.qemu, flash, log)
+    report.check(lines is not None and "storage rtnode" in lines, "the storage build runs the firmware's own storage code")
+    report.check(kept(lines), "it reads what Arduino's libraries wrote: files, EEPROM image, Preferences")
+    blank(flash)
+    flash_build(flash, storage)
+    report.check(wrote(boot(args.qemu, flash, log)), "on blank flash it formats and writes")
+    flash_build(flash, old)
+    report.check(kept(boot(args.qemu, flash, log)), "and the old build's Arduino libraries read what it wrote")
+    flash_build(flash, new)
+    report.check(kept(boot(args.qemu, flash, log)), "so do the new build's")
+
     log.close()
     print("%d checks failed; log in %s" % (report.failed, os.path.join(work, "qemu.log")))
     sys.exit(1 if report.failed else 0)

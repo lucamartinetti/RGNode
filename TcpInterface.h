@@ -21,6 +21,10 @@
 #include <lwip/sockets.h>   // SO_LINGER — force RST to free lwIP PCBs immediately
 #include <netinet/tcp.h>    // TCP_KEEPIDLE / TCP_KEEPINTVL / TCP_KEEPCNT
 #include <errno.h>
+#include <fcntl.h>
+#include <lwip/netdb.h>     // getaddrinfo, in the lookup task
+#include <atomic>
+#include <new>
 #include <Interface.h>
 #include <Transport.h>
 #include <Bytes.h>
@@ -36,6 +40,7 @@
 #endif
 #define TCP_IF_HW_MTU            1064
 #define TCP_IF_CONNECT_TIMEOUT   6000    // ms
+#define TCP_IF_RESOLVE_TIMEOUT   15000   // ms — a DNS lookup given up on (its task still ends by itself)
 #define TCP_IF_WRITE_TIMEOUT     2000    // ms — short to avoid WDT
 #define TCP_IF_READ_TIMEOUT      120000  // ms — 2 minutes (backbone can go quiet)
 #define TCP_IF_RECONNECT_MIN     30000   // ms — initial reconnect interval (30s, was 10s)
@@ -93,6 +98,36 @@ struct TcpClient {
 };
 
 // ─── TcpInterface Class ─────────────────────────────────────────────────────
+// ─── A backbone's DNS lookup, off the main loop ───────────────────────────────
+// getaddrinfo() blocks for as long as the resolver takes (seconds when DNS is
+// slow or down), so it runs in a short-lived task. The interface and the task
+// share the job; whichever lets go of it last frees it.
+struct TcpResolveJob {
+    char                 host[64];
+    std::atomic<int>     owners{2};
+    std::atomic<bool>    done{false};
+    std::atomic<uint32_t> ip{0};          // IPv4, network order; 0: not found
+
+    static void release(TcpResolveJob* job) {
+        if (job && --job->owners == 0) delete job;
+    }
+    static void task(void* arg) {
+        TcpResolveJob* job = (TcpResolveJob*)arg;
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        hints.ai_socktype = SOCK_STREAM;
+        struct addrinfo* found = nullptr;
+        if (getaddrinfo(job->host, nullptr, &hints, &found) == 0 && found) {
+            job->ip = ((struct sockaddr_in*)found->ai_addr)->sin_addr.s_addr;
+            freeaddrinfo(found);
+        }
+        job->done = true;
+        release(job);
+        vTaskDelete(nullptr);
+    }
+};
+
 class TcpInterface : public RNS::InterfaceImpl {
 public:
     TcpInterface(TcpIfMode mode, uint16_t port = TCP_IF_DEFAULT_PORT,
@@ -107,7 +142,7 @@ public:
           _last_keepalive(0),
           _reconnect(TCP_IF_RECONNECT_MIN, TCP_IF_RECONNECT_MAX),
           _read_timeout(TCP_IF_READ_TIMEOUT),
-          _resolved_ip((uint32_t)0),
+          _resolved_ip(0),
           _started(false)
     {
         _IN = true;
@@ -165,6 +200,10 @@ public:
     }
 
     void stop() {
+        // An outbound attempt in progress is dropped.
+        if (_connect_fd >= 0) { ::close(_connect_fd); _connect_fd = -1; }
+        if (_resolve_job) { TcpResolveJob::release(_resolve_job); _resolve_job = nullptr; }
+        _connect_step = ConnectStep::Idle;
         for (int i = 0; i < TCP_IF_MAX_CLIENTS; i++) {
             if (_clients[i].active) {
                 // Force RST to free lwIP PCBs immediately (no TIME_WAIT)
@@ -201,10 +240,13 @@ public:
             }
         }
 
-        // Client mode reconnection (with network check + exponential backoff)
+        // Client mode reconnection (with network check + exponential backoff).
+        // An attempt in progress (lookup, connect) moves on a step each pass.
         if (_mode == TCP_IF_MODE_CLIENT && _num_clients == 0) {
             uint32_t now = millis();
-            if (_reconnect.due(now)) {
+            if (_connect_step != ConnectStep::Idle) {
+                _connect_continue();
+            } else if (_reconnect.due(now)) {
                 if (WiFi.status() == WL_CONNECTED || ethernet_usb::has_address()) {
                     _connect_client();
                 } else {
@@ -403,7 +445,7 @@ private:
 
         uint32_t heap_after = ESP.getFreeHeap();
         ethernet_usb::logf("[TcpIF] Client %d %s (heap: %u -> %u, delta: %+d)\r\n",
-                           idx, reason, heap_before, heap_after,
+                           idx, reason, (unsigned)heap_before, (unsigned)heap_after,
                            (int)(heap_after - heap_before));
     }
 
@@ -582,81 +624,189 @@ private:
     }
 
     // ─── Client-mode outbound connection ─────────────────────────────────────
+    // Neither the lookup nor the connect holds the main loop: before, each
+    // due backbone could take a pass for its DNS lookup and its connect
+    // (seconds each, the connect up to TCP_IF_CONNECT_TIMEOUT), starving
+    // LoRa and Bluetooth. Now _connect_client() starts an attempt and
+    // _connect_continue() moves it on from later loop() passes: the lookup
+    // runs in its own task (TcpResolveJob), the connect is non-blocking, and
+    // the connected socket becomes the WiFiClient as an accepted one does.
+    enum class ConnectStep : uint8_t { Idle, Resolving, Connecting };
+
     void _connect_client() {
-        res::Timed res_tcp(res::TCP);
         if (_target_host[0] == '\0') {
             ethernet_usb::log_line("[TcpIF] No target host configured for client mode");
             return;
         }
-
-        WiFiClient client;
-        client.setTimeout(TCP_IF_CONNECT_TIMEOUT / 1000);
-
-        bool connected = false;
-
+        if (_connect_step != ConnectStep::Idle) return;
         // Try cached IP first (avoids DNS lookup on every reconnect)
-        if (_resolved_ip != (uint32_t)0) {
+        if (_resolved_ip != 0) {
             ethernet_usb::logf("[TcpIF] Connecting to %s:%d (cached IP)...\r\n", _target_host, _target_port);
-            connected = client.connect(_resolved_ip, _target_port);
-            if (!connected) {
-                // Cached IP failed — clear cache and try fresh DNS
-                _resolved_ip = (uint32_t)0;
-                ethernet_usb::log_line("[TcpIF] Cached IP failed, retrying with DNS");
-            }
-        }
-
-        if (!connected) {
-            ethernet_usb::logf("[TcpIF] Connecting to %s:%d (DNS)...\r\n", _target_host, _target_port);
-            IPAddress resolved;
-            if (WiFi.hostByName(_target_host, resolved)) {
-                _resolved_ip = resolved;
-                ethernet_usb::logf("[TcpIF] Resolved %s -> %s\r\n", _target_host, resolved.toString().c_str());
-                connected = client.connect(resolved, _target_port);
-            } else {
-                ethernet_usb::logf("[TcpIF] DNS failed for %s\r\n", _target_host);
-            }
-        }
-
-        if (connected) {
-            client.setNoDelay(true);
-            client.setTimeout(TCP_IF_WRITE_TIMEOUT / 1000);
-            // Enable OS-level TCP keepalives so the kernel probes the connection
-            // after 10s idle, retrying every 5s up to 3 times (15s detection window).
-            // This catches half-open connections independently of our app-layer keepalive.
-            int fd = client.fd();
-            if (fd >= 0) {
-                int optval = 1;
-                setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof(optval));
-                int idle = 10;   // seconds idle before first probe
-                int intvl = 5;   // seconds between retries
-                int cnt = 3;     // retries before declaring dead
-                setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE,  &idle,  sizeof(idle));
-                setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
-                setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT,   &cnt,   sizeof(cnt));
-            }
-            _clients[0].client = client;
-            _clients[0].active = true;
-            _clients[0].framing = TCP_FRAMING_HDLC;
-            _clients[0].in_frame = false;
-            _clients[0].escape = false;
-            _clients[0].truncated = false;
-            _clients[0].kiss_command = 0xFF;
-            _clients[0].rxlen = 0;
-            _clients[0].last_activity = millis();
-            _clients[0].no_room_since = 0;
-            _clients[0].frames_dropped = 0;
-            _num_clients = 1;
-            _reconnect.succeeded(millis());
-            ethernet_usb::logf("[TcpIF] Connected to backbone at %s:%d\r\n",
-                               _target_host, _target_port);
+            _connect_cached = true;
+            _connect_start(_resolved_ip);
         } else {
-            // Exponential backoff: 30s -> 60s -> 120s -> 240s -> 480s -> 600s,
-            // then every 600 s for as long as it takes (Backoff.h).
-            _reconnect.failed(millis());
-            ethernet_usb::logf("[TcpIF] Failed to connect to %s:%d (attempt %lu, next retry in %lus)\r\n",
-                               _target_host, _target_port, (unsigned long)_reconnect.failures,
-                               (unsigned long)(_reconnect.interval_ms / 1000));
+            _connect_cached = false;
+            _resolve_start();
         }
+    }
+
+    void _resolve_start() {
+        ethernet_usb::logf("[TcpIF] Connecting to %s:%d (DNS)...\r\n", _target_host, _target_port);
+        TcpResolveJob* job = new (std::nothrow) TcpResolveJob();
+        if (!job) { _connect_failed(); return; }
+        strncpy(job->host, _target_host, sizeof(job->host) - 1);
+        job->host[sizeof(job->host) - 1] = '\0';
+        if (xTaskCreate(TcpResolveJob::task, "tcpif_dns", 4096, job, tskIDLE_PRIORITY + 1, nullptr) != pdPASS) {
+            delete job;
+            _connect_failed();
+            return;
+        }
+        _resolve_job = job;
+        _connect_since = millis();
+        _connect_step = ConnectStep::Resolving;
+    }
+
+    // Opens a non-blocking socket and starts the connect.
+    void _connect_start(uint32_t ip) {
+        int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (fd < 0) { _connect_attempt_failed(); return; }
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(_target_port);
+        addr.sin_addr.s_addr = ip;
+        const int result = ::connect(fd, (struct sockaddr*)&addr, sizeof(addr));
+        if (result != 0 && errno != EINPROGRESS) {
+            ::close(fd);
+            _connect_attempt_failed();
+            return;
+        }
+        _connect_fd = fd;
+        _connect_since = millis();
+        _connect_step = ConnectStep::Connecting;
+        if (result == 0) _connect_continue();
+    }
+
+    // One step of the attempt in progress, from loop(): never waits.
+    void _connect_continue() {
+        res::Timed res_tcp(res::TCP);
+        const uint32_t now = millis();
+        if (_connect_step == ConnectStep::Resolving) {
+            if (!_resolve_job->done) {
+                // The task is left to finish on its own; the job is freed by
+                // whichever lets go last.
+                if (now - _connect_since > TCP_IF_RESOLVE_TIMEOUT) {
+                    TcpResolveJob::release(_resolve_job);
+                    _resolve_job = nullptr;
+                    _connect_step = ConnectStep::Idle;
+                    ethernet_usb::logf("[TcpIF] DNS timed out for %s\r\n", _target_host);
+                    _connect_failed();
+                }
+                return;
+            }
+            const uint32_t ip = _resolve_job->ip;
+            TcpResolveJob::release(_resolve_job);
+            _resolve_job = nullptr;
+            _connect_step = ConnectStep::Idle;
+            if (ip == 0) {
+                ethernet_usb::logf("[TcpIF] DNS failed for %s\r\n", _target_host);
+                _connect_failed();
+                return;
+            }
+            _resolved_ip = ip;
+            ethernet_usb::logf("[TcpIF] Resolved %s -> %s\r\n", _target_host, IPAddress(ip).toString().c_str());
+            _connect_cached = false;
+            _connect_start(ip);
+            return;
+        }
+        if (_connect_step != ConnectStep::Connecting) return;
+
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(_connect_fd, &writable);
+        struct timeval no_wait = {0, 0};
+        const int ready = select(_connect_fd + 1, nullptr, &writable, nullptr, &no_wait);
+        if (ready == 0) {
+            if (now - _connect_since > TCP_IF_CONNECT_TIMEOUT) {
+                ::close(_connect_fd);
+                _connect_fd = -1;
+                _connect_step = ConnectStep::Idle;
+                _connect_attempt_failed();
+            }
+            return;
+        }
+        int error = 0;
+        socklen_t length = sizeof(error);
+        if (ready < 0 || getsockopt(_connect_fd, SOL_SOCKET, SO_ERROR, &error, &length) != 0 || error != 0) {
+            ::close(_connect_fd);
+            _connect_fd = -1;
+            _connect_step = ConnectStep::Idle;
+            _connect_attempt_failed();
+            return;
+        }
+        // Connected: back to a blocking socket, as WiFiClient's connect leaves it.
+        const int fd = _connect_fd;
+        _connect_fd = -1;
+        _connect_step = ConnectStep::Idle;
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) & ~O_NONBLOCK);
+        _connected(WiFiClient(fd));
+    }
+
+    // A connect that failed: with the cached address, look the name up again
+    // at once (as before); otherwise the attempt has failed.
+    void _connect_attempt_failed() {
+        if (_connect_cached) {
+            _connect_cached = false;
+            _resolved_ip = 0;
+            ethernet_usb::log_line("[TcpIF] Cached IP failed, retrying with DNS");
+            _resolve_start();
+            return;
+        }
+        _connect_failed();
+    }
+
+    void _connected(WiFiClient client) {
+        client.setNoDelay(true);
+        client.setTimeout(TCP_IF_WRITE_TIMEOUT / 1000);
+        // Enable OS-level TCP keepalives so the kernel probes the connection
+        // after 10s idle, retrying every 5s up to 3 times (15s detection window).
+        // This catches half-open connections independently of our app-layer keepalive.
+        int fd = client.fd();
+        if (fd >= 0) {
+            int optval = 1;
+            setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof(optval));
+            int idle = 10;   // seconds idle before first probe
+            int intvl = 5;   // seconds between retries
+            int cnt = 3;     // retries before declaring dead
+            setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE,  &idle,  sizeof(idle));
+            setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+            setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT,   &cnt,   sizeof(cnt));
+        }
+        _clients[0].client = client;
+        _clients[0].active = true;
+        _clients[0].framing = TCP_FRAMING_HDLC;
+        _clients[0].in_frame = false;
+        _clients[0].escape = false;
+        _clients[0].truncated = false;
+        _clients[0].kiss_command = 0xFF;
+        _clients[0].rxlen = 0;
+        _clients[0].last_activity = millis();
+        _clients[0].no_room_since = 0;
+        _clients[0].frames_dropped = 0;
+        _num_clients = 1;
+        _reconnect.succeeded(millis());
+        ethernet_usb::logf("[TcpIF] Connected to backbone at %s:%d\r\n",
+                           _target_host, _target_port);
+    }
+
+    void _connect_failed() {
+        // Exponential backoff: 30s -> 60s -> 120s -> 240s -> 480s -> 600s,
+        // then every 600 s for as long as it takes (Backoff.h).
+        _reconnect.failed(millis());
+        ethernet_usb::logf("[TcpIF] Failed to connect to %s:%d (attempt %lu, next retry in %lus)\r\n",
+                           _target_host, _target_port, (unsigned long)_reconnect.failures,
+                           (unsigned long)(_reconnect.interval_ms / 1000));
     }
 
     // ─── Member variables ────────────────────────────────────────────────────
@@ -670,8 +820,14 @@ private:
     uint32_t    _last_keepalive;
     backoff::Backoff _reconnect;
     uint32_t    _read_timeout;
-    IPAddress   _resolved_ip;
+    uint32_t    _resolved_ip;      // IPv4, network order; 0: look the name up
     bool        _started;
+    // An outbound connection in progress (_connect_client()).
+    ConnectStep    _connect_step = ConnectStep::Idle;
+    TcpResolveJob* _resolve_job = nullptr;
+    int            _connect_fd = -1;
+    uint32_t       _connect_since = 0;
+    bool           _connect_cached = false;
     int         _last_rx_client_idx = -1;  // v1.0.10: echo prevention — tracks which client is currently delivering an inbound frame
     RNS::Bytes  _last_rx_data;
 };

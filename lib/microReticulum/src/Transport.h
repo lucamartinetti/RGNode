@@ -156,6 +156,20 @@ namespace RNS {
 
 		/// Max alternative paths stored per destination (N=3).
 		static const size_t MAX_PATHS_PER_DEST = 3;
+
+		// The announces heard for a destination while it has a path, as
+		// Reticulum keeps them with its path entry: their random blobs (16
+		// here; Reticulum keeps 64) and the newest emission time.
+		static const uint8_t ANNOUNCE_HISTORY_BLOBS = 16;
+		struct AnnounceHistory {
+			uint64_t newest_emitted = 0;
+			uint8_t  blobs[ANNOUNCE_HISTORY_BLOBS][10];
+			uint8_t  count = 0;
+			uint8_t  next = 0;
+			bool has(const Bytes& blob) const;
+			void add(const Bytes& blob, uint64_t emitted);
+		};
+		static bool announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops);
 		/// Max entries in the global anti-replay blob set.
 		static const size_t MAX_GLOBAL_BLOBS = 16;
 
@@ -469,7 +483,7 @@ namespace RNS {
 		static void release_held_announces();
 		static size_t ingress_held_count();
 		static uint32_t ingress_dropped_count();
-		static void clear_caches_in_memory();   // aggressive in-memory cache clearing for heap pressure
+		static void clear_caches_in_memory();   // heap pressure: half the reverse table, unproven link requests (keeps the duplicate filter)
 		static void dump_stats();
 		static void dump_whitelists();
 		static void exit_handler();
@@ -526,6 +540,8 @@ namespace RNS {
 		// Packets passed on whose proofs may come back this way.
 		inline static size_t reverse_table_size() { return _reverse_table.size(); }
 		inline static const std::map<Bytes, LinkEntry>& get_link_table() { return _link_table; }
+		inline static const std::set<Link>& get_active_links() { return _active_links; }
+		inline static const std::set<Link>& get_pending_links() { return _pending_links; }
 
 	private:
 		// CBA MUST use references to interfaces here in order for virtul overrides for send/receive to work
@@ -577,6 +593,7 @@ namespace RNS {
 		static std::vector<Bytes> _global_blobs;
 		static std::vector<std::pair<Bytes, ReverseEntry>> _reverse_table;           // Flat vector for proof/reply routing (no tree nodes)
 		static std::map<Bytes, LinkEntry> _link_table;           // A lookup table containing hops for links
+		static std::map<Bytes, AnnounceHistory> _announce_history; // per destination with a path (announce_is_fresh)
 		static std::map<Bytes, AnnounceEntry> _held_announces;           // A table containing temporarily held announce-table entries
 		static std::set<HAnnounceHandler> _announce_handlers;           // A table storing externally registered announce handlers
 		static std::map<Bytes, TunnelEntry> _tunnels;           // A table storing tunnels to other transport instances

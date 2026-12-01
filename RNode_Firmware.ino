@@ -25,8 +25,13 @@
 
 #include <Arduino.h>
 #include <SPI.h>
+
+// Defined below; the headers that restart the node call it first.
+void save_before_restart();
+
 #include "Utilities.h"
 #include "CsmaWait.h"
+#include "LoraAirtime.h"
 #include "Emulator.h"
 
 // CBA Firewall Mode
@@ -40,6 +45,8 @@
 #include "FirewallConfig.h"
 #include "Advertise.h"
 #include "StampStore.h"
+#include "IdentityKeep.h"
+#include "HeapWatch.h"
 #include "Telemetry.h"
 #include "BleInterface.h"
 #include "MdnsService.h"
@@ -477,7 +484,7 @@ static void trim_path_caps_for_pressure() {
 static void apply_heap_relief(uint8_t heap_stage) {
   if (heap_stage >= HEAP_STAGE_SHED) {
     RNS::Transport::drop_announce_queues();
-    RNS::Transport::clear_caches_in_memory();  // clear packet hashlist, global blobs, rate table
+    RNS::Transport::clear_caches_in_memory();  // reverse entries, unproven link requests (not the duplicate filter)
   }
 
   if (heap_stage >= HEAP_STAGE_TRIM) {
@@ -500,6 +507,24 @@ static bool network_is_up() {
          ethernet_usb::has_address();
 }
 #endif
+
+// Before a restart the node chooses (the radio stuck, WiFi gone, the
+// button, a restart asked for): save paths, known destinations and the
+// packet filter, which are otherwise saved an hour after the start and then
+// daily, so the node doesn't come back having forgotten every route. Not
+// before Reticulum runs (that would save empty tables over the saved ones),
+// and not when the restart is for want of memory, which saving needs.
+void save_before_restart() {
+#ifdef HAS_RNS
+  if (reticulum) {
+    #if MCU_VARIANT == MCU_ESP32
+      esp_task_wdt_reset();
+    #endif
+    Serial.println("[RTNode] Saving paths before the restart");
+    reticulum.persist_data();
+  }
+#endif
+}
 
 void setup() {
 #if defined(HAS_POWER_GUARD)
@@ -1325,8 +1350,14 @@ void setup() {
 #ifdef FIREWALL_MODE
       // Announce stamps found in an earlier run (RETICULUM_BEHAVIOUR.md §8).
       stamp_store_init();
+      // The transport identity's file, put back from NVS if a format took it.
+      identity_keep::NvsCopy identity_copy;
+      identity_keep::restore(identity_copy);
 #endif
       reticulum.start();
+#ifdef FIREWALL_MODE
+      identity_keep::keep(identity_copy);
+#endif
 
 #ifdef FIREWALL_MODE
       // Start TCP interfaces after Reticulum is running
@@ -1905,34 +1936,21 @@ void pop_queue() {
 
 void add_airtime(uint16_t written) {
   #if MCU_VARIANT == MCU_ESP32 || MCU_VARIANT == MCU_NRF52
-    float lora_symbols = 0;
-    float packet_cost_ms = 0.0;
-    int ldr_opt = 0; if (lora_low_datarate) ldr_opt = 1;
-
-    #if MODEM == SX1276 || MODEM == SX1278
-      lora_symbols += (8*written + PHY_CRC_LORA_BITS - 4*lora_sf + 8 + PHY_HEADER_LORA_SYMBOLS);
-      lora_symbols /=                          4*(lora_sf-2*ldr_opt);
-      lora_symbols *= lora_cr;
-      lora_symbols += lora_preamble_symbols + 0.25 + 8;
-      packet_cost_ms += lora_symbols * lora_symbol_time_ms;
-      
-    #elif MODEM == SX1262 || MODEM == SX1280
-      if (lora_sf < 7) {
-        lora_symbols += (8*written + PHY_CRC_LORA_BITS - 4*lora_sf + PHY_HEADER_LORA_SYMBOLS);
-        lora_symbols /=                              4*lora_sf;
-        lora_symbols *= lora_cr;
-        lora_symbols += lora_preamble_symbols + 2.25 + 8;
-        packet_cost_ms += lora_symbols * lora_symbol_time_ms;
-
-      } else {
-        lora_symbols += (8*written + PHY_CRC_LORA_BITS - 4*lora_sf + 8 + PHY_HEADER_LORA_SYMBOLS);
-        lora_symbols /=                         4*(lora_sf-2*ldr_opt);
-        lora_symbols *= lora_cr;
-        lora_symbols += lora_preamble_symbols + 0.25 + 8;
-        packet_cost_ms += lora_symbols * lora_symbol_time_ms;
-      }
-    
+    // Semtech's time-on-air formula (LoraAirtime.h). RNode's own left out
+    // the sync word's and start-of-frame's 4 symbols and the rounding up of
+    // the payload's symbols, so each frame was counted short.
+    lora_airtime::Radio radio;
+    radio.sf = lora_sf;
+    radio.cr = lora_cr;
+    radio.preamble_symbols = lora_preamble_symbols;
+    radio.low_datarate = lora_low_datarate;
+    radio.symbol_time_ms = lora_symbol_time_ms;
+    #if MODEM == SX1262 || MODEM == SX1280
+      radio.sx126x = true;
+    #else
+      radio.sx126x = false;
     #endif
+    const float packet_cost_ms = lora_airtime::ms(radio, written);
 
     uint16_t cb = current_airtime_bin();
     uint16_t nb = cb+1; if (nb == AIRTIME_BINS) { nb = 0; }
@@ -1988,6 +2006,7 @@ void transmit(uint16_t size) {
             kiss_indicate_error(ERROR_MODEM_TIMEOUT);
             kiss_indicate_error(ERROR_TXFAILED);
             led_indicate_error(5);
+            save_before_restart();
             hard_reset();
           }
 
@@ -2002,6 +2021,7 @@ void transmit(uint16_t size) {
         kiss_indicate_error(ERROR_MODEM_TIMEOUT);
         kiss_indicate_error(ERROR_TXFAILED);
         led_indicate_error(5);
+        save_before_restart();
         hard_reset();
       }
 
@@ -2106,6 +2126,7 @@ void lora_tx_service() {
     kiss_indicate_error(ERROR_MODEM_TIMEOUT);
     kiss_indicate_error(ERROR_TXFAILED);
     led_indicate_error(5);
+    save_before_restart();
     hard_reset();
   }
 }
@@ -3130,58 +3151,72 @@ void loop() {
     static bool     _wifi_watchdog_armed  = false;  // armed once WiFi first connects
     static uint32_t _wifi_lost_at         = 0;      // millis() when WiFi first lost
     static const uint32_t WIFI_GRACE_MS   = 15000;  // 15s grace before reboot
-    static const uint32_t HEAP_PRESSURE   = 28000;  // proactive cleanup before WiFi buffers starve
-    static const uint32_t HEAP_SEVERE     = 24000;  // trim path tables before restart threshold
-    static const uint32_t HEAP_CRITICAL   = 20000;  // 20KB minimum internal heap
-    static const uint32_t HEAP_RECOVERY   = 34000;  // hysteresis before restoring normal caps
     static uint8_t  _heap_pressure_stage  = HEAP_STAGE_NONE;
+    static heap_watch::FallbackCounter _heap_fallbacks;
 
     // ── Heap pressure check (runs always) ─────────────────────────────────
-    uint32_t free_heap = ESP.getFreeHeap();
-    if (_heap_pressure_stage == HEAP_STAGE_NONE && free_heap < HEAP_PRESSURE) {
-      Serial.printf("\r\n[WATCHDOG] HEAP PRESSURE: %u < %u — shedding announce/cache state\r\n",
-                    free_heap, HEAP_PRESSURE);
+    // Internal RAM, and on a V4 the PSRAM Reticulum's tables live in
+    // (HeapWatch.h): either can ask for relief; internal RAM alone for the
+    // restart.
+    auto heap_reading = [&]() {
+      heap_watch::Reading r;
+      r.internal_free = ESP.getFreeHeap();
+      r.psram = RNS::Utilities::OS::heap_in_psram();
+      r.psram_free = r.psram ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
+      r.new_fallbacks = _heap_fallbacks.since_last(RNS::Utilities::OS::heap_fallback_count());
+      return r;
+    };
+    heap_watch::Reading heap = heap_reading();
+    uint32_t free_heap = heap.internal_free;
+    heap_watch::Stage heap_wanted = heap_watch::wanted(heap);
+    if (_heap_pressure_stage == HEAP_STAGE_NONE && heap_wanted >= heap_watch::SHED) {
+      Serial.printf("\r\n[WATCHDOG] HEAP PRESSURE: internal %u psram %u fallbacks %u — shedding announce/table state\r\n",
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free, (unsigned)heap.new_fallbacks);
       apply_heap_relief(HEAP_STAGE_SHED);
       RNS::Transport::dump_stats();
       _heap_pressure_stage = HEAP_STAGE_SHED;
-      free_heap = ESP.getFreeHeap();
-      Serial.printf("[WATCHDOG] Heap after shedding: %u\r\n", free_heap);
+      heap = heap_reading();
+      free_heap = heap.internal_free;
+      heap_wanted = heap_watch::wanted(heap);
+      Serial.printf("[WATCHDOG] Heap after shedding: internal %u psram %u\r\n", (unsigned)heap.internal_free, (unsigned)heap.psram_free);
     }
 
-    if (_heap_pressure_stage < HEAP_STAGE_TRIM && free_heap < HEAP_SEVERE) {
-      Serial.printf("[WATCHDOG] HEAP SEVERE: %u < %u — trimming path-table caps\r\n",
-                    free_heap, HEAP_SEVERE);
+    if (_heap_pressure_stage < HEAP_STAGE_TRIM && heap_wanted >= heap_watch::TRIM) {
+      Serial.printf("[WATCHDOG] HEAP SEVERE: internal %u psram %u fallbacks %u — trimming path-table caps\r\n",
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free, (unsigned)heap.new_fallbacks);
       apply_heap_relief(HEAP_STAGE_TRIM);
       _heap_pressure_stage = HEAP_STAGE_TRIM;
-      free_heap = ESP.getFreeHeap();
-      Serial.printf("[WATCHDOG] Heap after trim: %u (path caps %u/%u)\r\n",
-                    free_heap,
+      heap = heap_reading();
+      free_heap = heap.internal_free;
+      Serial.printf("[WATCHDOG] Heap after trim: internal %u psram %u (path caps %u/%u)\r\n",
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free,
                     RNS::Transport::path_table_maxsize(),
                     RNS::Transport::probe_destination_enabled());
     }
 
-    if (free_heap < HEAP_CRITICAL) {
+    if (heap_watch::critical(heap)) {
       apply_heap_relief(_heap_pressure_stage >= HEAP_STAGE_TRIM
                           ? HEAP_STAGE_TRIM
                           : HEAP_STAGE_SHED);
-      free_heap = ESP.getFreeHeap();
+      heap = heap_reading();
+      free_heap = heap.internal_free;
 
-      if (free_heap >= HEAP_CRITICAL) {
-        Serial.printf("[WATCHDOG] Heap recovered to %u after emergency relief\r\n", free_heap);
+      if (!heap_watch::critical(heap)) {
+        Serial.printf("[WATCHDOG] Heap recovered to %u after emergency relief\r\n", (unsigned)free_heap);
       } else {
         capture_reset_report(RESET_CAUSE_HEAP_WATCHDOG, _heap_pressure_stage, free_heap, (int32_t)WiFi.status());
       Serial.printf("\r\n[WATCHDOG] CRITICAL: Free heap %u < %u — REBOOTING\r\n",
-                    free_heap, HEAP_CRITICAL);
+                    (unsigned)free_heap, (unsigned)heap_watch::INTERNAL_CRITICAL);
       Serial.printf("[WATCHDOG] Min free: %u  Max alloc: %u\r\n",
-                    ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
+                    (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
       Serial.flush();
       delay(100);
       ESP.restart();
       }
-    } else if (_heap_pressure_stage != HEAP_STAGE_NONE && free_heap > HEAP_RECOVERY) {
+    } else if (_heap_pressure_stage != HEAP_STAGE_NONE && heap_watch::recovered(heap)) {
       restore_path_caps_if_needed();
-      Serial.printf("[WATCHDOG] Heap recovered: %u > %u — restored steady-state caps\r\n",
-                    free_heap, HEAP_RECOVERY);
+      Serial.printf("[WATCHDOG] Heap recovered: internal %u psram %u — restored steady-state caps\r\n",
+                    (unsigned)heap.internal_free, (unsigned)heap.psram_free);
       _heap_pressure_stage = HEAP_STAGE_NONE;
     }
 
@@ -3192,7 +3227,7 @@ void loop() {
         _last_periodic_report = millis();
         uint32_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
         Serial.printf("[HEAP] free=%u min=%u max_alloc=%u psram=%u\r\n",
-                      free_heap, ESP.getMinFreeHeap(), ESP.getMaxAllocHeap(), psram_free);
+                      (unsigned)free_heap, (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getMaxAllocHeap(), (unsigned)psram_free);
         RNS::Transport::dump_whitelists();
       }
     }
@@ -3216,7 +3251,7 @@ void loop() {
         Serial.printf("\r\n[WATCHDOG] WiFi lost at %lu ms (grace %lu ms)\r\n",
                       _wifi_lost_at, WIFI_GRACE_MS);
         Serial.printf("[WATCHDOG] WiFi.status()=%d heap=%u min_heap=%u\r\n",
-                      (int)WiFi.status(), free_heap, ESP.getMinFreeHeap());
+                      (int)WiFi.status(), (unsigned)free_heap, (unsigned)ESP.getMinFreeHeap());
         Serial.flush();
       }
       // Check if grace period expired — unrecoverable, reboot
@@ -3225,11 +3260,12 @@ void loop() {
         Serial.printf("\r\n[WATCHDOG] WiFi down %lu ms — REBOOTING\r\n",
                       millis() - _wifi_lost_at);
         Serial.printf("[WATCHDOG] WiFi.status()=%d heap=%u\r\n",
-                      (int)WiFi.status(), ESP.getFreeHeap());
+                      (int)WiFi.status(), (unsigned)ESP.getFreeHeap());
         Serial.printf("[WATCHDOG] Bridged: L→T=%lu T→L=%lu\r\n",
                       firewall_state.packets_bridged_lora_to_tcp,
                       firewall_state.packets_bridged_tcp_to_lora);
         Serial.flush();
+        save_before_restart();
         delay(100);
         ESP.restart();
       }
@@ -3346,7 +3382,15 @@ void loop() {
     }
   }
 
-  #if MCU_VARIANT == MCU_ESP32 || MCU_VARIANT == MCU_NRF52
+  #if defined(FIREWALL_MODE)
+    // RTNode's USB serial is its log, nothing more: its replies are never
+    // sent (serial_write() does nothing in this build). What a host sends
+    // is read and dropped. It used to go to RNode's KISS parser, where a
+    // data frame went on air past the firewall and single commands stopped
+    // the radio, rewrote or erased the EEPROM settings, or restarted the
+    // node.
+    for (int n = 0; n < 64 && Serial.available() > 0; n++) { Serial.read(); }
+  #elif MCU_VARIANT == MCU_ESP32 || MCU_VARIANT == MCU_NRF52
       buffer_serial();
       if (!fifo_isempty(&serialFIFO)) serial_poll();
   #else
@@ -3489,6 +3533,7 @@ void button_event(uint8_t event, unsigned long duration) {
       if (duration > 5000) {
         Serial.println("[RTNode] Button hold >5s — rebooting into config mode");
         firewall_config_request = FIREWALL_CONFIG_MAGIC;
+        save_before_restart();
         delay(100);
         ESP.restart();
       } else if (duration > 700) {

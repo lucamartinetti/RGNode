@@ -15,7 +15,9 @@
 
 #include "Config.h"
 
-#if HAS_EEPROM
+#if HAS_EEPROM && MCU_VARIANT == MCU_ESP32
+    #include "NvsStorage.h"   // EEPROM, on ESP-IDF's NVS as Arduino's library kept it
+#elif HAS_EEPROM
     #include <EEPROM.h>
 #elif PLATFORM == PLATFORM_NRF52
 		#include <hal/nrf_rng.h>

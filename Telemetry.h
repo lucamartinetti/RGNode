@@ -28,7 +28,7 @@
 #include "TelemetryResponder.h"
 
 #if defined(ESP32)
-    #include <Preferences.h>
+    #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
     #include <WiFi.h>
     #include <esp_timer.h>
     #include <rom/rtc.h>
@@ -83,6 +83,45 @@ inline void telemetry_note_lora_airtime(float milliseconds) {
 #if defined(ESP32)
 static const char* TELEMETRY_NVS_NS    = "rtnode";
 static const char* TELEMETRY_NVS_BOOTS = "tlm_boots";
+
+// telemetry::Floors in NVS (TelemetryResponder.h): per slot, the requester's
+// address and the time in the newest request answered from it, so that a
+// recorded request is not answered again after a restart. The address is
+// kept with the time: a slot whose requester changed gives nothing.
+struct TelemetryFloorsNvs : telemetry::Floors {
+    static void key(char* out, size_t size, uint8_t slot) { snprintf(out, size, "tlm_floor%u", (unsigned)slot); }
+    bool get(const RNS::Bytes& address, double& timestamp) override {
+        if (address.size() != LxmfLite::HASH_LENGTH) return false;
+        Preferences prefs;
+        if (!prefs.begin(TELEMETRY_NVS_NS, true)) return false;
+        bool found = false;
+        uint8_t blob[LxmfLite::HASH_LENGTH + sizeof(double)];
+        for (uint8_t slot = 0; slot < telemetry::REQUESTERS && !found; slot++) {
+            char name[16];
+            key(name, sizeof(name), slot);
+            if (prefs.getBytesLength(name) == sizeof(blob) && prefs.getBytes(name, blob, sizeof(blob)) == sizeof(blob)
+                && memcmp(blob, address.data(), LxmfLite::HASH_LENGTH) == 0) {
+                memcpy(&timestamp, blob + LxmfLite::HASH_LENGTH, sizeof(double));
+                found = true;
+            }
+        }
+        prefs.end();
+        return found;
+    }
+    void put(uint8_t slot, const RNS::Bytes& address, double timestamp) override {
+        if (address.size() != LxmfLite::HASH_LENGTH || slot >= telemetry::REQUESTERS) return;
+        Preferences prefs;
+        if (!prefs.begin(TELEMETRY_NVS_NS, false)) return;
+        uint8_t blob[LxmfLite::HASH_LENGTH + sizeof(double)];
+        memcpy(blob, address.data(), LxmfLite::HASH_LENGTH);
+        memcpy(blob + LxmfLite::HASH_LENGTH, &timestamp, sizeof(double));
+        char name[16];
+        key(name, sizeof(name), slot);
+        prefs.putBytes(name, blob, sizeof(blob));
+        prefs.end();
+    }
+};
+static TelemetryFloorsNvs telemetry_floors;
 
 // One flash write per boot, and only with telemetry on.
 static void telemetry_count_boot() {
@@ -245,6 +284,9 @@ inline void telemetry_init() {
     settings.requester_count = FIREWALL_TELEMETRY_REQUESTERS;
     memcpy(settings.requesters, firewall_state.telemetry_requesters, sizeof(settings.requesters));
 
+#if defined(ESP32)
+    telemetry::keep_floors(&telemetry_floors);
+#endif
     if (telemetry::begin(settings, telemetry_collect)) {
 #if defined(ESP32)
         telemetry_count_boot();

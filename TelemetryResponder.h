@@ -73,6 +73,7 @@ struct Requester {
     RNS::Identity    identity = {RNS::Type::NONE};     // from its announce, kept once known
     RNS::Destination delivery = {RNS::Type::NONE};     // where replies to it go
     double           newest_request = 0;     // the time in the newest request answered
+    bool             floor_known = false;    // newest_request came from Floors (before a restart)
     RNS::Bytes       answered_id;            // that request's id
     uint8_t          repeat_proofs = 0;
     double           answered_at = 0;
@@ -124,6 +125,20 @@ struct State {
 // Made by begin(), so that a node with telemetry off holds none of it, and
 // one with it on holds it where Reticulum's other objects are.
 static State* state = nullptr;
+
+// The time in the newest request answered, per requester, kept where it
+// outlives a restart (NVS on the board: Telemetry.h). Without it, a request
+// recorded off the air was answered again after every restart: the floor
+// that refuses it was in RAM only. Given before begin(); none on a host
+// unless a test gives one.
+struct Floors {
+    virtual ~Floors() {}
+    // false when nothing is kept for this address.
+    virtual bool get(const RNS::Bytes& address, double& timestamp) = 0;
+    virtual void put(uint8_t slot, const RNS::Bytes& address, double timestamp) = 0;
+};
+static Floors* floors = nullptr;
+inline void keep_floors(Floors* store) { floors = store; }
 
 inline bool     started()  { return state != nullptr; }
 inline uint32_t replies()  { return started() ? state->replies : 0; }
@@ -196,7 +211,7 @@ static void on_packet(const RNS::Bytes& content, const RNS::Packet& packet) {
         state->step = Step::Prove;
         return;
     }
-    if (requester.answered && message.timestamp <= requester.newest_request) { reject("older than the last request answered"); return; }
+    if ((requester.answered || requester.floor_known) && message.timestamp <= requester.newest_request) { reject("older than the last request answered"); return; }
     if (requester.answered && now - requester.answered_at < REPLY_INTERVAL_S) { reject("too soon after the last reply"); return; }
 
     state->requester = (uint8_t)found;
@@ -254,6 +269,7 @@ static void verify() {
     // It is the requester's, and newer than any before it.
     requester.answered = true;
     requester.newest_request = state->timestamp;
+    if (floors) { floors->put(state->requester, requester.address, state->timestamp); }
     requester.answered_id = state->id;
     requester.repeat_proofs = 0;
     requester.answered_at = now;
@@ -367,7 +383,13 @@ inline bool begin(const Settings& settings, Collect collect) {
     state = new State();
     for (uint8_t i = 0; i < settings.requester_count && i < REQUESTERS; i++) {
         if (memcmp(settings.requesters[i], UNSET, LxmfLite::HASH_LENGTH) == 0) { continue; }
-        state->requesters[state->requester_count++].address = RNS::Bytes(settings.requesters[i], LxmfLite::HASH_LENGTH);
+        Requester& requester = state->requesters[state->requester_count++];
+        requester.address = RNS::Bytes(settings.requesters[i], LxmfLite::HASH_LENGTH);
+        double kept = 0;
+        if (floors && floors->get(requester.address, kept)) {
+            requester.newest_request = kept;
+            requester.floor_known = true;
+        }
     }
 
     state->destination = RNS::Destination(RNS::Transport::identity(), RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "lxmf", "delivery");

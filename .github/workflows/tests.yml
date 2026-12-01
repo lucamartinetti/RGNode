@@ -21,10 +21,16 @@ jobs:
           python-version: "3.12"
       - name: Python Reticulum and LXMF (for the vector checks)
         run: python -m pip install rns==1.6.1 lxmf==1.3.1 pytest==8.4.1
+      - name: Cryptographic libraries (libsodium; TF-PSA-Crypto 1.1.1 as on the board)
+        run: |
+          sudo apt-get install -y --no-install-recommends libsodium-dev
+          tests/host/ci_crypto.sh "$RUNNER_TEMP/tf-psa-crypto" >> "$GITHUB_ENV"
       - name: Native tests (parsers, codecs, decisions)
         run: tests/native/run.sh
       - name: Host tests (the Reticulum stack, with AddressSanitizer and UBSan)
         run: tests/host/run.sh
+      - name: Fuzzing (the receive path and the LXMF reader; libFuzzer, fixed seed)
+        run: tests/fuzz/run.sh 100000
       - name: Telemetry tables agree (firmware, collector, TELEMETRY.md)
         run: |
           c++ -std=c++17 -O2 -o "$RUNNER_TEMP/test_metrics" tests/native/test_metrics.cpp
@@ -32,11 +38,9 @@ jobs:
       - name: LXMF reads the node's telemetry reply and announce
         run: '"$RUNNER_TEMP/test_metrics" --emit | python tests/native/lxmf_vectors.py check'
       - name: Reticulum accepts the node's network stamps
-        run: |
-          D=tests/host/.deps
-          c++ -std=c++17 -O2 -Ilib/microReticulum/src -I$D/Crypto -o "$RUNNER_TEMP/test_net_stamp" \
-              tests/host/test_net_stamp.cpp $D/Crypto/SHA256.cpp $D/Crypto/Hash.cpp $D/Crypto/Crypto.cpp
-          "$RUNNER_TEMP/test_net_stamp" --emit | python tests/native/net_stamp_vectors.py check
+        run: ASAN_OPTIONS=detect_leaks=0 tests/host/.build/test_net_stamp --emit | python tests/native/net_stamp_vectors.py check
+      - name: Reticulum accepts the node's tokens, keys, encryption and signatures
+        run: ASAN_OPTIONS=detect_leaks=0 tests/host/.build/test_crypto_vectors --emit | python tests/native/crypto_vectors.py check
       - name: Collector and portal checks
         run: |
           python tests/collector_checks.py
@@ -91,3 +95,5 @@ jobs:
         run: tests/qemu_upgrade/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
       - name: The whole V4 firmware starts (tests/qemu_firmware)
         run: tests/qemu_firmware/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
+      - name: The cryptography against Reticulum's vectors, on the board's libraries
+        run: tests/qemu_crypto/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"

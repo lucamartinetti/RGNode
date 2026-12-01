@@ -487,10 +487,12 @@ main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
 | Run | What it checks |
 |-----|----------------|
 | `tests/host/run.sh` | The Reticulum stack (`lib/microReticulum`) built on Linux with AddressSanitizer and UndefinedBehaviorSanitizer: a node with fake LoRa and backbone interfaces, the firewall, the tables' limits, packets that used to crash it. Fetches the libraries at pinned commits first. |
+| `tests/fuzz/run.sh` | libFuzzer (clang) on what a node does with any frame from the air or a backbone, set up as a board is, and on the LXMF reader. Starts from valid packets; inputs that once crashed it stay in `tests/fuzz/regressions/`. |
 | `tests/native/run.sh` | Code with no library behind it: LXMF and telemetry encoding, the battery guard's decisions, the announce gate, the portal's rules, reconnect backoff. |
 | `tests/collector_checks.py` | The telemetry collector. |
 | `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |
-| `tests/qemu_upgrade/run.sh` | In QEMU: a node's files, settings and identity carry over from the previous ESP32 platform to this one, and back. |
+| `tests/qemu_upgrade/run.sh` | In QEMU: a node's files, settings and identity carry over from the previous ESP32 platform to this one, and back, and between Arduino's storage libraries and the firmware's own (ESP-IDF). |
+| `tests/qemu_crypto/run.sh` | In QEMU: the stack's cryptography on the board's own libraries (ESP-IDF's PSA Crypto on the SHA and AES units, libsodium) against Reticulum's results. |
 | `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rtnode_heltec_v4_emu`) starts as far as its setup portal. |
 | `tests/host_node/run.sh` | RTNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
 
