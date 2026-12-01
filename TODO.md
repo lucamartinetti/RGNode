@@ -104,6 +104,15 @@ then belong on the bench list at the end.
   namespaces and keys; `LittleFS` → esp_littlefs and POSIX.
   - Checked by: QEMU (`tests/qemu_upgrade`, both directions); build.
 
+## Found along the way
+
+- [ ] **18. `phone-path-silent` in `tests/host_node/run.sh` is flaky.** About
+  one run in two, one scenario's phone gets no path to a destination that
+  was never announced within the 30 s it waits. It happens on the base
+  branch (#7) as well (a different scenario each time), so none of this
+  branch's changes is the cause; the path request or its answer is lost
+  somewhere between the node, the server and the remote. To look into.
+
 ## Blocked
 
 **On a board:**
