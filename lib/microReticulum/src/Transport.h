@@ -486,6 +486,9 @@ namespace RNS {
 		static uint32_t ingress_dropped_count();
 		static void clear_caches_in_memory();   // heap pressure: half the reverse table, unproven link requests (keeps the duplicate filter)
 		static void dump_stats();
+		// The path table by distance and age, every 10 minutes, and every
+		// route in it every 30 (called from dump_stats()).
+		static void dump_paths(double now);
 		static void dump_whitelists();
 		static void exit_handler();
 
@@ -710,6 +713,13 @@ namespace RNS {
 		static uint32_t _packets_sent;
 		static uint32_t _packets_received;
 		static uint32_t _destinations_added;
+		// For dump_paths(): destinations pushed out of a full table since the
+		// last summary, by distance, and their summed age.
+		static uint32_t _paths_evicted[5];
+		static double _paths_evicted_age;
+		static uint32_t _paths_added;
+		static double _paths_last_summary;
+		static double _paths_last_list;
 		static size_t _last_memory;
 		static size_t _last_flash;
 	};

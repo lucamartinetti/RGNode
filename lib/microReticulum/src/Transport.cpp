@@ -330,6 +330,11 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 /*static*/ uint32_t Transport::_packets_sent = 0;
 /*static*/ uint32_t Transport::_packets_received = 0;
 /*static*/ uint32_t Transport::_destinations_added = 0;
+/*static*/ uint32_t Transport::_paths_evicted[5] = {0, 0, 0, 0, 0};
+/*static*/ double Transport::_paths_evicted_age = 0;
+/*static*/ uint32_t Transport::_paths_added = 0;
+/*static*/ double Transport::_paths_last_summary = 0;
+/*static*/ double Transport::_paths_last_list = 0;
 /*static*/ size_t Transport::_last_memory = 0;
 /*static*/ size_t Transport::_last_flash = 0;
 
@@ -2676,7 +2681,11 @@ static uint32_t ingress_dropped = 0;
 						// Anyone whose path request we forwarded gets the
 						// answer now (RETICULUM_BEHAVIOUR.md §2).
 						answer_forwarded_path_requests(packet);
-						DEBUG("DIAG: STORED path " + packet.destination_hash().toHex().substr(0,8) + " hops=" + std::to_string(announce_hops) + " iface=" + packet.receiving_interface().toString());
+						// One line per route taken: with the [PATH-] lines of
+						// cull_path_table() it is the table's history.
+						VERBOSEF("[PATH+] %s hops=%u %s %s", packet.destination_hash().toHex().substr(0,8).c_str(), (unsigned)announce_hops,
+						         is_new_dest ? "new" : "again", is_backbone_interface(packet.receiving_interface()) ? "WAN" : "LAN");
+						if (is_new_dest) { ++_paths_added; }
 
 						//TRACE("Transport::inbound: Destination " + packet.destination_hash().toHex() + " has data: " + packet.data().toHex());
 						//TRACE("Transport::inbound: Destination " + packet.destination_hash().toHex() + " has text: " + packet.data().toString());
@@ -4776,10 +4785,78 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	VERBOSEF("phl: %u rcp: %u lt: %u pl: %u al: %u tun: %u", _packet_hashlist.size(), _receipts.size(), _link_table.size(), _pending_links.size(), _active_links.size(), _tunnels.size());
 	VERBOSEF("bla: %u bma: %u", _firewall_local_addresses.size(), _firewall_mentioned_addresses.size());
 	VERBOSEF("pin: %u pout: %u padd: %u dpr: %u ikd: %u ia: %u\r\n", _packets_received, _packets_sent, _destinations_added, destination_path_responses, Identity::_known_destinations.size(), interface_announces);
+	dump_paths(OS::time());
 
 	_last_memory = mem_used;
 	_last_flash = flash_used;
 
+}
+
+// Distance and age bands of dump_paths().
+static uint8_t path_hop_bucket(uint8_t hops) {
+	return hops <= 1 ? 0 : hops <= 3 ? 1 : hops <= 6 ? 2 : hops <= 12 ? 3 : 4;
+}
+static uint8_t path_age_bucket(double age) {
+	return age < 1800 ? 0 : age < 7200 ? 1 : age < 21600 ? 2 : 3;
+}
+
+/*static*/ void Transport::dump_paths(double now) {
+	if (RNS::loglevel() < LOG_VERBOSE || now - _paths_last_summary < 600) return;
+	_paths_last_summary = now;
+
+	// Each destination counts once: its nearest live route and the last time
+	// any of its routes was heard or used.
+	uint32_t by_hops[5] = {0, 0, 0, 0, 0};
+	uint32_t by_age[4] = {0, 0, 0, 0};
+	uint32_t near_by_age[4] = {0, 0, 0, 0};
+	uint32_t routes = 0, wan = 0;
+	for (const auto& [dest_hash, deque] : _destination_table) {
+		uint8_t hops = 255;
+		double last = 0;
+		bool from_wan = false;
+		for (const auto& entry : deque) {
+			if (entry.hops < hops) hops = entry.hops;
+			if (entry.timestamp > last) last = entry.timestamp;
+			Interface iface = find_interface_from_hash(entry.receiving_interface);
+			if (iface && is_backbone_interface(iface)) from_wan = true;
+		}
+		routes += deque.size();
+		if (from_wan) ++wan;
+		++by_hops[path_hop_bucket(hops)];
+		++by_age[path_age_bucket(now - last)];
+		if (hops <= 3) ++near_by_age[path_age_bucket(now - last)];
+	}
+	uint32_t evicted = 0;
+	for (auto n : _paths_evicted) evicted += n;
+	OS::console("[PATHS] %u of %u destinations, %u routes, %u from WAN | hops 1:%u 2-3:%u 4-6:%u 7-12:%u 13+:%u"
+	            " | heard or used <30m:%u <2h:%u <6h:%u older:%u (within 3 hops: %u %u %u %u)\r\n",
+	            (unsigned)_destination_table.size(), (unsigned)_path_table_maxsize, (unsigned)routes, (unsigned)wan,
+	            by_hops[0], by_hops[1], by_hops[2], by_hops[3], by_hops[4],
+	            by_age[0], by_age[1], by_age[2], by_age[3],
+	            near_by_age[0], near_by_age[1], near_by_age[2], near_by_age[3]);
+	OS::console("[PATHS] last 10 min: %u new, %u pushed out (hops 1:%u 2-3:%u 4-6:%u 7-12:%u 13+:%u), their mean age %u min\r\n",
+	            (unsigned)_paths_added, (unsigned)evicted,
+	            _paths_evicted[0], _paths_evicted[1], _paths_evicted[2], _paths_evicted[3], _paths_evicted[4],
+	            (unsigned)(evicted ? _paths_evicted_age / evicted / 60 : 0));
+	_paths_added = 0;
+	_paths_evicted_age = 0;
+	for (auto& n : _paths_evicted) n = 0;
+
+	// Every route, every 30 minutes: destination:hops:minutes since heard or
+	// used, W for a route learnt on the WAN side.
+	if (now - _paths_last_list < 1800) return;
+	_paths_last_list = now;
+	uint16_t n = 0;
+	for (const auto& [dest_hash, deque] : _destination_table) {
+		for (const auto& entry : deque) {
+			if (n % 8 == 0) OS::console("[PATHS] list:");
+			Interface iface = find_interface_from_hash(entry.receiving_interface);
+			OS::console(" %s:%u:%u%s", dest_hash.toHex().substr(0,8).c_str(), (unsigned)entry.hops,
+			            (unsigned)((now - entry.timestamp) / 60), (iface && is_backbone_interface(iface)) ? "W" : "");
+			if (++n % 8 == 0) OS::console("\r\n");
+		}
+	}
+	if (n % 8 != 0) OS::console("\r\n");
 }
 
 /*static*/ void Transport::dump_whitelists() {
@@ -4877,7 +4954,11 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 		uint16_t count = 0;
 		for (const auto& [dest_hash, last] : by_age) {
 			if (_destination_table.size() <= _path_table_maxsize) break;
-			TRACE("Transport::cull_path_table: Removing destination " + dest_hash.toHex() + " from path table (last used " + std::to_string(now - last) + " s ago)");
+			uint8_t hops = 255;
+			for (const auto& entry : _destination_table[dest_hash]) { if (entry.hops < hops) hops = entry.hops; }
+			VERBOSEF("[PATH-] %s hops=%u age=%us", dest_hash.toHex().substr(0,8).c_str(), (unsigned)hops, (unsigned)(now - last));
+			++_paths_evicted[path_hop_bucket(hops)];
+			_paths_evicted_age += now - last;
 			_destination_table.erase(dest_hash);
 			++count;
 		}
