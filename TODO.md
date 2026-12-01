@@ -32,7 +32,7 @@ then belong on the bench list at the end.
     TX timeout or the portal forgets every route. Save first, except when
     the restart is for lack of memory.
   - Checked by: host for the save; build; board for the restart.
-- [ ] **4. The heap watchdog watches the heap the stack uses.**
+- [x] **4. The heap watchdog watches the heap the stack uses.**
   - What: it measures internal RAM only, while on the V4 Reticulum's tables
     live in PSRAM. Watch both. Under pressure, trim the announce, reverse
     and link tables rather than the duplicate filter, whose loss invites

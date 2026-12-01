@@ -47,6 +47,14 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   the button held, the log port's `restart`) lost every path learnt since
   the last daily save. Paths and known destinations are now saved first;
   not before a restart for want of memory, which saving needs.
+- The heap watchdog looked at internal RAM only, while on the V4 Reticulum's
+  tables live in PSRAM: it noticed PSRAM filling up only once Reticulum had
+  started taking the internal RAM WiFi needs. Low PSRAM, and allocations
+  falling back to internal RAM, now call for relief too (`HeapWatch.h`).
+  The relief no longer clears the duplicate filter and the anti-replay
+  blobs (about 5 KB, and a replayed packet was then passed on again); it
+  releases the older half of the reverse table and the link requests still
+  waiting for a proof instead.
 - LoRa: after each transmission the next frame skipped its random contention
   window (its start was never reset, so all the time since the last frame
   counted as waited), and nodes relaying the same packet transmitted

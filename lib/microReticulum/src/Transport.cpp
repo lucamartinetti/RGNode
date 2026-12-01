@@ -4640,18 +4640,26 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 /*static*/ void Transport::clear_caches_in_memory() {
 	TRACE("Transport::clear_caches_in_memory()");
 
-	// Clear the packet hashlist (duplicate detection, ~100 × 40 bytes = ~4KB)
-	if (!_packet_hashlist.empty()) {
-		size_t before = _packet_hashlist.size();
-		_packet_hashlist.clear();
-		DEBUGF("Transport::clear_caches_in_memory: cleared %d packet hashlist entries", before);
+	// The packet hashlist (the duplicate filter, ~4 KB) and the anti-replay
+	// blobs (~1 KB) stay: clearing them freed little and let replays in.
+	// What can grow large goes instead: the older half of the reverse table
+	// (an entry per packet passed on, up to RNS_REVERSE_TABLE_MAX; a proof
+	// that late rarely comes) and the link requests still waiting for their
+	// proof (established links stay).
+	if (!_reverse_table.empty()) {
+		const size_t before = _reverse_table.size();
+		_reverse_table.erase(_reverse_table.begin(), _reverse_table.begin() + before / 2 + (before % 2));
+		DEBUGF("Transport::clear_caches_in_memory: released %d of %d reverse table entries", (int)(before - _reverse_table.size()), (int)before);
 	}
-
-	// Clear global anti-replay blobs (capped at 8 × ~80 bytes = ~640 bytes)
-	if (!_global_blobs.empty()) {
-		size_t before = _global_blobs.size();
-		_global_blobs.clear();
-		DEBUGF("Transport::clear_caches_in_memory: cleared %d global blobs", before);
+	{
+		size_t released = 0;
+		for (auto it = _link_table.begin(); it != _link_table.end(); ) {
+			if (!it->second._validated) { it = _link_table.erase(it); ++released; }
+			else { ++it; }
+		}
+		if (released) {
+			DEBUGF("Transport::clear_caches_in_memory: released %d link requests waiting for a proof", (int)released);
+		}
 	}
 
 	// Clear announce rate table

@@ -45,6 +45,7 @@ void save_before_restart();
 #include "Advertise.h"
 #include "StampStore.h"
 #include "IdentityKeep.h"
+#include "HeapWatch.h"
 #include "Telemetry.h"
 #include "BleInterface.h"
 #include "MdnsService.h"
@@ -482,7 +483,7 @@ static void trim_path_caps_for_pressure() {
 static void apply_heap_relief(uint8_t heap_stage) {
   if (heap_stage >= HEAP_STAGE_SHED) {
     RNS::Transport::drop_announce_queues();
-    RNS::Transport::clear_caches_in_memory();  // clear packet hashlist, global blobs, rate table
+    RNS::Transport::clear_caches_in_memory();  // reverse entries, unproven link requests (not the duplicate filter)
   }
 
   if (heap_stage >= HEAP_STAGE_TRIM) {
@@ -3162,58 +3163,72 @@ void loop() {
     static bool     _wifi_watchdog_armed  = false;  // armed once WiFi first connects
     static uint32_t _wifi_lost_at         = 0;      // millis() when WiFi first lost
     static const uint32_t WIFI_GRACE_MS   = 15000;  // 15s grace before reboot
-    static const uint32_t HEAP_PRESSURE   = 28000;  // proactive cleanup before WiFi buffers starve
-    static const uint32_t HEAP_SEVERE     = 24000;  // trim path tables before restart threshold
-    static const uint32_t HEAP_CRITICAL   = 20000;  // 20KB minimum internal heap
-    static const uint32_t HEAP_RECOVERY   = 34000;  // hysteresis before restoring normal caps
     static uint8_t  _heap_pressure_stage  = HEAP_STAGE_NONE;
+    static heap_watch::FallbackCounter _heap_fallbacks;
 
     // ── Heap pressure check (runs always) ─────────────────────────────────
-    uint32_t free_heap = ESP.getFreeHeap();
-    if (_heap_pressure_stage == HEAP_STAGE_NONE && free_heap < HEAP_PRESSURE) {
-      Serial.printf("\r\n[WATCHDOG] HEAP PRESSURE: %u < %u — shedding announce/cache state\r\n",
-                    free_heap, HEAP_PRESSURE);
+    // Internal RAM, and on a V4 the PSRAM Reticulum's tables live in
+    // (HeapWatch.h): either can ask for relief; internal RAM alone for the
+    // restart.
+    auto heap_reading = [&]() {
+      heap_watch::Reading r;
+      r.internal_free = ESP.getFreeHeap();
+      r.psram = RNS::Utilities::OS::heap_in_psram();
+      r.psram_free = r.psram ? heap_caps_get_free_size(MALLOC_CAP_SPIRAM) : 0;
+      r.new_fallbacks = _heap_fallbacks.since_last(RNS::Utilities::OS::heap_fallback_count());
+      return r;
+    };
+    heap_watch::Reading heap = heap_reading();
+    uint32_t free_heap = heap.internal_free;
+    heap_watch::Stage heap_wanted = heap_watch::wanted(heap);
+    if (_heap_pressure_stage == HEAP_STAGE_NONE && heap_wanted >= heap_watch::SHED) {
+      Serial.printf("\r\n[WATCHDOG] HEAP PRESSURE: internal %u psram %u fallbacks %u — shedding announce/table state\r\n",
+                    heap.internal_free, heap.psram_free, heap.new_fallbacks);
       apply_heap_relief(HEAP_STAGE_SHED);
       RNS::Transport::dump_stats();
       _heap_pressure_stage = HEAP_STAGE_SHED;
-      free_heap = ESP.getFreeHeap();
-      Serial.printf("[WATCHDOG] Heap after shedding: %u\r\n", free_heap);
+      heap = heap_reading();
+      free_heap = heap.internal_free;
+      heap_wanted = heap_watch::wanted(heap);
+      Serial.printf("[WATCHDOG] Heap after shedding: internal %u psram %u\r\n", heap.internal_free, heap.psram_free);
     }
 
-    if (_heap_pressure_stage < HEAP_STAGE_TRIM && free_heap < HEAP_SEVERE) {
-      Serial.printf("[WATCHDOG] HEAP SEVERE: %u < %u — trimming path-table caps\r\n",
-                    free_heap, HEAP_SEVERE);
+    if (_heap_pressure_stage < HEAP_STAGE_TRIM && heap_wanted >= heap_watch::TRIM) {
+      Serial.printf("[WATCHDOG] HEAP SEVERE: internal %u psram %u fallbacks %u — trimming path-table caps\r\n",
+                    heap.internal_free, heap.psram_free, heap.new_fallbacks);
       apply_heap_relief(HEAP_STAGE_TRIM);
       _heap_pressure_stage = HEAP_STAGE_TRIM;
-      free_heap = ESP.getFreeHeap();
-      Serial.printf("[WATCHDOG] Heap after trim: %u (path caps %u/%u)\r\n",
-                    free_heap,
+      heap = heap_reading();
+      free_heap = heap.internal_free;
+      Serial.printf("[WATCHDOG] Heap after trim: internal %u psram %u (path caps %u/%u)\r\n",
+                    heap.internal_free, heap.psram_free,
                     RNS::Transport::path_table_maxsize(),
                     RNS::Transport::probe_destination_enabled());
     }
 
-    if (free_heap < HEAP_CRITICAL) {
+    if (heap_watch::critical(heap)) {
       apply_heap_relief(_heap_pressure_stage >= HEAP_STAGE_TRIM
                           ? HEAP_STAGE_TRIM
                           : HEAP_STAGE_SHED);
-      free_heap = ESP.getFreeHeap();
+      heap = heap_reading();
+      free_heap = heap.internal_free;
 
-      if (free_heap >= HEAP_CRITICAL) {
+      if (!heap_watch::critical(heap)) {
         Serial.printf("[WATCHDOG] Heap recovered to %u after emergency relief\r\n", free_heap);
       } else {
         capture_reset_report(RESET_CAUSE_HEAP_WATCHDOG, _heap_pressure_stage, free_heap, (int32_t)WiFi.status());
       Serial.printf("\r\n[WATCHDOG] CRITICAL: Free heap %u < %u — REBOOTING\r\n",
-                    free_heap, HEAP_CRITICAL);
+                    free_heap, heap_watch::INTERNAL_CRITICAL);
       Serial.printf("[WATCHDOG] Min free: %u  Max alloc: %u\r\n",
                     ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
       Serial.flush();
       delay(100);
       ESP.restart();
       }
-    } else if (_heap_pressure_stage != HEAP_STAGE_NONE && free_heap > HEAP_RECOVERY) {
+    } else if (_heap_pressure_stage != HEAP_STAGE_NONE && heap_watch::recovered(heap)) {
       restore_path_caps_if_needed();
-      Serial.printf("[WATCHDOG] Heap recovered: %u > %u — restored steady-state caps\r\n",
-                    free_heap, HEAP_RECOVERY);
+      Serial.printf("[WATCHDOG] Heap recovered: internal %u psram %u — restored steady-state caps\r\n",
+                    heap.internal_free, heap.psram_free);
       _heap_pressure_stage = HEAP_STAGE_NONE;
     }
 
