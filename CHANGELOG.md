@@ -23,6 +23,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   tests, the telemetry and network stamp checks against Reticulum and LXMF,
   the collector and portal checks, and the V4, V4 R8 and V3 builds, on every
   push.
+- QEMU tests: `tests/qemu_upgrade` (a node's files and settings across the
+  platform change) and `tests/qemu_firmware` (the whole V4 firmware starts,
+  in the emulator build `rtnode_heltec_v4_emu`), with `tests/qemu_power`, in
+  CI.
 - PLATFORM.md: what the firmware depends on, which libraries to keep or
   replace, and a step-by-step way off Arduino onto plain ESP-IDF.
 
