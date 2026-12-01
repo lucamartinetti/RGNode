@@ -27,38 +27,55 @@
 #include <list>
 #include <string>
 
+// The size is taken once at open and the position kept here: the stack reads
+// files a byte at a time (FileStream::read() asks available() first), and
+// finding the size with fseek()/ftell() each time dropped stdio's buffer, so
+// on LittleFS every byte was a read of its own (the path table took 25 s to
+// load on a V4).
 class PosixFileStream : public RNS::FileStreamImpl {
 public:
-	PosixFileStream(FILE* file, const std::string& name) : _file(file), _name(name) {}
+	PosixFileStream(FILE* file, const std::string& name, bool append) : _file(file), _name(name) {
+		struct stat st;
+		if (fstat(fileno(file), &st) == 0) {
+			_size = (size_t)st.st_size;
+		}
+		else if (fseek(file, 0, SEEK_END) == 0) {
+			const long end = ftell(file);
+			_size = end < 0 ? 0 : (size_t)end;
+			fseek(file, 0, SEEK_SET);
+		}
+		_position = append ? _size : 0;
+		// Fewer, larger writes to the filesystem than stdio's default buffer.
+		setvbuf(file, nullptr, _IOFBF, 512);
+	}
 	virtual ~PosixFileStream() { close(); }
 
 	const char* name() override { return _name.c_str(); }
-	size_t size() override {
-		if (!_file) return 0;
-		const long at = ftell(_file);
-		if (at < 0 || fseek(_file, 0, SEEK_END) != 0) return 0;
-		const long end = ftell(_file);
-		fseek(_file, at, SEEK_SET);
-		return end < 0 ? 0 : (size_t)end;
-	}
+	size_t size() override { return _size; }
 	void close() override {
 		if (_file) {
 			fclose(_file);
 			_file = nullptr;
 		}
 	}
-	size_t write(uint8_t byte) override { return _file && fputc(byte, _file) != EOF ? 1 : 0; }
-	size_t write(const uint8_t* buffer, size_t size) override { return _file && size ? fwrite(buffer, 1, size, _file) : 0; }
-	int available() override {
-		if (!_file) return 0;
-		const long at = ftell(_file);
-		const size_t total = size();
-		return (at < 0 || (size_t)at >= total) ? 0 : (int)(total - (size_t)at);
+	size_t write(uint8_t byte) override {
+		if (!_file || fputc(byte, _file) == EOF) return 0;
+		moved(1);
+		return 1;
 	}
+	size_t write(const uint8_t* buffer, size_t size) override {
+		if (!_file || !size) return 0;
+		const size_t wrote = fwrite(buffer, 1, size, _file);
+		moved(wrote);
+		return wrote;
+	}
+	int available() override { return (_file && _position < _size) ? (int)(_size - _position) : 0; }
 	int read() override {
 		if (!_file) return -1;
 		const int c = fgetc(_file);
-		return c == EOF ? -1 : c;
+		if (c == EOF) return -1;
+		_position++;
+		return c;
 	}
 	int peek() override {
 		if (!_file) return -1;
@@ -70,8 +87,14 @@ public:
 	void flush() override { if (_file) fflush(_file); }
 
 private:
+	void moved(size_t count) {
+		_position += count;
+		if (_position > _size) _size = _position;
+	}
 	FILE*       _file;
 	std::string _name;
+	size_t      _size = 0;
+	size_t      _position = 0;
 };
 
 class PosixFileSystem : public RNS::FileSystemImpl {
@@ -137,7 +160,7 @@ public:
 		if (file_mode == RNS::FileStream::MODE_READ && !file_exists(file_path)) return {RNS::Type::NONE};
 		FILE* file = fopen(path.c_str(), mode);
 		if (!file) return {RNS::Type::NONE};
-		return RNS::FileStream(new PosixFileStream(file, file_path));
+		return RNS::FileStream(new PosixFileStream(file, file_path, file_mode == RNS::FileStream::MODE_APPEND));
 	}
 
 	bool remove_file(const char* file_path) override { return unlink(full(file_path).c_str()) == 0; }
