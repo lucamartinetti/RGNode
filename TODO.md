@@ -67,7 +67,7 @@ then belong on the bench list at the end.
   - What: the newest request answered per collector is in RAM only, so a
     recorded request is answered again after every restart. Keep it in NVS.
   - Checked by: native/host; QEMU for NVS.
-- [ ] **10. The USB host's KISS commands in firewall mode.**
+- [x] **10. The USB host's KISS commands in firewall mode.**
   - What: a data frame from the host goes on air past the firewall, and
     single commands stop the radio or erase settings. Keep what the flasher
     and the setup tools need and refuse the rest.

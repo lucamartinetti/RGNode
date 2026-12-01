@@ -184,6 +184,12 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- In firewall mode, what a host sent over USB still went to RNode's KISS
+  parser, though nothing ever answered it: a data frame went on air past
+  the firewall, and single commands stopped the radio, rewrote or erased the
+  settings in EEPROM, or restarted the node. RTNode's USB serial is its log;
+  what comes in is now read and dropped. (The WiFi KISS port, 7633, was
+  already never opened.)
 - Telemetry: a request recorded off the air was answered again after every
   restart; the newest request answered from each collector was kept in RAM
   only. It is now kept in NVS, and after a restart a request no newer than

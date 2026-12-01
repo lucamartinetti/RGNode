@@ -102,6 +102,7 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 /*static*/ std::vector<Transport::CachedAnnounce> Transport::_announce_cache;
 /*static*/ std::vector<std::pair<Bytes, Transport::ReverseEntry>> Transport::_reverse_table;
 /*static*/ std::map<Bytes, Transport::LinkEntry> Transport::_link_table;
+/*static*/ std::map<Bytes, Transport::AnnounceHistory> Transport::_announce_history;
 /*static*/ std::map<Bytes, Transport::AnnounceEntry> Transport::_held_announces;
 /*static*/ std::set<HAnnounceHandler> Transport::_announce_handlers;
 /*static*/ std::map<Bytes, Transport::TunnelEntry> Transport::_tunnels;
@@ -510,6 +511,9 @@ static uint32_t ingress_dropped = 0;
 	size_t _jobs_heap_entry = OS::heap_available();
 
 	std::vector<Packet> outgoing;
+	// Links whose watchdog runs once the jobs are done: it may send (a
+	// keepalive, a LINKCLOSE), and outbound() waits for the jobs to finish.
+	std::vector<Link> watched_links;
 	std::set<Bytes> path_requests;
 	int count;
 	_jobs_running = true;
@@ -526,6 +530,7 @@ static uint32_t ingress_dropped = 0;
 			if (OS::time() > (_links_last_checked + _links_check_interval)) {
 				std::set<Link> pending_links(_pending_links);
 				for (auto& link : pending_links) {
+					watched_links.push_back(link);
 					if (link.status() == Type::Link::CLOSED) {
 						// If we are not a Transport Instance, finding a pending link
 						// that was never activated will trigger removal of the path
@@ -567,6 +572,7 @@ static uint32_t ingress_dropped = 0;
 				}
 				std::set<Link> active_links(_active_links);
 				for (auto& link : active_links) {
+					watched_links.push_back(link);
 					if (link.status() == Type::Link::CLOSED) {
 						_active_links.erase(link);
 					}
@@ -987,6 +993,17 @@ static uint32_t ingress_dropped = 0;
 	// 		VERBOSEF("[HEAP-TEL] jobs: %d bytes (heap=%u)", _jobs_delta, (uint32_t)_jobs_heap_exit);
 	// 	}
 	// }
+
+	// The links' watchdogs (Link::watchdog_job); one closed now leaves the
+	// tables at the next pass.
+	for (auto& link : watched_links) {
+		try {
+			link.watchdog_job();
+		}
+		catch (std::exception& e) {
+			ERRORF("Link watchdog failed: %s", e.what());
+		}
+	}
 
 	// CBA send announce retransmission packets
 	for (auto& packet : outgoing) {
@@ -2522,8 +2539,23 @@ static uint32_t ingress_dropped = 0;
 					// All valid announces coexist; select_path() picks best at forwarding time.
 					Bytes random_blob = packet.data().mid(Type::Identity::KEYSIZE/8 + Type::Identity::NAME_HASH_LENGTH/8, Type::Identity::RANDOM_HASH_LENGTH/8);
 
-					// Step 1: Anti-replay via global blob set
+					// Step 1: Anti-replay via global blob set (the last
+					// announces heard, for any destination).
+					// Step 2: Reticulum's own check, per destination: a blob
+					// heard before for it is a replay, and an announce with
+					// more hops than the path it would join must be newer
+					// than the newest heard (Transport.inbound, "Make sure we
+					// haven't heard the random blob before, so announces
+					// can't be replayed to forge paths"). The global set
+					// holds 16 blobs for all destinations, so on a busy
+					// network an announce recorded minutes earlier passed it,
+					// and its replay refreshed an old path as the newest.
+					// As in Reticulum, a blob is remembered only for an
+					// announce that is taken.
 					if (std::find(_global_blobs.begin(), _global_blobs.end(), random_blob) != _global_blobs.end()) {
+						should_add = false;
+					} else if (!announce_is_fresh(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops())) {
+						DEBUG("Announce for " + packet.destination_hash().toHex() + " heard before, or older than one heard, with more hops: ignored");
 						should_add = false;
 					} else {
 						should_add = true;
@@ -4836,8 +4868,64 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 			DEBUG("Removed " + std::to_string(count) + " path(s) from path table");
 		}
 	}
+
+	// The announce histories of destinations with no path left go too.
+	for (auto it = _announce_history.begin(); it != _announce_history.end(); ) {
+		auto paths = _destination_table.find(it->first);
+		if (paths == _destination_table.end() || paths->second.empty()) { it = _announce_history.erase(it); }
+		else { ++it; }
+	}
 }
 	
+bool Transport::AnnounceHistory::has(const Bytes& blob) const {
+	if (blob.size() != 10) return false;
+	for (uint8_t i = 0; i < count; i++) {
+		if (memcmp(blobs[i], blob.data(), 10) == 0) return true;
+	}
+	return false;
+}
+
+void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted) {
+	if (blob.size() == 10) {
+		memcpy(blobs[next], blob.data(), 10);
+		next = (uint8_t)((next + 1) % ANNOUNCE_HISTORY_BLOBS);
+		if (count < ANNOUNCE_HISTORY_BLOBS) count++;
+	}
+	if (emitted > newest_emitted) newest_emitted = emitted;
+}
+
+// Whether an announce may join its destination's paths, as Reticulum decides
+// (Transport.inbound): never one whose random blob was heard for it before;
+// with no more hops than its best live path, any other; with more, only one
+// emitted after the newest heard. The history goes with the destination's
+// last path, as Reticulum's goes with its path entry. Records the announce
+// when it may join.
+/*static*/ bool Transport::announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops) {
+	const double now = OS::time();
+	auto paths = _destination_table.find(destination_hash);
+	bool has_live_path = false;
+	uint8_t best_hops = 0xFF;
+	if (paths != _destination_table.end()) {
+		for (const auto& entry : paths->second) {
+			if (entry.is_expired(now)) continue;
+			has_live_path = true;
+			if (entry.hops < best_hops) best_hops = entry.hops;
+		}
+	}
+	if (paths == _destination_table.end() || paths->second.empty()) {
+		_announce_history.erase(destination_hash);
+	}
+	AnnounceHistory& history = _announce_history[destination_hash];
+	if (history.has(random_blob)) {
+		return false;
+	}
+	if (has_live_path && hops > best_hops && emitted <= history.newest_emitted) {
+		return false;
+	}
+	history.add(random_blob, emitted);
+	return true;
+}
+
 // The reverse table holds an entry per packet passed on until its proof comes
 // back or 30 minutes pass. It had no cap, so a peer sending unique packets to
 // a reachable destination grew it at line rate. At the cap the oldest entry

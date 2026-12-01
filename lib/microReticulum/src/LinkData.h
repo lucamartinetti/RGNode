@@ -59,6 +59,7 @@ namespace RNS {
 		uint16_t _stale_time = Type::Link::STALE_TIME;
 		bool _watchdog_lock = false;
 		double _activated_at = 0.0;
+		double _stale_since = 0.0;   // when the watchdog found it stale
 		// CBA LINK
 		//Type::Destination::types _type = Type::Destination::LINK;
 		Destination _owner = {Type::NONE};

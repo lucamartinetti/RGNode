@@ -3394,7 +3394,15 @@ void loop() {
     }
   }
 
-  #if MCU_VARIANT == MCU_ESP32 || MCU_VARIANT == MCU_NRF52
+  #if defined(FIREWALL_MODE)
+    // RTNode's USB serial is its log, nothing more: its replies are never
+    // sent (serial_write() does nothing in this build). What a host sends
+    // is read and dropped. It used to go to RNode's KISS parser, where a
+    // data frame went on air past the firewall and single commands stopped
+    // the radio, rewrote or erased the EEPROM settings, or restarted the
+    // node.
+    for (int n = 0; n < 64 && Serial.available() > 0; n++) { Serial.read(); }
+  #elif MCU_VARIANT == MCU_ESP32 || MCU_VARIANT == MCU_NRF52
       buffer_serial();
       if (!fifo_isempty(&serialFIFO)) serial_poll();
   #else

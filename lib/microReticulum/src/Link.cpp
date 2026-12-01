@@ -660,6 +660,9 @@ void Link::had_outbound(bool is_keepalive /*= false*/) {
 	if (!is_keepalive) {
 		_object->_last_data = _object->_last_outbound;
 	}
+	else {
+		_object->_last_keepalive = _object->_last_outbound;
+	}
 }
 
 /*
@@ -738,8 +741,64 @@ void Link::link_closed() {
 	}
 }
 
-// CBA TODO Implement watchdog
+// Reticulum runs a link's watchdog as a thread (Link.__watchdog_job); here
+// Transport's jobs call watchdog_job() for every pending and active link.
 void Link::start_watchdog() {
+}
+
+// One pass of Reticulum's link watchdog. A link still being set up after its
+// establishment timeout is closed; the initiator of a quiet active link sends
+// keepalives; an active link that has heard nothing for its stale time goes
+// stale, and is closed, with a LINKCLOSE, a little later (Reticulum waits
+// RTT x keepalive timeout factor + STALE_GRACE, at most WATCHDOG_MAX_SLEEP).
+// Before, a link left the tables only on a LINKCLOSE from its peer.
+void Link::watchdog_job() {
+	assert(_object);
+	if (_object->_status == Type::Link::CLOSED || _object->_watchdog_lock) {
+		return;
+	}
+	const double now = OS::time();
+	switch (_object->_status) {
+	case Type::Link::PENDING:
+	case Type::Link::HANDSHAKE:
+		if (now >= _object->_request_time + _object->_establishment_timeout) {
+			DEBUGF("Link %s establishment timed out", link_id().toHex().c_str());
+			_object->_status = Type::Link::CLOSED;
+			_object->_teardown_reason = Type::Link::TIMEOUT;
+			link_closed();
+		}
+		break;
+	case Type::Link::ACTIVE: {
+		const double last_inbound = std::max(std::max(_object->_last_inbound, _object->_last_proof), _object->_activated_at);
+		if (now >= last_inbound + _object->_keepalive || now >= _object->_last_outbound + _object->_keepalive) {
+			if (_object->_initiator && now >= _object->_last_keepalive + _object->_keepalive) {
+				send_keepalive();
+			}
+			if (now >= last_inbound + _object->_stale_time) {
+				DEBUGF("Link %s is stale", link_id().toHex().c_str());
+				_object->_status = Type::Link::STALE;
+				_object->_stale_since = now;
+			}
+		}
+		break;
+	}
+	case Type::Link::STALE: {
+		const double grace = std::min((double)Type::Link::WATCHDOG_MAX_SLEEP,
+		                              _object->_rtt * _object->_keepalive_timeout_factor + Type::Link::STALE_GRACE);
+		if (now >= _object->_stale_since + grace) {
+			DEBUGF("Link %s timed out", link_id().toHex().c_str());
+			Packet teardown_packet(*this, _object->_link_id, Type::Packet::DATA, Type::Packet::LINKCLOSE);
+			teardown_packet.send();
+			had_outbound();
+			_object->_status = Type::Link::CLOSED;
+			_object->_teardown_reason = Type::Link::TIMEOUT;
+			link_closed();
+		}
+		break;
+	}
+	default:
+		break;
+	}
 }
 
 
