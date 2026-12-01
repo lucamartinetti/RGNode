@@ -87,7 +87,7 @@ then belong on the bench list at the end.
 
 - [x] **13. Remove tracked junk:** `crash.log`, `log.log`, `nohup.out`,
   `issue.txt`, `platformio.ini.bak`, `rnodethv3_firmware.bin`, the root
-  `rtnode_firmware.zip` (gitignored, yet tracked).
+  `rgnode_firmware.zip` (gitignored, yet tracked).
 - [x] **14. `-Wno-format` off;** fix what it hides in first-party code.
 - [x] **15. Heltec builds without the RNode console, SD and SPIFFS**, which
   they link but cannot reach.

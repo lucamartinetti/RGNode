@@ -1,6 +1,6 @@
 # Platform: libraries, and the way off Arduino
 
-What the `rtnode_heltec_v3`, `rtnode_heltec_v4` and `rtnode_heltec_v4_r8`
+What the `rgnode_heltec_v3`, `rgnode_heltec_v4` and `rgnode_heltec_v4_r8`
 builds depend on, whether each dependency is the right one, and how to reach
 plain ESP-IDF while always keeping a working firmware. Numbers come from the
 V4 build's map file and from grep over the sources it compiles (about 19,700

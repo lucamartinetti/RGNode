@@ -106,7 +106,7 @@ In order of work. Line numbers are on main (02cd8c7).
 
 Bring the CherryUSB subset over from the proof of concept into `lib/CherryUSB/`,
 with its `UPSTREAM` and `LICENSE` files. Only the V4 builds compile it (a
-build flag, `RTNODE_ETH_USB=1`, in the two `rtnode_heltec_v4*` envs).
+build flag, `RTNODE_ETH_USB=1`, in the two `rgnode_heltec_v4*` envs).
 
 The changes it already carries, each marked `RTNode` in the source:
 

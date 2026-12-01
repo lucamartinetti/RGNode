@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  Emulator.h — what the firmware needs to start in Espressif's QEMU
 //
-//  Only in the emulator build (rtnode_heltec_v4_emu, RTNODE_EMULATED); a
+//  Only in the emulator build (rgnode_heltec_v4_emu, RTNODE_EMULATED); a
 //  board build compiles none of this.
 //
 //  QEMU has no ADC. ESP-IDF 5+ calibrates it in a start-up constructor

@@ -30,7 +30,7 @@ fragments, and packets reassembled from notifications go to udp_out (default
 through the node (tests/bench_ble_rns.py). "chunk" caps fragment payloads to
 exercise reassembly.
 
-Needs the spike build (env rtnode_heltec_v4_bench_ble) and Bluetooth access
+Needs the spike build (env rgnode_heltec_v4_bench_ble) and Bluetooth access
 for the app running it. macOS asks once in Terminal; it refuses without
 asking for tools run from the Claude app.
 """

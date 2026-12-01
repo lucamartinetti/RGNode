@@ -283,7 +283,7 @@ release: release-all
 release-all: console-site spiffs-image release-tbeam release-tbeam_sx1262 release-lora32_v10 release-lora32_v20 release-lora32_v21 release-lora32_v10_extled release-lora32_v20_extled release-lora32_v21_extled release-lora32_v21_tcxo release-featheresp32 release-genericesp32 release-heltec32_v2 release-heltec32_v3 release-heltec32_v4 release-heltec32_v2_extled release-heltec_t114 release-techo release-rnode_ng_20 release-rnode_ng_21 release-t3s3 release-t3s3_sx127x release-t3s3_sx1280_pa release-tdeck release-tbeam_supreme release-rak4631 release-xiao_s3 release-hashes
 
 # Build all PlatformIO environments and package them into a single release archive.
-# The archive (rtnode_firmware.zip) is the primary distribution artefact consumed
+# The archive (rgnode_firmware.zip) is the primary distribution artefact consumed
 # by flash.py.  Individual binaries are stored flat inside the zip.
 check-release-version:
 	@if [ -z "$(RELEASE_TAG)" ]; then \
@@ -299,23 +299,23 @@ check-release-version:
 		echo "Version check passed: FW_RELEASE_TAG=$$fw_tag RELEASE_TAG=$(RELEASE_TAG)"
 
 release-pio:
-	pio run -e rtnode_heltec_v4 -e rtnode_heltec_v3
+	pio run -e rgnode_heltec_v4 -e rgnode_heltec_v3
 	python3 flash.py --board v4 --merge-only --offline
 	python3 flash.py --board v3 --merge-only --offline
 	python3 -c "\
 import zipfile, os, sys; \
 variants = [ \
-    ('.pio/build/rtnode_heltec_v4', 'rtnode_heltec_v4.bin'), \
-    ('.pio/build/rtnode_heltec_v4', 'rtnode_heltec_v4_merged.bin'), \
-    ('.pio/build/rtnode_heltec_v3', 'rtnode_heltec_v3.bin'), \
-    ('.pio/build/rtnode_heltec_v3', 'rtnode_heltec_v3_merged.bin'), \
+    ('.pio/build/rgnode_heltec_v4', 'rgnode_heltec_v4.bin'), \
+    ('.pio/build/rgnode_heltec_v4', 'rgnode_heltec_v4_merged.bin'), \
+    ('.pio/build/rgnode_heltec_v3', 'rgnode_heltec_v3.bin'), \
+    ('.pio/build/rgnode_heltec_v3', 'rgnode_heltec_v3_merged.bin'), \
 ]; \
 missing = [(d,n) for d,n in variants if not os.path.isfile(os.path.join(d,n))]; \
 [sys.exit(f'Missing: {os.path.join(d,n)}') for d,n in missing]; \
-zf = zipfile.ZipFile('rtnode_firmware.zip','w',zipfile.ZIP_DEFLATED); \
+zf = zipfile.ZipFile('rgnode_firmware.zip','w',zipfile.ZIP_DEFLATED); \
 [zf.write(os.path.join(d,n), n) for d,n in variants]; \
 zf.close(); \
-print('Created rtnode_firmware.zip with', len(variants), 'variants'); \
+print('Created rgnode_firmware.zip with', len(variants), 'variants'); \
 "
 
 release-pio-tagged: check-release-version release-pio

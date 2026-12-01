@@ -3,7 +3,7 @@
 
     drive.py [--qemu QEMU] [--pio PIO] [--keep DIR]
 
-Builds rtnode_heltec_v4_emu (the V4 build with the console on UART0 and
+Builds rgnode_heltec_v4_emu (the V4 build with the console on UART0 and
 RTNODE_EMULATED; Emulator.h) and starts it on blank flash with 2 MB of PSRAM,
 as a V4 has. It must get through the bootloader, ESP-IDF's start, PSRAM,
 setup()'s early part (the battery guard's start, the settings, the boot-loop
@@ -17,7 +17,7 @@ import argparse, os, shutil, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
-ENV = "rtnode_heltec_v4_emu"
+ENV = "rgnode_heltec_v4_emu"
 FLASH = 16 << 20
 
 
@@ -27,7 +27,7 @@ def build(pio):
     image = bytearray(b"\xff" * FLASH)
     boot_app0 = os.path.expanduser("~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin")
     for offset, path in ((0x0, os.path.join(out, "bootloader.bin")), (0x8000, os.path.join(out, "partitions.bin")),
-                         (0xE000, boot_app0), (0x10000, os.path.join(out, "rtnode_heltec_v4_emu.bin"))):
+                         (0xE000, boot_app0), (0x10000, os.path.join(out, "rgnode_heltec_v4_emu.bin"))):
         data = open(path, "rb").read()
         image[offset:offset + len(data)] = data
     return image

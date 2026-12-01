@@ -3,11 +3,11 @@
 *.pyc
 TODO
 rnodethv4_firmware.bin
-rtnode_heltecv4_firmware.bin
-rtnode_heltec_v4.bin
+rgnode_heltecv4_firmware.bin
+rgnode_heltec_v4.bin
 rnodethv3_firmware.bin
-rtnode_heltecv3_firmware.bin
-rtnode_heltec_v3.bin
+rgnode_heltecv3_firmware.bin
+rgnode_heltec_v3.bin
 # Allow web flasher firmware assets served via GitHub Pages
 !docs/firmware/*.bin
 !docs/firmware/**/*.bin
@@ -15,10 +15,10 @@ rtnode_heltec_v3.bin
 Release/*.hex
 Release/*.zip
 Release/*.json
-rtnode_firmware.zip
-rtnode_heltec_v*_app.bin
+rgnode_firmware.zip
+rgnode_heltec_v*_app.bin
 # Pre-built firmware artifacts are no longer committed — firmware ships as a
-# release archive (rtnode_firmware.zip). Build components live in .pio/build/.
+# release archive (rgnode_firmware.zip). Build components live in .pio/build/.
 Release/*.bin
 # The standalone esptool binary is platform-specific and not committed to git.
 # Place it at Release/esptool/esptool (macOS/Linux) or Release/esptool/esptool.exe (Windows).
