@@ -22,7 +22,7 @@ then belong on the bench list at the end.
     is full. The node then comes back under a new address. Keep a copy of
     the identity in NVS and restore it from there.
   - Checked by: QEMU (format the partition, boot, same address); host.
-- [ ] **2. Fuzz `Transport::inbound` on the host.**
+- [x] **2. Fuzz `Transport::inbound` on the host.**
   - What: mutated announces, path requests, link requests, proofs and data
     packets go in under ASan/UBSan, with asserts live as on the board. Fix
     whatever it finds; every assert a packet can reach is a reboot.
