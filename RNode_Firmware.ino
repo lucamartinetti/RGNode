@@ -1702,7 +1702,7 @@ void ISR_VECT receive_callback(int packet_size) {
           // On single-threaded MCUs we cannot easily buffer a
           // side-channel delivery, so fall back to the original
           // behaviour: the in-progress split is discarded.
-          // (RTNode targets ESP32 / nRF52, so this path is
+          // (RGNode targets ESP32 / nRF52, so this path is
           //  not exercised in Firewall Mode.)
           #if MCU_VARIANT == MCU_NRF52
             int_mask = taskENTER_CRITICAL_FROM_ISR(); read_len = 0; taskEXIT_CRITICAL_FROM_ISR(int_mask);
@@ -3383,7 +3383,7 @@ void loop() {
   }
 
   #if defined(FIREWALL_MODE)
-    // RTNode's USB serial is its log, nothing more: its replies are never
+    // RGNode's USB serial is its log, nothing more: its replies are never
     // sent (serial_write() does nothing in this build). What a host sends
     // is read and dropped. It used to go to RNode's KISS parser, where a
     // data frame went on air past the firewall and single commands stopped

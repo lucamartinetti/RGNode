@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Metrics.h — what RTNode reports about itself, and how a reply packs it
+//  Metrics.h — what RGNode reports about itself, and how a reply packs it
 //
 //  One table names every value once: its number in a telemetry reply, its
 //  Prometheus name and labels, whether it is a counter or a gauge, and what

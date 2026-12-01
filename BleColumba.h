@@ -7,7 +7,7 @@
 //  service, characteristics, identity, fragments) and v0.3.0 (the role
 //  advertisement), at commit 07d9413, the one Columba 2.2.6 pins. The
 //  keepalive is Columba's (https://github.com/torlando-tech/columba, MPL-2.0):
-//  RTNode follows it so that Columba keeps the link; no Columba code is
+//  RGNode follows it so that Columba keeps the link; no Columba code is
 //  used. Prns's native protocol (BlePrns.h) shares the service, the identity
 //  length and the fragment header.
 //
@@ -49,7 +49,7 @@ static const uint8_t  KEEPALIVE = 0x00;
 static const uint32_t KEEPALIVE_EVERY_MS = 15000;    // Columba's CONNECTION_KEEPALIVE_INTERVAL_MS
 
 // v0.3.0 manufacturer data: company 0xFFFF (little-endian), version 3, then
-// the flags. Peripheral-only, so that centrals connect to us and RTNode never
+// the flags. Peripheral-only, so that centrals connect to us and RGNode never
 // has to connect out.
 static const uint8_t ADV_FLAG_PERIPHERAL_ONLY = 0x01;
 static const uint8_t ADV_MANUFACTURER_DATA[4] = {0xFF, 0xFF, 0x03, ADV_FLAG_PERIPHERAL_ONLY};

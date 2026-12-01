@@ -1167,10 +1167,10 @@ static void config_handle_redirect() {
 
 // ─── Check if config is needed ───────────────────────────────────────────────
 bool firewall_needs_config() {
-    // If the RTNode app marker is missing, this node was either never
-    // configured by RTNode or was flashed from a different firmware family
-    // such as stock RNode. Force the portal so RTNode can claim and rewrite
-    // its persisted settings explicitly.
+    // If the app marker (RTNode's, kept by RGNode) is missing, this node was
+    // never configured by RTNode or RGNode, or was flashed from a different
+    // firmware family such as stock RNode. Force the portal so RGNode can
+    // claim and rewrite its persisted settings explicitly.
     if (!firewall_app_marker_valid()) {
         return true;
     }

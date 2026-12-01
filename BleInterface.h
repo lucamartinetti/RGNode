@@ -1,10 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  BleInterface.h — Bluetooth LE peers for RTNode (PERFORMANCE_STRATEGY.md,
+//  BleInterface.h — Bluetooth LE peers for RGNode (PERFORMANCE_STRATEGY.md,
 //  order of work step 7). V4 firewall builds with RTNODE_BLE.
 //
 //  A GATT peripheral speaking two protocols on one service, and advertising
 //  ble-reticulum v0.3.0's peripheral-only flag so that centrals connect to
-//  us and RTNode never has to connect out. The protocols are other
+//  us and RGNode never has to connect out. The protocols are other
 //  projects' work, each in its own file under its authors' license:
 //
 //    BleColumba.h  ble-reticulum's protocol, as Columba phones speak it

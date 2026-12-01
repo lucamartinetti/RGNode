@@ -1,7 +1,7 @@
 #pragma once
 
 // AnnounceGate: holds back announces from a source that is flooding, and lets
-// them in slowly once it calms down. Written from RTNode's
+// them in slowly once it calms down. Written from
 // RETICULUM_BEHAVIOUR.md §1, "Ingress control"; the numbers are explained
 // there.
 //

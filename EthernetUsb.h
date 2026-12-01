@@ -243,7 +243,7 @@ inline void uart_line(const char* text, size_t len) {
 #endif
 }
 
-// RTNode's own log lines (on_log()), mirrored to UART0 while USB serial is
+// RGNode's own log lines (on_log()), mirrored to UART0 while USB serial is
 // gone.
 inline void mirror_log(const String& line) { uart_line(line.c_str(), line.length()); }
 

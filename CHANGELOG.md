@@ -47,7 +47,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   request; and on the LXMF reader.
 - QEMU tests: `tests/qemu_upgrade` (a node's files and settings across the
   platform change) and `tests/qemu_firmware` (the whole V4 firmware starts,
-  in the emulator build `rtnode_heltec_v4_emu`), with `tests/qemu_power`, in
+  in the emulator build `rgnode_heltec_v4_emu`), with `tests/qemu_power`, in
   CI.
 - PLATFORM.md: what the firmware depends on, which libraries to keep or
   replace, and a step-by-step way off Arduino onto plain ESP-IDF.

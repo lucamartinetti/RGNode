@@ -1,8 +1,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  LxmfLite.h — the LXMF message RTNode reads, and the one it writes
+//  LxmfLite.h — the LXMF message RGNode reads, and the one it writes
 //
 //  An LXMF message that fits one Reticulum packet, and as much MessagePack as
-//  it takes to read one and to write one. Written from RTNode's
+//  it takes to read one and to write one. Written from
 //  RETICULUM_BEHAVIOUR.md §9, "LXMF messages and telemetry requests"; the
 //  formats are explained there.
 //
@@ -412,7 +412,7 @@ inline bool has_telemetry_request(const uint8_t* fields, size_t length) {
     return false;
 }
 
-// ─── What RTNode writes ─────────────────────────────────────────────────────
+// ─── What RGNode writes ─────────────────────────────────────────────────────
 // The list of a message that carries telemetry and nothing else: the time,
 // an empty title, an empty content, and the telemetry field. Returns its
 // length, or 0 when it does not fit.

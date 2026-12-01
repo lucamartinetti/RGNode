@@ -1,9 +1,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  Advertise.h — Reticulum interface-discovery announcer for RTNode
+//  Advertise.h — Reticulum interface-discovery announcer for RGNode
 //
 //  Implements the on-network interface-discovery announce protocol described
 //  in the Reticulum manual: https://reticulum.network/manual/interfaces.html
-//  The values other nodes check, and RTNode's own defaults, are listed in
+//  The values other nodes check, and RGNode's own defaults, are listed in
 //  RETICULUM_BEHAVIOUR.md §5.
 //
 //  When FIREWALL_MODE is active and the user has enabled "Advertise Device" in

@@ -46,7 +46,7 @@ void eth_usb_get_info(struct eth_usb_info* out);
 
 // The library's next log line ("I/usbh_hub: ...", no newline) into buf;
 // false when none is waiting. Lines are queued because the library's tasks
-// must not call RTNode's logger, which isn't thread-safe.
+// must not call RGNode's logger, which isn't thread-safe.
 bool eth_usb_next_log_line(char* buf, size_t n);
 
 // The log on UART0 (the console UART, GPIO43/44, 115200) while USB serial is

@@ -1,7 +1,7 @@
 #pragma once
 
 // NetStamp: the proof-of-work stamps Reticulum 1.6 puts on announces and path
-// requests. Written from RTNode's RETICULUM_BEHAVIOUR.md §8, "Network
+// requests. Written from RETICULUM_BEHAVIOUR.md §8, "Network
 // stamps"; the formats and the numbers are explained there.
 //
 // It knows nothing about packets, interfaces or Arduino, and never touches
