@@ -59,7 +59,7 @@ then belong on the bench list at the end.
 
 ## P2: reliability and attack surface
 
-- [ ] **8. Backbone DNS and connects off the main loop.**
+- [x] **8. Backbone DNS and connects off the main loop.**
   - What: each due backbone can hold the loop up to about 27 s. Use a
     non-blocking connect and a DNS lookup that doesn't wait.
   - Checked by: host where the code allows; build; board.

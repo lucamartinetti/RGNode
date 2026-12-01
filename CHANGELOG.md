@@ -184,6 +184,12 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- A backbone's DNS lookup and connect held up the main loop: each due
+  backbone could take a pass of seconds for the lookup and up to 6 s for the
+  connect (more when the cached address failed and the name was looked up
+  again), during which LoRa and Bluetooth waited. The lookup now runs in a
+  task of its own and the connect is non-blocking, both finished by later
+  passes of the loop. Not yet run on a board.
 - LoRa: each frame's airtime was counted short. RNode's estimate left out
   the 4 symbols of the sync word and start of frame and the rounding up of
   the payload's symbols (Semtech's formula has both), so the airtime the
