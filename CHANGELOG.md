@@ -184,6 +184,11 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 - Battery guard docs: without a battery the guard does not sleep for a low
   cell but does pause after brownouts in a row; the setup page and the docs
   said it did nothing.
+- Telemetry: a request recorded off the air was answered again after every
+  restart; the newest request answered from each collector was kept in RAM
+  only. It is now kept in NVS, and after a restart a request no newer than
+  it is refused, as before the restart. (A collector whose clock goes back
+  is refused until it passes that time again.)
 - Telemetry collector: a reply whose custom sensor was a number rather than a
   list raised a TypeError that ended `serve`. Malformed replies are now
   refused like any other reply that is not telemetry, and no error from one

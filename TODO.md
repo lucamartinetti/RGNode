@@ -63,7 +63,7 @@ then belong on the bench list at the end.
   - What: each due backbone can hold the loop up to about 27 s. Use a
     non-blocking connect and a DNS lookup that doesn't wait.
   - Checked by: host where the code allows; build; board.
-- [ ] **9. Telemetry's replay protection survives a reboot.**
+- [x] **9. Telemetry's replay protection survives a reboot.**
   - What: the newest request answered per collector is in RAM only, so a
     recorded request is answered again after every restart. Keep it in NVS.
   - Checked by: native/host; QEMU for NVS.
