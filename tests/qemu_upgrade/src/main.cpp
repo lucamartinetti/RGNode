@@ -1,0 +1,91 @@
+// What a node keeps across a firmware update, written by one build and read
+// by another (tests/qemu_upgrade/run.sh). The layout is the firmware's:
+// LittleFS on the "spiffs" partition, mounted as FileSystem.cpp mounts it
+// (but here never formatted once it holds data, so a mount the other platform
+// cannot do shows), files like the Reticulum stack's, the 1 KiB EEPROM image
+// in NVS, and a Preferences namespace.
+#include <Arduino.h>
+#include <EEPROM.h>
+#include <LittleFS.h>
+#include <Preferences.h>
+#include <esp_idf_version.h>
+
+static const size_t EEPROM_BYTES = 1024;   // Boards.h, Heltec V3/V4
+
+static uint8_t pattern(size_t i, uint8_t seed) { return (uint8_t)(i * 31u + seed); }
+
+static void file_check(const char* path, size_t length, uint8_t seed) {
+    if (LittleFS.exists(path)) {
+        File f = LittleFS.open(path, "r");
+        bool same = f && f.size() == length;
+        for (size_t i = 0; same && i < length; i++) same = f.read() == pattern(i, seed);
+        if (f) f.close();
+        Serial.printf("EMU file %s %s\n", path, same ? "same" : "differs");
+    } else {
+        File f = LittleFS.open(path, "w");
+        for (size_t i = 0; f && i < length; i++) f.write(pattern(i, seed));
+        if (f) f.close();
+        Serial.printf("EMU file %s written\n", path);
+    }
+}
+
+void setup() {
+    Serial.begin(115200);
+    delay(200);
+    Serial.printf("EMU platform arduino %d.%d.%d idf %s\n", ESP_ARDUINO_VERSION_MAJOR, ESP_ARDUINO_VERSION_MINOR,
+                  ESP_ARDUINO_VERSION_PATCH, esp_get_idf_version());
+
+    // LittleFS, as FileSystem.cpp mounts it, but without formatting first.
+    bool mounted = LittleFS.begin(false, "");
+    if (!mounted) {
+        Serial.println("EMU fs unmountable");
+        mounted = LittleFS.begin(true, "");
+        Serial.printf("EMU fs formatted %s\n", mounted ? "yes" : "no");
+    } else {
+        Serial.println("EMU fs mounted");
+    }
+    if (mounted) {
+        file_check("/transport_identity", 64, 0x11);   // the node's identity
+        file_check("/destination_table", 3000, 0x22);  // the path table, several blocks
+        LittleFS.mkdir("/cache");
+        file_check("/cache/announce", 200, 0x33);
+    }
+
+    // The settings image (Arduino's EEPROM: an NVS blob).
+    EEPROM.begin(EEPROM_BYTES);
+    bool blank = true, same = true;
+    for (size_t i = 0; i < EEPROM_BYTES; i++) {
+        uint8_t b = EEPROM.read(i);
+        if (b != 0xFF) blank = false;
+        if (b != pattern(i, 0x44)) same = false;
+    }
+    if (blank) {
+        for (size_t i = 0; i < EEPROM_BYTES; i++) EEPROM.write(i, pattern(i, 0x44));
+        EEPROM.commit();
+        Serial.println("EMU eeprom written");
+    } else {
+        Serial.printf("EMU eeprom %s\n", same ? "same" : "differs");
+    }
+
+    // Preferences (the battery guard's and the stamps' namespaces are like this).
+    Preferences prefs;
+    prefs.begin("upgrade", false);
+    if (prefs.isKey("u16")) {
+        uint8_t blob[20] = {};
+        bool ok = prefs.getUShort("u16", 0) == 3400 && prefs.getUChar("u8", 0) == 1
+               && prefs.getBytes("blob", blob, sizeof(blob)) == sizeof(blob);
+        for (size_t i = 0; ok && i < sizeof(blob); i++) ok = blob[i] == pattern(i, 0x55);
+        Serial.printf("EMU prefs %s\n", ok ? "same" : "differs");
+    } else {
+        uint8_t blob[20];
+        for (size_t i = 0; i < sizeof(blob); i++) blob[i] = pattern(i, 0x55);
+        prefs.putUShort("u16", 3400);
+        prefs.putUChar("u8", 1);
+        prefs.putBytes("blob", blob, sizeof(blob));
+        Serial.println("EMU prefs written");
+    }
+    prefs.end();
+    Serial.println("EMU done");
+}
+
+void loop() { delay(1000); }

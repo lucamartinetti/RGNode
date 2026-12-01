@@ -62,3 +62,32 @@ jobs:
         run: python -m pip install platformio==6.2.0
       - name: Build
         run: pio run -e ${{ matrix.env }}
+
+  qemu:
+    name: QEMU tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.platformio
+          key: pio-qemu-${{ hashFiles('platformio.ini', 'tests/qemu_*/platformio.ini') }}
+      - name: PlatformIO
+        run: python -m pip install platformio==6.2.0
+      - name: Espressif's QEMU (release esp-develop-9.2.2-20261109, checked by SHA-256)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+          curl -sSL -o "$RUNNER_TEMP/qemu.tar.xz" \
+            https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz
+          echo "fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  $RUNNER_TEMP/qemu.tar.xz" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/qemu.tar.xz" -C "$RUNNER_TEMP"
+      - name: The battery guard's board code (tests/qemu_power)
+        run: tests/qemu_power/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
+      - name: Settings and files across the platform change (tests/qemu_upgrade)
+        run: tests/qemu_upgrade/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
+      - name: The whole V4 firmware starts (tests/qemu_firmware)
+        run: tests/qemu_firmware/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"

@@ -23,6 +23,10 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
   tests, the telemetry and network stamp checks against Reticulum and LXMF,
   the collector and portal checks, and the V4, V4 R8 and V3 builds, on every
   push.
+- QEMU tests: `tests/qemu_upgrade` (a node's files and settings across the
+  platform change) and `tests/qemu_firmware` (the whole V4 firmware starts,
+  in the emulator build `rtnode_heltec_v4_emu`), with `tests/qemu_power`, in
+  CI.
 - PLATFORM.md: what the firmware depends on, which libraries to keep or
   replace, and a step-by-step way off Arduino onto plain ESP-IDF.
 
@@ -169,6 +173,12 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- The ESP32 platform is espressif32 9.0.0: Arduino-ESP32 4.0 on ESP-IDF 6.1,
+  GCC 15 (it was Arduino-ESP32 2.0.17 on ESP-IDF 4.4, which has had no
+  security fixes since mid-2024, WiFi, lwIP and Bluetooth included), and
+  NimBLE-Arduino 2.6.0. The partition table is the same, and a node's files,
+  settings and identity carry over, under the new bootloader or the old one,
+  and back (`tests/qemu_upgrade`). Not yet run on a board.
 - Every library is pinned to an exact version in `platformio.ini`: the
   Crypto library came from the head of a git branch, and the others from
   ranges that pulled in whatever was newest (the display library had moved

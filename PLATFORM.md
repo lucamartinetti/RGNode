@@ -6,6 +6,30 @@ plain ESP-IDF while always keeping a working firmware. Numbers come from the
 V4 build's map file and from grep over the sources it compiles (about 19,700
 lines of firmware plus 18,400 in `lib/microReticulum`), as of 2026-11-30.
 
+## Where it stands (2026-12-01)
+
+The firmware now builds on PlatformIO's espressif32 9.0.0: **Arduino-ESP32
+4.0.0 on ESP-IDF 6.1.1**, GCC 15, NimBLE-Arduino 2.6.0. That replaces step 2
+below (ESP-IDF 5.5 with Arduino 3.3 as a component) with one step to the
+current releases, Arduino still the framework. What is known:
+
+- **Verified in QEMU:** a node's LittleFS files, EEPROM image and NVS read
+  back after the new firmware is flashed, under the new bootloader or the
+  old one, and after going back (`tests/qemu_upgrade`); the battery guard's
+  board code (`tests/qemu_power`, 32 checks); the whole V4 firmware starts
+  as far as its setup portal (`tests/qemu_firmware`). The partition tables
+  are byte for byte the same; the app still marks itself valid under
+  rollback as before.
+- **Not verified, needs a board:** the radio; WiFi (it does not start in
+  QEMU on ESP-IDF 6: the PHY's calibration needs an ADC); Bluetooth with
+  Columba and Prns under NimBLE 2.x; the battery ADC's scale, which the
+  guard's thresholds depend on (`analogRead()` now goes through
+  `adc_oneshot`); USB Ethernet (CherryUSB's PHY hand-over was rewritten for
+  ESP-IDF 6); the task watchdog's reconfiguration.
+
+The rest of this document predates the move; where it says ESP-IDF 4.4 or
+Arduino-ESP32 2.0.17, that was the platform until then.
+
 ## Recommendation
 
 **First (a day): pin everything and drop what Heltec builds don't use.**

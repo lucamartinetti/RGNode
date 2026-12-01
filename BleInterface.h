@@ -298,9 +298,9 @@ static int on_gap_event(ble_gap_event* event, void* arg) {
 class WriteCallbacks : public NimBLECharacteristicCallbacks {
 public:
     explicit WriteCallbacks(Channel which) : channel(which) {}
-    void onWrite(NimBLECharacteristic* characteristic, ble_gap_conn_desc* desc) override {
+    void onWrite(NimBLECharacteristic* characteristic, NimBLEConnInfo& connection) override {
         NimBLEAttValue value = characteristic->getValue();
-        host_write.conn = desc->conn_handle;
+        host_write.conn = connection.getConnHandle();
         host_write.channel = channel;
         host_write.len = value.length() < VALUE_MAX ? value.length() : VALUE_MAX;
         memcpy(host_write.data, value.data(), host_write.len);
@@ -412,7 +412,7 @@ inline void start() {
                                          sizeof(columba::ADV_MANUFACTURER_DATA)));
     NimBLEAdvertising* advertising = NimBLEDevice::getAdvertising();
     advertising->setAdvertisementData(data);
-    advertising->setScanResponse(false);
+    advertising->enableScanResponse(false);
     advertising->setMinInterval(ADV_INTERVAL_MIN);
     advertising->setMaxInterval(ADV_INTERVAL_MAX);
     advertising->start();

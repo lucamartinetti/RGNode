@@ -480,8 +480,9 @@ The firmware depends on [microReticulum](https://github.com/attermann/microRetic
 
 ### Tests
 
-None of these needs a board; CI runs them on every push
-(`.github/workflows/tests.yml`).
+None of these needs a board; CI runs them on every pull request and push to
+main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
+(`qemu-esp-xtensa`, or `--qemu`).
 
 | Run | What it checks |
 |-----|----------------|
@@ -489,6 +490,8 @@ None of these needs a board; CI runs them on every push
 | `tests/native/run.sh` | Code with no library behind it: LXMF and telemetry encoding, the battery guard's decisions, the announce gate, the portal's rules, reconnect backoff. |
 | `tests/collector_checks.py` | The telemetry collector. |
 | `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |
+| `tests/qemu_upgrade/run.sh` | In QEMU: a node's files, settings and identity carry over from the previous ESP32 platform to this one, and back. |
+| `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rtnode_heltec_v4_emu`) starts as far as its setup portal. |
 | `tests/host_node/run.sh` | RTNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
 
 The `tests/bench_*.py` scripts need boards.
