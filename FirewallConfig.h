@@ -272,7 +272,7 @@ static void config_send_html() {
 
     html += F("<h2>&#x1f4f6; IP Network</h2>");
 
-#ifdef RTNODE_ETH_USB
+#ifdef RGNODE_ETH_USB
     // Ethernet through a USB adapter (EthernetUsb.h): first in the IP Network
     // section, as it carries what WiFi carries, from the same settings. Off by
     // default.
@@ -401,7 +401,7 @@ static void config_send_html() {
     portal::append_escaped(html, firewall_state.mdns_hostname);
     html += F("'>");
 
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
     // ── Bluetooth Section ── (with the other interfaces; on by default)
     html += F(
         "<h2>&#x1f4f1; Bluetooth</h2>"

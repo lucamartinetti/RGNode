@@ -1,6 +1,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  BleInterface.h — Bluetooth LE peers for RGNode (PERFORMANCE_STRATEGY.md,
-//  order of work step 7). V4 firewall builds with RTNODE_BLE.
+//  order of work step 7). V4 firewall builds with RGNODE_BLE.
 //
 //  A GATT peripheral speaking two protocols on one service, and advertising
 //  ble-reticulum v0.3.0's peripheral-only flag so that centrals connect to
@@ -47,7 +47,7 @@
 #ifndef BLE_INTERFACE_H
 #define BLE_INTERFACE_H
 
-#if defined(FIREWALL_MODE) && defined(RTNODE_BLE)
+#if defined(FIREWALL_MODE) && defined(RGNODE_BLE)
 
 #include <Arduino.h>
 #include <esp_heap_caps.h>
@@ -645,9 +645,9 @@ static bool send_next_fragment(BlePeerInterface* slot) {
     const BlePeerInterface::Packet& packet = slot->tx[slot->tx_head];
     size_t usable = slot->att_mtu > 3 ? slot->att_mtu - 3 : 20;
     if (usable > VALUE_MAX) usable = VALUE_MAX;
-#ifdef RTNODE_BLE_CHUNK_MAX
+#ifdef RGNODE_BLE_CHUNK_MAX
     // Bench only: small fragments, to exercise a peer's reassembly.
-    if (usable > RTNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER) usable = RTNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER;
+    if (usable > RGNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER) usable = RGNODE_BLE_CHUNK_MAX + columba::FRAG_HEADER;
 #endif
     // The piece size is fixed when the packet starts: the peer can raise the
     // MTU between fragments, and a size recomputed per fragment ran past the
@@ -833,5 +833,5 @@ inline void loop() {
 
 }  // namespace ble
 
-#endif // FIREWALL_MODE && RTNODE_BLE
+#endif // FIREWALL_MODE && RGNODE_BLE
 #endif // BLE_INTERFACE_H

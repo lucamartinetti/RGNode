@@ -4,7 +4,7 @@
     drive.py [--qemu QEMU] [--pio PIO] [--keep DIR]
 
 Builds rgnode_heltec_v4_emu (the V4 build with the console on UART0 and
-RTNODE_EMULATED; Emulator.h) and starts it on blank flash with 2 MB of PSRAM,
+RGNODE_EMULATED; Emulator.h) and starts it on blank flash with 2 MB of PSRAM,
 as a V4 has. It must get through the bootloader, ESP-IDF's start, PSRAM,
 setup()'s early part (the battery guard's start, the settings, the boot-loop
 check) to its setup portal, which a blank node opens, without a panic.

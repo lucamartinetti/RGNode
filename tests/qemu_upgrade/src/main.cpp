@@ -6,7 +6,7 @@
 // in NVS, and a Preferences namespace.
 #include <Arduino.h>
 #include <esp_idf_version.h>
-#if defined(RTNODE_STORAGE)
+#if defined(RGNODE_STORAGE)
 // The storage build: the firmware's own code (ESP-IDF, no Arduino libraries):
 // EEPROM and Preferences of the same names, files over POSIX.
 #include "../../../NvsStorage.h"
@@ -23,7 +23,7 @@ static const size_t EEPROM_BYTES = 1024;   // Boards.h, Heltec V3/V4
 
 static uint8_t pattern(size_t i, uint8_t seed) { return (uint8_t)(i * 31u + seed); }
 
-#if defined(RTNODE_STORAGE)
+#if defined(RGNODE_STORAGE)
 static void file_check(const char* path, size_t length, uint8_t seed) {
     if (files.file_exists(path)) {
         RNS::Bytes data;
@@ -61,7 +61,7 @@ void setup() {
                   ESP_ARDUINO_VERSION_PATCH, esp_get_idf_version());
 
     // LittleFS, as FileSystem.cpp mounts it, but without formatting first.
-#if defined(RTNODE_STORAGE)
+#if defined(RGNODE_STORAGE)
     Serial.println("EMU storage rtnode");
     bool mounted = littlefs_mount::mount() == ESP_OK;
     if (!mounted) {
@@ -84,7 +84,7 @@ void setup() {
     if (mounted) {
         file_check("/transport_identity", 64, 0x11);   // the node's identity
         file_check("/destination_table", 3000, 0x22);  // the path table, several blocks
-#if defined(RTNODE_STORAGE)
+#if defined(RGNODE_STORAGE)
         files.create_directory("/cache");
 #else
         LittleFS.mkdir("/cache");

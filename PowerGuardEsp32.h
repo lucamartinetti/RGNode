@@ -126,7 +126,7 @@ static void pg_release_pins() {
 // radio idle (the guard reads before the radio starts). Same scale as the
 // voltage the display and telemetry show.
 static uint16_t pg_read_mv() {
-    #if defined(RTNODE_EMULATED)
+    #if defined(RGNODE_EMULATED)
     return 0;     // Espressif's QEMU has no ADC: analogRead() never returns there
     #endif
     init_pmu();   // switches the divider on (the V3's polarity is found once, Power.h)

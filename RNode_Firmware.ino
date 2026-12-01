@@ -949,7 +949,7 @@ void setup() {
         // the ESP32 BT controller is still loaded. Release its ~70KB of RAM,
         // unless Bluetooth peers are on (BleInterface.h): released memory
         // cannot come back without a reboot.
-        #if defined(RTNODE_BLE)
+        #if defined(RGNODE_BLE)
         if (firewall_ble_enabled_in_eeprom() && !firewall_ble_has_psram()) {
           Serial.write("[BLE] off: this board's PSRAM did not start, and Bluetooth keeps its memory there\r\n");
         }
@@ -1143,7 +1143,7 @@ void setup() {
       nominal_path_table_maxpersist = RNS::Transport::probe_destination_enabled();
       firewall_load_config();
 
-#ifdef RTNODE_BENCH
+#ifdef RGNODE_BENCH
       // Bench build only (env rgnode_heltec_v4_bench): run the load harness
       // without touching saved settings. These change firewall_state in RAM;
       // nothing on this boot path writes it back, so reflashing a release
@@ -1154,49 +1154,49 @@ void setup() {
       firewall_state.ap_tcp_enabled = true;
       firewall_state.ap_tcp_port = 4242;
       Serial.write("[BENCH] overrides: backbones off, local TCP server on 4242 (saved settings untouched)\r\n");
-#ifdef RTNODE_BENCH_WIFI_ON
+#ifdef RGNODE_BENCH_WIFI_ON
       // WiFi tests on a node whose portal has WiFi off.
       firewall_state.wifi_enabled = true;
       Serial.write("[BENCH] overrides: WiFi on (saved settings untouched)\r\n");
 #endif
-#ifdef RTNODE_ETH_USB
+#ifdef RGNODE_ETH_USB
       if (ethernet_usb::netlog::take_nowifi()) {
         // The network log's "restart nowifi": cable-only tests, one boot.
         firewall_state.wifi_enabled = false;
         ethernet_usb::log_line("[BENCH] overrides: WiFi off for this boot (network log command)");
       }
 #endif
-#if defined(RTNODE_BENCH_ETH_ON) && defined(RTNODE_ETH_USB)
+#if defined(RGNODE_BENCH_ETH_ON) && defined(RGNODE_ETH_USB)
       // Ethernet tests (USB_ETHERNET_PLAN.md) on a node whose portal has it off.
       firewall_state.eth_enabled = true;
       Serial.write("[BENCH] overrides: Ethernet on (saved settings untouched)\r\n");
 #endif
-#ifdef RTNODE_BENCH_MDNS_ON
+#ifdef RGNODE_BENCH_MDNS_ON
       // mDNS tests (over WiFi and the cable) on a node whose portal has it off.
       firewall_state.mdns_enabled = true;
       Serial.write("[BENCH] overrides: mDNS on (saved settings untouched)\r\n");
 #endif
-#ifdef RTNODE_BENCH_WAN_HOST
+#ifdef RGNODE_BENCH_WAN_HOST
       // WAN contract tests (tests/bench_contracts.py wan): backbone 1 goes to
       // a stand-in backbone on the bench (tests/wan-backbone/config), never a
       // public one. Build with PLATFORMIO_BUILD_FLAGS=
-      // '-DRTNODE_BENCH_WAN_HOST=\"<bench machine>\" -DRTNODE_BENCH_WAN_PORT=4290'.
+      // '-DRGNODE_BENCH_WAN_HOST=\"<bench machine>\" -DRGNODE_BENCH_WAN_PORT=4290'.
       firewall_state.backbones[0].enabled = true;
-      strncpy(firewall_state.backbones[0].host, RTNODE_BENCH_WAN_HOST, sizeof(firewall_state.backbones[0].host) - 1);
+      strncpy(firewall_state.backbones[0].host, RGNODE_BENCH_WAN_HOST, sizeof(firewall_state.backbones[0].host) - 1);
       firewall_state.backbones[0].host[sizeof(firewall_state.backbones[0].host) - 1] = '\0';
-      firewall_state.backbones[0].port = RTNODE_BENCH_WAN_PORT;
+      firewall_state.backbones[0].port = RGNODE_BENCH_WAN_PORT;
       Serial.printf("[BENCH] overrides: backbone 1 -> %s:%u (bench stand-in backbone)\r\n",
                     firewall_state.backbones[0].host, (unsigned)firewall_state.backbones[0].port);
 #endif
-#ifdef RTNODE_BENCH_ADVERT
+#ifdef RGNODE_BENCH_ADVERT
       // Advert test build (env rgnode_heltec_v4_bench_advert,
       // tests/bench_advert_ifac.py): IFAC and advertising on with throwaway
-      // credentials. publish_ifac stays as saved unless RTNODE_BENCH_PUBLISH_IFAC.
+      // credentials. publish_ifac stays as saved unless RGNODE_BENCH_PUBLISH_IFAC.
       firewall_state.ifac_enabled = true;
       strncpy(firewall_state.ifac_netname, "rtnode-bench", sizeof(firewall_state.ifac_netname) - 1);
       strncpy(firewall_state.ifac_passphrase, "bench-only-not-secret", sizeof(firewall_state.ifac_passphrase) - 1);
       firewall_state.advert_enabled = true;
-#ifdef RTNODE_BENCH_PUBLISH_IFAC
+#ifdef RGNODE_BENCH_PUBLISH_IFAC
       firewall_state.advert_publish_ifac = true;
 #endif
       Serial.printf("[BENCH] overrides: IFAC and advert on (test credentials), publish_ifac=%d\r\n",
@@ -1326,7 +1326,7 @@ void setup() {
       }
 #endif
 
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
       // Bluetooth LE peer slots: registered now, online when a peer arrives.
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
         ble::register_interfaces();
@@ -1465,7 +1465,7 @@ void setup() {
       // Telemetry over LXMF (TELEMETRY.md). A no-op unless the user has
       // enabled "Telemetry" in the captive-portal configuration.
       telemetry_init();
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
         ble::start();
       }
@@ -2939,12 +2939,12 @@ void validate_status() {
         lora_txp  = 28;
         Serial.write("[RGNode] No LoRa config in EEPROM, using defaults\r\n");
       }
-#if defined(RTNODE_BENCH) && defined(RTNODE_BENCH_TXP)
+#if defined(RGNODE_BENCH) && defined(RGNODE_BENCH_TXP)
       // Bench build only: cap transmit power so load tests stay on the bench.
-      if (lora_txp > RTNODE_BENCH_TXP) {
+      if (lora_txp > RGNODE_BENCH_TXP) {
         Serial.printf("[BENCH] overrides: txp %d capped to %d (saved settings untouched)\r\n",
-                      (int)lora_txp, (int)RTNODE_BENCH_TXP);
-        lora_txp = RTNODE_BENCH_TXP;
+                      (int)lora_txp, (int)RGNODE_BENCH_TXP);
+        lora_txp = RGNODE_BENCH_TXP;
       }
 #endif
       // Always log the active channel config so tests/diagnostics can verify it
@@ -3123,7 +3123,7 @@ void loop() {
     advertise_loop();
     telemetry_loop();
   }
-#ifdef RTNODE_BLE
+#ifdef RGNODE_BLE
   if (reticulum) {
     res::Timed res_ble(res::BLE);
     ble::loop();

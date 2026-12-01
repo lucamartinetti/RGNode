@@ -18,7 +18,7 @@ A trailing digit starts another agent on the same medium (tcp2).
 
 The wan suite checks the firewall (CORE_PRINCIPLES.md) against a stand-in
 backbone on this machine (tests/wan-backbone/config), which a bench build
-with RTNODE_BENCH_WAN_HOST connects backbone 1 to:
+with RGNODE_BENCH_WAN_HOST connects backbone 1 to:
 
   wan-path-unmentioned  a WAN path request for a LAN destination the LAN has
                         never mentioned dies at the firewall
@@ -310,7 +310,7 @@ def wan(args):
     if not backbone_connected(args.host, args.wan_port):
         raise SystemExit(f"the node ({args.host}) holds no connection to a stand-in backbone on port "
                          f"{args.wan_port}: start ../.venv/bin/rnsd --config tests/wan-backbone and flash a "
-                         "bench build with RTNODE_BENCH_WAN_HOST")
+                         "bench build with RGNODE_BENCH_WAN_HOST")
     stamp = int(time.time()) % 10000
     lan_agents = [Agent(f"{re.sub(r'[0-9]+$', '', m)}{i}x{stamp}", m, args) for i, m in enumerate(args.media.split(","))]
     w = Agent(f"wan0x{stamp}", "wan", args)

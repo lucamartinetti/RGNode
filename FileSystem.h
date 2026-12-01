@@ -14,7 +14,7 @@
 #if MCU_VARIANT == MCU_ESP32 && !defined(USE_FLASHFS)
 // The ESP32 builds: LittleFS through ESP-IDF's VFS and POSIX calls
 // (PosixFileSystem.h, FileSystemEsp32.cpp), not Arduino's LittleFS and FS.
-#define RTNODE_POSIX_FS 1
+#define RGNODE_POSIX_FS 1
 #include "PosixFileSystem.h"
 
 class FileSystem : public PosixFileSystem {

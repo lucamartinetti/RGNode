@@ -15,10 +15,10 @@ namespace portal {
 // asked for, and that nobody has used for this long, gives way to a normal
 // start: a node on a roof must not wait for a visitor that never comes. A
 // node with no configuration has nothing to start, so its portal waits.
-#ifndef RTNODE_PORTAL_IDLE_MS
-#define RTNODE_PORTAL_IDLE_MS (10UL * 60UL * 1000UL)
+#ifndef RGNODE_PORTAL_IDLE_MS
+#define RGNODE_PORTAL_IDLE_MS (10UL * 60UL * 1000UL)
 #endif
-static const uint32_t IDLE_MS = RTNODE_PORTAL_IDLE_MS;
+static const uint32_t IDLE_MS = RGNODE_PORTAL_IDLE_MS;
 
 // now_ms and last_use_ms are millis() readings (wrap-safe).
 inline bool idle_expired(uint32_t now_ms, uint32_t last_use_ms, bool needs_config,

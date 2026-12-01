@@ -1,5 +1,5 @@
 # Stand-in WAN backbone for RTNode's WAN contract tests
-# (tests/bench_contracts.py wan). A bench build with RTNODE_BENCH_WAN_HOST
+# (tests/bench_contracts.py wan). A bench build with RGNODE_BENCH_WAN_HOST
 # points backbone 1 here, and the tests' WAN agents connect here too. It is a
 # transport node with this one TCP server and nothing else, so no test
 # traffic leaves the bench.

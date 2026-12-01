@@ -11,7 +11,7 @@ passphrase.
     ../.venv/bin/python tests/bench_advert_ifac.py --serial /dev/cu.usbmodem101 \\
         --host 192.168.2.125 --expect absent
 
-    # built with PLATFORMIO_BUILD_FLAGS=-DRTNODE_BENCH_PUBLISH_IFAC=1:
+    # built with PLATFORMIO_BUILD_FLAGS=-DRGNODE_BENCH_PUBLISH_IFAC=1:
     ../.venv/bin/python tests/bench_advert_ifac.py ... --expect present
 
 The first advert goes out about 60 s after boot. The handler requires stamp
@@ -29,7 +29,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bench_load import HERE, start_bench_node  # noqa: E402
 
-NETNAME = "rtnode-bench"                 # RNode_Firmware.ino, RTNODE_BENCH_ADVERT
+NETNAME = "rtnode-bench"                 # RNode_Firmware.ino, RGNODE_BENCH_ADVERT
 PASSPHRASE = "bench-only-not-secret"
 DEFAULT_REQUIRED_VALUE = 16              # RNS 1.5.2 InterfaceAnnouncer.DEFAULT_STAMP_VALUE
 ADVERT_WITHIN = 180                      # s after boot: 60 s delay, then the stamp

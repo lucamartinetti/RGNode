@@ -28,7 +28,7 @@ only way to find the silent one is a path request that the agent answers.
 
 | Piece | What | Notes |
 |---|---|---|
-| Node | V4.2, `rgnode_heltec_v4_bench` | backbones off, local TCP server on 4242, TX power 2 dBm; Bluetooth on (the default). For the WAN suite, build with `PLATFORMIO_BUILD_FLAGS="'-DRTNODE_BENCH_WAN_HOST=\"<Mac IP>\"' -DRTNODE_BENCH_WAN_PORT=4290"` |
+| Node | V4.2, `rgnode_heltec_v4_bench` | backbones off, local TCP server on 4242, TX power 2 dBm; Bluetooth on (the default). For the WAN suite, build with `PLATFORMIO_BUILD_FLAGS="'-DRGNODE_BENCH_WAN_HOST=\"<Mac IP>\"' -DRGNODE_BENCH_WAN_PORT=4290"` |
 | Node log | host-timestamped serial log (`<time> <line>` per line) | `--node-log`; the WAN flood and the soak read the node's own `[RES]`, `[STALL]`, table and whitelist reports from it |
 | TCP | agents on RGNode's local TCP server | `tcp`, `tcp2`, … (a trailing digit starts another agent on the same medium) |
 | Bluetooth | prnsd 0.3.7 on the Mac, `tests/prnsd/config`; agent on its loopback port 4270 | start prnsd from Terminal: macOS gives Bluetooth only to apps it can ask |

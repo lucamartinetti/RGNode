@@ -298,7 +298,7 @@ inline bool firewall_ble_enabled_in_eeprom() {
 // PSRAM (ESP32-S3R8) today's quad-PSRAM build starts none (issue #44), and
 // Bluetooth would fail its first allocation and restart the node every boot.
 inline bool firewall_ble_has_psram() {
-#ifdef RTNODE_BENCH_NO_PSRAM
+#ifdef RGNODE_BENCH_NO_PSRAM
     return false;   // bench only: as a board whose PSRAM did not start
 #endif
     return ESP.getPsramSize() > 0;

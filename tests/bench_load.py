@@ -158,7 +158,7 @@ def start_bench_node(serial_port, host, port, out, isolated):
     if isolated:
         if not capture.wait_for("[BENCH] overrides: backbones off", reset_at, 5):
             sys.exit("no 'backbones off' mark: refusing to test a node that may be connected to a public backbone")
-        # A WAN contract build (RTNODE_BENCH_WAN_HOST) turns one backbone back
+        # A WAN contract build (RGNODE_BENCH_WAN_HOST) turns one backbone back
         # on, to a stand-in on the bench; it must stay on the bench network.
         stand_in = "[BENCH] overrides: backbone 1 -> "
         if capture.wait_for(stand_in, reset_at, 1):

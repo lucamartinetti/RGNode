@@ -169,7 +169,7 @@ count restarts from 0 after a power cut, as Prometheus expects of a counter.
 | The decisions, with 400,000 random starts and random running readings against the rules above | `tests/native/test_power_guard.cpp` | `tests/native/run.sh` |
 | The guard against a simulated node on a cell and a panel, months at a time | `tests/power_sim/` | `tests/power_sim/run.sh` (about 40 s) |
 | The board code on ESP-IDF: reset reasons, RTC memory through restarts, the early check, the pins, the settings in NVS through a power cut | `tests/qemu_power/` | `tests/qemu_power/run.sh` (Espressif's QEMU, about a minute) |
-| The whole V4 firmware starts with it | an emulator build of `rgnode_heltec_v4` with `RTNODE_EMULATED` (QEMU has no ADC, so the guard sees no battery there) | reaches the setup portal |
+| The whole V4 firmware starts with it | an emulator build of `rgnode_heltec_v4` with `RGNODE_EMULATED` (QEMU has no ADC, so the guard sees no battery there) | reaches the setup portal |
 
 **Not run on a board.** Not covered by any of the above, and to check on a
 bench: the real ADC readings against a meter; the deep sleep current with the
