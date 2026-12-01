@@ -55,13 +55,9 @@ bool Token::verify_hmac(const Bytes& token) {
 	}
 
 	//received_hmac = token[-32:]
-	Bytes received_hmac = token.right(32);
-	DEBUG("Token::verify_hmac: received_hmac: " + received_hmac.toHex());
 	//expected_hmac = HMAC.new(self._signing_key, token[:-32]).digest()
-	Bytes expected_hmac = HMAC::generate(_signing_key, token.left(token.size()-32))->digest();
-	DEBUG("Token::verify_hmac: expected_hmac: " + expected_hmac.toHex());
-
-	return (received_hmac == expected_hmac);
+	// Compared in constant time (psa_mac_verify), not with ==.
+	return HMAC(_signing_key, token.left(token.size()-32)).verify(token.right(32));
 }
 
 const Bytes Token::encrypt(const Bytes& data) {

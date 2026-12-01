@@ -492,6 +492,7 @@ main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
 | `tests/collector_checks.py` | The telemetry collector. |
 | `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |
 | `tests/qemu_upgrade/run.sh` | In QEMU: a node's files, settings and identity carry over from the previous ESP32 platform to this one, and back. |
+| `tests/qemu_crypto/run.sh` | In QEMU: the stack's cryptography on the board's own libraries (ESP-IDF's PSA Crypto on the SHA and AES units, libsodium) against Reticulum's results. |
 | `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rtnode_heltec_v4_emu`) starts as far as its setup portal. |
 | `tests/host_node/run.sh` | RTNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
 

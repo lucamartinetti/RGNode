@@ -41,7 +41,7 @@ then belong on the bench list at the end.
 
 ## P1: libraries
 
-- [ ] **5. Cryptography on PSA (mbedTLS) and libsodium**, instead of the
+- [x] **5. Cryptography on PSA (mbedTLS) and libsodium**, instead of the
   unreviewed `attermann/Crypto`.
   - PSA: AES-CBC, SHA-256/512, HMAC, HKDF and random numbers, on the S3's
     hardware.

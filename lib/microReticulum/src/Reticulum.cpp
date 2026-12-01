@@ -8,7 +8,7 @@
 #include "Log.h"
 
 //#include <TransistorNoiseSource.h>
-#include <RNG.h>
+#include "Cryptography/Backend.h"
 
 #ifdef ARDUINO
 #include <Arduino.h>
@@ -51,10 +51,10 @@ pass any traffic before being instantiated.
 Reticulum::Reticulum() : _object(new Object()) {
 	MEM("Reticulum default object creating..., this: " + std::to_string((uintptr_t)this) + ", data: " + std::to_string((uintptr_t)_object.get()));
 
-	// Initialize random number generator
-	TRACE("Initializing RNG...");
-	RNG.begin("Reticulum");
-	TRACE("RNG initial random value: " + std::to_string(Cryptography::randomnum()));
+	// Start the cryptographic libraries (Cryptography/Backend.h).
+	if (!Cryptography::backend_ready()) {
+		HEAD("The cryptographic libraries could not start", LOG_CRITICAL);
+	}
 
 #ifdef ARDUINO
 	// Add a noise source to the list of sources known to RNG.
@@ -157,8 +157,6 @@ void Reticulum::loop() {
 			              (unsigned long)((t_fs - t_ifaces) / 1000), (unsigned long)((t_end - t_fs) / 1000));
 		}
 	}
-	// Perform random number gnerator housekeeping
-	RNG.loop();
 }
 
 void Reticulum::jobs() {

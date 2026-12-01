@@ -13,7 +13,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-#include <Ed25519.h>
+#include <sodium.h>   // Ed25519 (crypto_sign_verify_detached)
 
 #if MCU_VARIANT == MCU_ESP32
 #include "mbedtls/md.h"
@@ -91,7 +91,7 @@ void device_validate_signature() {
   bool valid_signature_found = false;
   for (int i = 0; i < n_keys; i++) {
     memcpy(dev_k_pub, dev_keys+DEV_KEY_LEN*i, DEV_KEY_LEN);
-    if (Ed25519::verify(dev_sig, dev_k_pub, dev_hash, DEV_HASH_LEN)) {
+    if (sodium_init() >= 0 && crypto_sign_verify_detached(dev_sig, dev_hash, DEV_HASH_LEN, dev_k_pub) == 0) {
         valid_signature_found = true;
     }
   }

@@ -1,17 +1,19 @@
-// microReticulum, by Chad Attermann, Apache-2.0 (lib/microReticulum/LICENSE).
-// Changed for RTNode (https://github.com/jrl290/RTNode-HeltecV4); the changes
-// are in RTNode's git history.
-
 #pragma once
 
-#include "Bytes.h"
-#include "Log.h"
-
-#include <Curve25519.h>
+#include "../Bytes.h"
+#include "../Log.h"
+#include "Backend.h"
+#include "Random.h"
 
 #include <memory>
 #include <stdexcept>
 #include <stdint.h>
+#include <string.h>
+
+// X25519 (RFC 7748) through libsodium (Backend.h). libsodium clamps the
+// private key inside every evaluation, as OpenSSL (and so Python Reticulum)
+// does; keys this stack generates are stored clamped as well, as they were
+// before, so a stored identity has the same public key under either library.
 
 namespace RNS { namespace Cryptography {
 
@@ -21,38 +23,21 @@ namespace RNS { namespace Cryptography {
 		using Ptr = std::shared_ptr<X25519PublicKey>;
 
 	public:
-/*
-		X25519PublicKey(const Bytes& x) {
-			_x = x;
-		}
-*/
 		X25519PublicKey(const Bytes& publicKey) {
 			_publicKey = publicKey;
 		}
 		~X25519PublicKey() {}
 
 	public:
-		// creates a new instance with specified seed
-/*
-		static inline Ptr from_public_bytes(const Bytes& data) {
-			return Ptr(new X25519PublicKey(_unpack_number(data)));
-		}
-*/
 		static inline Ptr from_public_bytes(const Bytes& publicKey) {
 			return Ptr(new X25519PublicKey(publicKey));
 		}
 
-/*
-		Bytes public_bytes() {
-			return _pack_number(_x);
-		}
-*/
 		Bytes public_bytes() {
 			return _publicKey;
 		}
 
 	private:
-		//Bytes _x;
 		Bytes _publicKey;
 
 	};
@@ -60,144 +45,77 @@ namespace RNS { namespace Cryptography {
 	class X25519PrivateKey {
 
 	public:
-		const float MIN_EXEC_TIME = 2;		// in milliseconds
-		const float MAX_EXEC_TIME = 500;	// in milliseconds
-		const uint8_t DELAY_WINDOW = 10;
-
-		const uint8_t T_MAX = 0;
-
 		using Ptr = std::shared_ptr<X25519PrivateKey>;
 
 	public:
-/*
-		X25519PrivateKey(const Bytes& a) {
-			_a = a;
-		}
-*/
 		X25519PrivateKey(const Bytes& privateKey) {
+			require_backend();
 			if (privateKey) {
-				// use specified private key
+				if (privateKey.size() != crypto_scalarmult_curve25519_SCALARBYTES) {
+					throw std::invalid_argument("X25519 private key must be 32 bytes");
+				}
 				_privateKey = privateKey;
-				// similar to derive public key from private key
-				// second param "f" is secret
-				//eval(uint8_t result[32], const uint8_t s[32], const uint8_t x[32])
-				// derive public key from private key
-				Curve25519::eval(_publicKey.writable(32), _privateKey.data(), 0);
+				if (crypto_scalarmult_curve25519_base(_publicKey.writable(32), _privateKey.data()) != 0) {
+					throw std::invalid_argument("X25519 private key is unusable");
+				}
 			}
 			else {
-				// create random private key and derive public key
-				// second param "f" is secret
-				//dh1(uint8_t k[32], uint8_t f[32])
-				Curve25519::dh1(_publicKey.writable(32), _privateKey.writable(32));
+				// A new key, clamped (RFC 7748) as it is stored.
+				do {
+					const Bytes fresh = random(32);
+					uint8_t k[32];
+					memcpy(k, fresh.data(), sizeof(k));
+					k[0] &= 0xF8;
+					k[31] = (k[31] & 0x7F) | 0x40;
+					_privateKey = Bytes(k, sizeof(k));
+					sodium_memzero(k, sizeof(k));
+				} while (crypto_scalarmult_curve25519_base(_publicKey.writable(32), _privateKey.data()) != 0);
 			}
 		}
 		~X25519PrivateKey() {}
 
 	public:
-		// creates a new instance with a random seed
-/*
-		static inline Ptr generate() {
-			return from_private_bytes(os.urandom(32));
-		}
-*/
 		static inline Ptr generate() {
 			return from_private_bytes({Bytes::NONE});
 		}
 
-		// creates a new instance with specified seed
-/*
-		static inline Ptr from_private_bytes(const Bytes& data) {
-			return Ptr(new X25519PrivateKey(_fix_secret(_unpack_number(data))));
-		}
-*/
 		static inline Ptr from_private_bytes(const Bytes& privateKey) {
 			return Ptr(new X25519PrivateKey(privateKey));
 		}
 
-/*
-		inline const Bytes private_bytes() {
-			return _pack_number(_a);
-		}
-*/
 		inline const Bytes& private_bytes() {
 			return _privateKey;
 		}
 
-		// creates a new instance of public key for this private key
-/*
-		inline X25519PublicKey::Ptr public_key() {
-			return X25519PublicKey::from_public_bytes(_pack_number(_raw_curve25519(9, _a)));
-		}
-*/
 		inline X25519PublicKey::Ptr public_key() {
 			return X25519PublicKey::from_public_bytes(_publicKey);
 		}
 
-/*
+		// The shared secret with a peer's public key. Throws when the peer's
+		// key gives an all-zero secret (a small-order point), as OpenSSL does.
 		inline const Bytes exchange(const Bytes& peer_public_key) {
-			if isinstance(peer_public_key, bytes):
-				peer_public_key = X25519PublicKey.from_public_bytes(peer_public_key)
-
-			start = OS::time()
-			
-			shared = _pack_number(_raw_curve25519(peer_public_key.x, _a))
-			
-			end = OS::time()
-			duration = end-start
-
-			if X25519PrivateKey.T_CLEAR == None:
-				X25519PrivateKey.T_CLEAR = end + X25519PrivateKey.DELAY_WINDOW
-
-			if end > X25519PrivateKey.T_CLEAR:
-				X25519PrivateKey.T_CLEAR = end + X25519PrivateKey.DELAY_WINDOW
-				X25519PrivateKey.T_MAX = 0
-			
-			if duration < X25519PrivateKey.T_MAX or duration < X25519PrivateKey.MIN_EXEC_TIME:
-				target = start+X25519PrivateKey.T_MAX
-
-				if target > start+X25519PrivateKey.MAX_EXEC_TIME:
-					target = start+X25519PrivateKey.MAX_EXEC_TIME
-
-				if target < start+X25519PrivateKey.MIN_EXEC_TIME:
-					target = start+X25519PrivateKey.MIN_EXEC_TIME
-
-				try:
-					OS::sleep(target-OS::time())
-				except Exception as e:
-					pass
-
-			elif duration > X25519PrivateKey.T_MAX:
-				X25519PrivateKey.T_MAX = duration
-
-			return shared
-		}
-*/
-		inline const Bytes exchange(const Bytes& peer_public_key) {
-			DEBUG("X25519PublicKey::exchange: public key:       " + _publicKey.toHex());
-			DEBUG("X25519PublicKey::exchange: peer public key:  " + peer_public_key.toHex());
-			DEBUG("X25519PublicKey::exchange: pre private key:  " + _privateKey.toHex());
+			if (peer_public_key.size() != crypto_scalarmult_curve25519_BYTES) {
+				throw std::invalid_argument("Peer key is invalid");
+			}
 			Bytes sharedKey;
-			if (!Curve25519::eval(sharedKey.writable(32), _privateKey.data(), peer_public_key.data())) {
+			if (crypto_scalarmult_curve25519(sharedKey.writable(32), _privateKey.data(), peer_public_key.data()) != 0) {
 				throw std::runtime_error("Peer key is invalid");
 			}
-			DEBUG("X25519PublicKey::exchange: shared key:       " + sharedKey.toHex());
-			DEBUG("X25519PublicKey::exchange: post private key: " + _privateKey.toHex());
 			return sharedKey;
 		}
 
+		// True when an exchange with this peer key would succeed.
 		inline bool verify(const Bytes& peer_public_key) {
-			DEBUG("X25519PublicKey::exchange: public key:       " + _publicKey.toHex());
-			DEBUG("X25519PublicKey::exchange: peer public key:  " + peer_public_key.toHex());
-			DEBUG("X25519PublicKey::exchange: pre private key:  " + _privateKey.toHex());
-			Bytes sharedKey(peer_public_key);
-			bool success = Curve25519::dh2(sharedKey.writable(32), _privateKey.writable(32));
-			DEBUG("X25519PublicKey::exchange: shared key:       " + sharedKey.toHex());
-			DEBUG("X25519PublicKey::exchange: post private key: " + _privateKey.toHex());
-			return success;
+			try {
+				exchange(peer_public_key);
+				return true;
+			}
+			catch (std::exception&) {
+				return false;
+			}
 		}
 
 	private:
-		//Bytes _a;
 		Bytes _privateKey;
 		Bytes _publicKey;
 

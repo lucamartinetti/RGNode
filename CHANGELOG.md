@@ -191,6 +191,21 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Changed (security)
 
+- The cryptography runs on audited, maintained libraries that ship with
+  ESP-IDF: the PSA Crypto API (mbedTLS 4) for SHA-256/512, HMAC, HKDF,
+  AES-CBC and random numbers, on the ESP32-S3's SHA and AES units and its
+  hardware RNG, and libsodium for X25519 and Ed25519. They replace
+  `attermann/Crypto`, a one-commit copy of rweather's library with no known
+  review, idle upstream, which reached ESP-IDF's private AES functions with a
+  hand-written 40-byte context. Nothing on the wire or on flash changes:
+  identities stored by the old firmware keep their address (a test compares
+  the two libraries on keys the old one made), and Reticulum 1.6.1 agrees
+  with every result (`tests/host/test_crypto_vectors.cpp`, also run on the
+  emulated S3: `tests/qemu_crypto`). While there: a token's HMAC is now
+  compared in constant time, HKDF passes its context on (unused so far), an
+  all-zero X25519 shared secret is refused as OpenSSL refuses it, and raw
+  X25519 private keys are clamped, as Python Reticulum's are. Not yet timed
+  on a board: the stamp searches now copy a hash state through PSA.
 - Network stamps use the Crypto library's SHA-256, as the rest of the stack
   does, instead of a SHA-256 written for them. Stamps are unchanged: the
   tests check them against Reticulum's own vectors, and Reticulum 1.6.1

@@ -15,7 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
-#include <SHA256.h>
+#include "Cryptography/Hashes.h"
 
 namespace RNS { namespace NetStamp {
 
@@ -59,10 +59,10 @@ namespace Sha256 {
 
 // SHA-256 of first followed by second, into hash (32 bytes).
 inline void of(const uint8_t* first, size_t first_length, const uint8_t* second, size_t second_length, uint8_t* hash) {
-	SHA256 sha;
+	RNS::Cryptography::Sha256 sha;
 	sha.update(first, first_length);
 	sha.update(second, second_length);
-	sha.finalize(hash, SHA256::HASH_SIZE);
+	sha.finalize(hash, RNS::Cryptography::Sha256::HASH_SIZE);
 }
 
 }  // namespace Sha256
@@ -257,9 +257,9 @@ public:
 		while (candidates-- > 0) {
 			// Count up through the stamp's first 8 bytes.
 			for (int i = 0; i < 8 && ++_stamp[i] == 0; i++) {}
-			SHA256 sha(_prefix);
+			RNS::Cryptography::Sha256 sha(_prefix);
 			sha.update(_stamp, STAMP_LENGTH);
-			uint8_t digest[SHA256::HASH_SIZE];
+			uint8_t digest[RNS::Cryptography::Sha256::HASH_SIZE];
 			sha.finalize(digest, sizeof(digest));
 			uint32_t words[8];
 			words_from(digest, words);
@@ -281,7 +281,7 @@ public:
 	const uint8_t* stamp() const { return _stamp; }
 
 private:
-	SHA256   _prefix;      // SHA-256 after the material
+	RNS::Cryptography::Sha256 _prefix;      // SHA-256 after the material
 	uint32_t _target[8];
 	uint8_t  _stamp[STAMP_LENGTH];
 	bool     _running = false;
