@@ -169,6 +169,12 @@ are listed newest first; the format follows [Keep a Changelog](https://keepachan
 
 ### Changed
 
+- The ESP32 platform is espressif32 9.0.0: Arduino-ESP32 4.0 on ESP-IDF 6.1,
+  GCC 15 (it was Arduino-ESP32 2.0.17 on ESP-IDF 4.4, which has had no
+  security fixes since mid-2024, WiFi, lwIP and Bluetooth included), and
+  NimBLE-Arduino 2.6.0. The partition table is the same, and a node's files,
+  settings and identity carry over, under the new bootloader or the old one,
+  and back (`tests/qemu_upgrade`). Not yet run on a board.
 - Every library is pinned to an exact version in `platformio.ini`: the
   Crypto library came from the head of a git branch, and the others from
   ranges that pulled in whatever was newest (the display library had moved

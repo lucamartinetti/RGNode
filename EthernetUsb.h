@@ -33,10 +33,11 @@
 #include "lwip/sockets.h"
 #endif
 
-// Arduino's WiFiGeneric.cpp: starts esp_netif, the default event loop and
-// Arduino's network event task, once. WiFi does it when it starts; with WiFi
+// Network.begin() (Arduino-ESP32 3+, NetworkManager) starts esp_netif, the
+// default event loop and Arduino's network event task, once; it took over
+// from WiFiGeneric.cpp's tcpipInit(). WiFi does it when it starts; with WiFi
 // off the cable needs it too.
-bool tcpipInit();
+#include <Network.h>
 #endif
 
 namespace ethernet_usb {
@@ -284,7 +285,7 @@ inline void begin(bool enabled, const char* hostname) {
     state().host = true;
     log_line("[ETH] Ethernet is on and no computer is on the USB port: the port becomes a USB host for the adapter. "
              "The log continues here, on UART0, until the next restart.");
-    tcpipInit();
+    Network.begin();
     int r = eth_usb_start(hostname);
     if (r != 0) {
         char msg[96];

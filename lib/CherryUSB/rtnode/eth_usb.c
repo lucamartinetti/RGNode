@@ -15,8 +15,8 @@
 #include "freertos/ringbuf.h"
 #include "esp_heap_caps.h"
 #include "hal/uart_ll.h"
-#include "hal/usb_phy_ll.h"
 #include "soc/usb_serial_jtag_struct.h"
+#include "soc/rtc_cntl_struct.h"
 
 #include "usbh_core.h"
 #include "usbh_hub.h"
@@ -290,7 +290,15 @@ static volatile bool started;
 /* The header's inline register helpers don't compile as C++, hence C here. */
 void eth_usb_port_to_serial(void)
 {
-    usb_phy_ll_int_jtag_enable(&USB_SERIAL_JTAG);
+    /* What ESP-IDF 4.4's usb_phy_ll_int_jtag_enable() did; ESP-IDF 6 has no
+       such helper (hal/usb_phy_ll.h is gone). The internal PHY goes back to
+       USB Serial/JTAG, with its D+ pull-up, under software control. */
+    USB_SERIAL_JTAG.conf0.phy_sel = 0;
+    USB_SERIAL_JTAG.conf0.pad_pull_override = 0;
+    USB_SERIAL_JTAG.conf0.dp_pullup = 1;
+    USB_SERIAL_JTAG.conf0.usb_pad_enable = 1;
+    RTCCNTL.usb_conf.sw_hw_usb_phy_sel = 1;
+    RTCCNTL.usb_conf.sw_usb_phy_sel = 0;
 }
 
 int eth_usb_start(const char *hostname)
