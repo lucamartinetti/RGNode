@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-RTNode-HeltecV4 Flash Utility
+RGNode Flash Utility
 
-Flash the RTNode-HeltecV4 transport node firmware to a Heltec WiFi LoRa 32 V3 or V4.
+Flash the RGNode transport node firmware to a Heltec WiFi LoRa 32 V3 or V4.
 No PlatformIO required — just Python 3 and a USB cable.
 
 By default, downloads the latest Beta firmware from GitHub Releases (if newer than
@@ -63,7 +63,7 @@ RELEASE_NOTE    = "lightly tested unless explicitly marked stable"
 CHIP            = "esp32s3"
 FLASH_MODE      = "qio"    # Global default; overridden by board profile
 FLASH_FREQ      = "80m"
-GITHUB_REPO     = "jrl290/RTNode-HeltecV4"
+GITHUB_REPO     = "lucamartinetti/RGNode"
 
 # Runtime state (set automatically during main())
 _flash_mode_override = None    # CLI --flash-mode sets this; otherwise board profile wins
@@ -1228,7 +1228,7 @@ def _monitor_boot(port, timeout=8):
                     ser.close()
                     return False, output
                 # Any application output means boot succeeded
-                if "[RTNode]" in output or "Node" in output or "WiFi" in output:
+                if "[RGNode]" in output or "Node" in output or "WiFi" in output:
                     ser.close()
                     return True, output
     except Exception:
@@ -1252,7 +1252,7 @@ def _monitor_boot(port, timeout=8):
 def main():
     global _board, _detected_flash_size
     parser = argparse.ArgumentParser(
-        description="RTNode-HeltecV4 Flash Utility — flash transport node firmware to Heltec V3/V4",
+        description="RGNode Flash Utility — flash transport node firmware to Heltec V3/V4",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -1384,7 +1384,7 @@ Examples:
 
     print()
     print("╔══════════════════════════════════════════╗")
-    print("║    RTNode-HeltecV4 Flash Utility         ║")
+    print("║    RGNode Flash Utility                  ║")
     print(f"║  {bp['name']:^40s}  ║")
     print("╚══════════════════════════════════════════╝")
     print()

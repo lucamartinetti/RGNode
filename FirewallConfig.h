@@ -77,7 +77,7 @@ static uint32_t config_portal_used_ms = 0;   // last request, or a station on th
 static WebServer* config_server = nullptr;
 static DNSServer* config_dns    = nullptr;
 
-static const char CONFIG_AP_SSID[] = "RTNode-Setup";
+static const char CONFIG_AP_SSID[] = "RGNode-Setup";
 static const uint16_t DNS_PORT = 53;
 static const uint16_t HTTP_PORT = 80;
 
@@ -159,7 +159,7 @@ static void config_send_html() {
     String html = F(
         "<!DOCTYPE html><html><head>"
         "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        "<title>RTNode Setup</title>"
+        "<title>RGNode Setup</title>"
         "<style>"
         "body{font-family:sans-serif;background:#1a1a2e;color:#e0e0e0;margin:0;padding:16px;}"
         "h1{color:#e94560;font-size:1.4em;margin:0 0 8px;}"
@@ -189,7 +189,7 @@ static void config_send_html() {
         ".reset-report .rr-val{font-family:monospace;font-size:0.9em;color:#f8e7c2;word-break:break-word;}"
         ".reset-report .rr-note{font-size:0.78em;color:#b8a98b;margin-top:10px;}"
         "</style></head><body>"
-        "<h1>&#x1f4e1; RTNode</h1>"
+        "<h1>&#x1f4e1; RGNode</h1>"
     );
 
     // ── Node public hash ──
@@ -393,10 +393,10 @@ static void config_send_html() {
 
     html += F(
         "<label>mDNS Hostname</label>"
-        "<p class='note'>Leave blank for the default <code>rtnode&lt;XXXX&gt;.local</code> "
+        "<p class='note'>Leave blank for the default <code>rgnode&lt;XXXX&gt;.local</code> "
         "(last 4 hex chars of the device MAC). "
         "Allowed: lowercase letters, digits and hyphens; first/last char must be alphanumeric.</p>"
-        "<input name='mdns_name' maxlength='32' placeholder='rtnode' value='"
+        "<input name='mdns_name' maxlength='32' placeholder='rgnode' value='"
     );
     portal::append_escaped(html, firewall_state.mdns_hostname);
     html += F("'>");
@@ -461,7 +461,7 @@ static void config_send_html() {
         "<p class='note'>When enabled, this node has an LXMF address of its own and answers telemetry "
         "requests sent to it: battery, uptime, airtime, traffic.  It answers only the LXMF addresses "
         "listed here, once a minute at most each, and announces its address every few hours.  "
-        "<code>tools/rtnode_telemetry.py</code> in the RTNode repository asks nodes and gives the answers "
+        "<code>tools/rtnode_telemetry.py</code> in the RGNode repository asks nodes and gives the answers "
         "out for Prometheus; <code>rtnode_telemetry.py address</code> prints the address to list here.</p>"
         "<label>Telemetry</label>"
         "<select name='tlm_en'>"
@@ -992,7 +992,7 @@ static void config_handle_save() {
     // ── mDNS enable + hostname ──
     firewall_state.mdns_enabled = (config_server->arg("mdns_en").toInt() != 0);
     // Lowercase, strip whitespace, allow only [a-z0-9-]; reject leading/trailing
-    // hyphens.  Empty input falls back to the auto-generated `rtnode<XXXX>` at
+    // hyphens.  Empty input falls back to the auto-generated `rgnode<XXXX>` at
     // mDNS start time.
     {
         String mdns_arg = config_server->arg("mdns_name");
@@ -1239,7 +1239,7 @@ void config_portal_start() {
     // Publish a stable .local name so users don't need to remember the AP IP.
     // Captive portal still works via DNSServer for clients without mDNS.
     if (firewall_state.mdns_enabled) {
-        mdns_service::start_ap_config("rtnode");
+        mdns_service::start_ap_config("rgnode");
     }
 
     config_portal_active = true;
@@ -1265,7 +1265,7 @@ void config_portal_start() {
         stat_area.setCursor((64 - (10 * 6)) / 2, 32);
         stat_area.print("Wifi SSID:");
         stat_area.setCursor((64 - (7 * 6)) / 2, 40);
-        stat_area.print("RTNode-");
+        stat_area.print("RGNode-");
         stat_area.setCursor((64 - (5 * 6)) / 2, 48);
         stat_area.print("Setup");
 

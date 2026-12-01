@@ -409,7 +409,7 @@ static void note_reset_report_boot_reason() {
 
   if (reset_report_available() && reset_report.observed_reset_reason == 0) {
     reset_report.observed_reset_reason = reset_reason;
-    Serial.printf("[RTNode] Last automatic reset: %s, observed=%s, heap=%lu, min=%lu, max_alloc=%lu\r\n",
+    Serial.printf("[RGNode] Last automatic reset: %s, observed=%s, heap=%lu, min=%lu, max_alloc=%lu\r\n",
                   reset_cause_label(reset_report.cause),
                   reset_reason_label(reset_report.observed_reset_reason),
                   reset_report.free_heap,
@@ -520,7 +520,7 @@ void save_before_restart() {
     #if MCU_VARIANT == MCU_ESP32
       esp_task_wdt_reset();
     #endif
-    Serial.println("[RTNode] Saving paths before the restart");
+    Serial.println("[RGNode] Saving paths before the restart");
     reticulum.persist_data();
   }
 #endif
@@ -823,7 +823,7 @@ void setup() {
       // A brownout is a flat battery, not bad settings: the battery guard
       // deals with those, and the setup portal's WiFi would only drain it.
       if (power_guard_brownout_start()) {
-        Serial.println("[RTNode] Brownout restart: not counted as a boot loop");
+        Serial.println("[RGNode] Brownout restart: not counted as a boot loop");
       } else
       #endif
       if (bootloop_magic != BOOTLOOP_MAGIC) {
@@ -835,7 +835,7 @@ void setup() {
         bootloop_count++;
         // Check if we're within the time window
         if (bootloop_count >= BOOTLOOP_THRESHOLD) {
-          Serial.printf("[RTNode] BOOTLOOP DETECTED: %lu reboots — forcing config portal\r\n", bootloop_count);
+          Serial.printf("[RGNode] BOOTLOOP DETECTED: %lu reboots — forcing config portal\r\n", bootloop_count);
           bootloop_detected = true;
           // Reset counter so next reboot after config portal doesn't re-trigger
           bootloop_count = 0;
@@ -856,20 +856,20 @@ void setup() {
     // Skip flag only suppresses a button-triggered re-entry, not a genuinely
     // unconfigured device.  If there's no config saved, always show the portal.
     if (skip_config && config_requested) {
-      Serial.println("[RTNode] Skipping config portal — user requested normal boot");
+      Serial.println("[RGNode] Skipping config portal — user requested normal boot");
       config_requested = false;
     }
 
     if (need_config || config_requested || bootloop_detected) {
       if (bootloop_detected) {
-        Serial.println("[RTNode] Entering config portal due to bootloop recovery");
+        Serial.println("[RGNode] Entering config portal due to bootloop recovery");
       } else if (config_requested) {
-        Serial.println("[RTNode] Config mode requested via button hold");
+        Serial.println("[RGNode] Config mode requested via button hold");
       } else if (app_marker_missing) {
-        Serial.println("[RTNode] RTNode app marker missing — previous firmware was not RTNode or config is unclaimed");
-        Serial.println("[RTNode] Starting config portal to migrate settings into RTNode");
+        Serial.println("[RGNode] Settings marker missing — previous firmware was not RTNode or RGNode, or config is unclaimed");
+        Serial.println("[RGNode] Starting config portal to migrate settings into RGNode");
       } else {
-        Serial.println("[RTNode] No configuration found — starting config portal");
+        Serial.println("[RGNode] No configuration found — starting config portal");
       }
       config_portal_start();
       // Block here: only run the config portal until user saves and device reboots
@@ -894,7 +894,7 @@ void setup() {
             uint32_t held = millis() - wcc_btn_down_at;
             wcc_btn_down = false;
             if (held >= 700 && held <= 5000) {
-              Serial.println("[RTNode] Button press in WCC mode — powering off");
+              Serial.println("[RGNode] Button press in WCC mode — powering off");
               firewall_skip_config = FIREWALL_SKIP_MAGIC;  // Skip config on next boot
               headless_led_off();
               config_portal_stop();
@@ -911,7 +911,7 @@ void setup() {
         // counter was cleared when the portal opened, so this start counts
         // from zero.
         if (config_portal_idle(need_config)) {
-          Serial.printf("[RTNode] Setup portal unused for %lu min — starting normally\r\n",
+          Serial.printf("[RGNode] Setup portal unused for %lu min — starting normally\r\n",
                         (unsigned long)(portal::IDLE_MS / 60000UL));
           config_portal_stop();
           Serial.flush();
@@ -958,7 +958,7 @@ void setup() {
         {
           btStop();
           esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);
-          Serial.write("[RTNode] Released BT controller memory\r\n");
+          Serial.write("[RGNode] Released BT controller memory\r\n");
         }
       #endif
     #endif
@@ -2924,12 +2924,12 @@ void validate_status() {
       #if BOARD_MODEL == BOARD_HELTEC32_V4 || BOARD_MODEL == BOARD_HELTEC32_V3
         model = MODEL_C8;
       #endif
-      Serial.write("[RTNode] Provisioning check bypassed, modem installed\r\n");
+      Serial.write("[RGNode] Provisioning check bypassed, modem installed\r\n");
 
       // Load LoRa config from EEPROM (written by config portal)
       if (eeprom_have_conf()) {
         eeprom_conf_load();
-        Serial.write("[RTNode] Loaded LoRa config from EEPROM\r\n");
+        Serial.write("[RGNode] Loaded LoRa config from EEPROM\r\n");
       } else {
         // Use sensible defaults if no config saved yet
         lora_freq = 914875000;
@@ -2937,7 +2937,7 @@ void validate_status() {
         lora_sf   = 10;
         lora_cr   = 5;
         lora_txp  = 28;
-        Serial.write("[RTNode] No LoRa config in EEPROM, using defaults\r\n");
+        Serial.write("[RGNode] No LoRa config in EEPROM, using defaults\r\n");
       }
 #if defined(RTNODE_BENCH) && defined(RTNODE_BENCH_TXP)
       // Bench build only: cap transmit power so load tests stay on the bench.
@@ -2948,7 +2948,7 @@ void validate_status() {
       }
 #endif
       // Always log the active channel config so tests/diagnostics can verify it
-      Serial.printf("[RTNode] LoRa: freq=%lu bw=%lu sf=%u cr=%u txp=%u\r\n",
+      Serial.printf("[RGNode] LoRa: freq=%lu bw=%lu sf=%u cr=%u txp=%u\r\n",
           (unsigned long)lora_freq, (unsigned long)lora_bw,
           (unsigned)lora_sf, (unsigned)lora_cr, (unsigned)lora_txp);
 
@@ -2960,7 +2960,7 @@ void validate_status() {
       startRadio();
     } else {
       hw_ready = false;
-      Serial.write("[RTNode] No radio module found\r\n");
+      Serial.write("[RGNode] No radio module found\r\n");
       #if HAS_DISPLAY
         if (disp_ready) {
           device_init_done = true;
@@ -3140,7 +3140,7 @@ void loop() {
   if (bootloop_magic == BOOTLOOP_MAGIC) {
     bootloop_magic = 0;
     bootloop_count = 0;
-    Serial.println("[RTNode] Boot stable — bootloop counter cleared");
+    Serial.println("[RGNode] Boot stable — bootloop counter cleared");
   }
 
   // ── Heap + WiFi watchdog ───────────────────────────────────────────────────
@@ -3531,7 +3531,7 @@ void button_event(uint8_t event, unsigned long duration) {
       //   >700ms = sleep
       //   short = display unblank
       if (duration > 5000) {
-        Serial.println("[RTNode] Button hold >5s — rebooting into config mode");
+        Serial.println("[RGNode] Button hold >5s — rebooting into config mode");
         firewall_config_request = FIREWALL_CONFIG_MAGIC;
         save_before_restart();
         delay(100);
