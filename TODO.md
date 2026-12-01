@@ -1,0 +1,130 @@
+# TODO
+
+The follow-ups to the hardening (PR 6) and the platform move (PR 7), in the
+order they are being done. One commit per item, with a test that fails before
+it where one can be written, and a CHANGELOG entry. Tick an item when its
+commit is in.
+
+How each item is checked:
+- **host**: `tests/host/run.sh` or `tests/native/run.sh`;
+- **interop**: the Reticulum/LXMF suites in CI;
+- **QEMU**: one of the `tests/qemu_*` runs;
+- **build**: the V4, V4 R8 and V3 builds.
+
+**board**: only a board can show it works. Items marked so are done here,
+then belong on the bench list at the end.
+
+## P0: keep the node's identity, don't reboot on input
+
+- [ ] **1. The transport identity survives a reformat.**
+  - What: `FileSystem::init()` formats the partition when a mount fails and
+    when a test write fails, which is also what happens when the filesystem
+    is full. The node then comes back under a new address. Keep a copy of
+    the identity in NVS and restore it from there.
+  - Checked by: QEMU (format the partition, boot, same address); host.
+- [ ] **2. Fuzz `Transport::inbound` on the host.**
+  - What: mutated announces, path requests, link requests, proofs and data
+    packets go in under ASan/UBSan, with asserts live as on the board. Fix
+    whatever it finds; every assert a packet can reach is a reboot.
+  - Checked by: host, in CI with a fixed seed and a time budget.
+- [ ] **3. Save paths and known destinations before a deliberate restart.**
+  - What: the node saves them every 24 h, so a restart by the watchdog, the
+    TX timeout or the portal forgets every route. Save first, except when
+    the restart is for lack of memory.
+  - Checked by: host for the save; build; board for the restart.
+- [ ] **4. The heap watchdog watches the heap the stack uses.**
+  - What: it measures internal RAM only, while on the V4 Reticulum's tables
+    live in PSRAM. Watch both. Under pressure, trim the announce, reverse
+    and link tables rather than the duplicate filter, whose loss invites
+    replays.
+  - Checked by: native (policy); build; board.
+
+## P1: libraries
+
+- [ ] **5. Cryptography on PSA (mbedTLS) and libsodium**, instead of the
+  unreviewed `attermann/Crypto`.
+  - PSA: AES-CBC, SHA-256/512, HMAC, HKDF and random numbers, on the S3's
+    hardware.
+  - libsodium: X25519 and Ed25519.
+  - Both ship with Arduino-ESP32 4.0. The host builds pin TF-PSA-Crypto or
+    mbedTLS and libsodium in `deps.sh`.
+  - Checked by: Reticulum 1.6.1's vectors; a differential test against the
+    old library; interop; QEMU (the SHA and AES units are emulated); build.
+    Stamp timings need a board.
+- [ ] **6. Drop the MsgPack library** (and ArxContainer, ArxTypeTraits,
+  DebugLog). Only `Link.cpp`'s requests and responses use it.
+  - Checked by: host, with vectors made by Reticulum's own `umsgpack`.
+- [ ] **7. Drop XPowersLib from the Heltec builds** (it is for T-Beams).
+  - Checked by: build.
+
+## P2: reliability and attack surface
+
+- [ ] **8. Backbone DNS and connects off the main loop.**
+  - What: each due backbone can hold the loop up to about 27 s. Use a
+    non-blocking connect and a DNS lookup that doesn't wait.
+  - Checked by: host where the code allows; build; board.
+- [ ] **9. Telemetry's replay protection survives a reboot.**
+  - What: the newest request answered per collector is in RAM only, so a
+    recorded request is answered again after every restart. Keep it in NVS.
+  - Checked by: native/host; QEMU for NVS.
+- [ ] **10. The USB host's KISS commands in firewall mode.**
+  - What: a data frame from the host goes on air past the firewall, and
+    single commands stop the radio or erase settings. Keep what the flasher
+    and the setup tools need and refuse the rest.
+  - Checked by: host where possible; build.
+- [ ] **11. Announce replay check.**
+  - What: compare with Reticulum's random-blob check on announces and fix
+    any difference. Reticulum's announce rate limit is opt-in per
+    interface; match it, don't invent one.
+  - Checked by: host.
+- [ ] **12. Link watchdog.**
+  - What: `Link::start_watchdog()` is empty, so links never time out. Today
+    no node destination accepts links; implement Reticulum's establishment,
+    keepalive and stale timeouts anyway, so a future one can't leak.
+  - Checked by: host.
+
+## P3: build and repo health
+
+- [ ] **13. Remove tracked junk:** `crash.log`, `log.log`, `nohup.out`,
+  `issue.txt`, `platformio.ini.bak`, `rnodethv3_firmware.bin`, the root
+  `rtnode_firmware.zip` (gitignored, yet tracked).
+- [ ] **14. `-Wno-format` off;** fix what it hides in first-party code.
+- [ ] **15. Heltec builds without the RNode console, SD and SPIFFS**, which
+  they link but cannot reach.
+
+## P4: off Arduino (PLATFORM.md, section 3)
+
+- [ ] **16. Platform layer, first on Arduino.**
+  - What: small interfaces for clock, log, key-value store, files and
+    entropy. Move KISS framing, the TX queue, airtime and the firewall
+    settings out of `RNode_Firmware.ino` into headers with host tests.
+  - Behaviour unchanged.
+  - Checked by: host; QEMU boot; build.
+- [ ] **17. Storage on ESP-IDF:** `Preferences`/`EEPROM` → `nvs_flash`, same
+  namespaces and keys; `LittleFS` → esp_littlefs and POSIX.
+  - Checked by: QEMU (`tests/qemu_upgrade`, both directions); build.
+
+## Blocked
+
+**On a board:**
+- the bench run of PR 6;
+- the bench run of PR 7;
+- the bench run of the items above marked board.
+
+The rest of the move off Arduino waits for those runs, because it replaces
+code only a board can check:
+- WiFi, web server and mDNS on ESP-IDF;
+- the radio on `spi_master`;
+- the OLED on `esp_lcd`;
+- `usb_serial_jtag`/`uart`;
+- `adc_oneshot` calibrated against today's readings;
+- NimBLE-Arduino → esp-nimble-cpp;
+- `app_main`.
+
+**On a decision:**
+- Bluetooth pairing or IFAC on BLE, and BLE identity spoofing (a design
+  choice);
+- dropping the non-Heltec build environments;
+- moving the old firmware binaries in `docs/firmware` and `Release/` (about
+  190 MB) to GitHub Releases;
+- rebasing the OTA PR 2 ("ota for now").
