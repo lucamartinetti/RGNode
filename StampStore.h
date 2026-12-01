@@ -22,6 +22,7 @@
 #if defined(ESP32)
     #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 
+// Stays "rtnode" after the rename to RGNode: nodes updated from RTNode keep what they stored here (tests/kept_names.sh).
 static const char* STAMP_STORE_NVS_NS = "rtnode";
 
 // One key per destination: "ns" and the first 12 hex digits of its hash

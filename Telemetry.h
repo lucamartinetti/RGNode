@@ -81,6 +81,7 @@ inline void telemetry_note_lora_airtime(float milliseconds) {
 }
 
 #if defined(ESP32)
+// Stays "rtnode" after the rename to RGNode: nodes updated from RTNode keep what they stored here (tests/kept_names.sh).
 static const char* TELEMETRY_NVS_NS    = "rtnode";
 static const char* TELEMETRY_NVS_BOOTS = "tlm_boots";
 

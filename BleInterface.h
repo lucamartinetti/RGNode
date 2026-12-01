@@ -376,6 +376,8 @@ inline void start() {
         uint8_t mac[6];
         esp_read_mac(mac, ESP_MAC_BT);
         RNS::Bytes seed(mac, sizeof(mac));
+        // Stays "rtnode-ble" after the rename to RGNode: another seed would
+        // give every node a new Bluetooth address (tests/kept_names.sh).
         seed.append((const uint8_t*)"rtnode-ble", 10);
         RNS::Bytes digest = RNS::Identity::full_hash(seed);
         memcpy(our_address, digest.data(), sizeof(our_address));

@@ -124,6 +124,8 @@
 // Total: 0x281 (642 bytes — still within the extended CONFIG area used on ESP32)
 
 #define FIREWALL_ENABLE_BYTE 0x73
+// "RT", and it stays "RT" after the rename to RGNode: with another marker a
+// node updated from RTNode would boot into the setup portal (tests/kept_names.sh).
 #define FIREWALL_APP_MARKER0 0x52
 #define FIREWALL_APP_MARKER1 0x54
 #define FIREWALL_APP_VERSION 0x01

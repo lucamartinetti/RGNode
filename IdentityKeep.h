@@ -80,6 +80,7 @@ inline bool keep(Copy& copy) {
 
 namespace identity_keep {
 
+// Stays "rtnode" after the rename to RGNode: nodes updated from RTNode keep what they stored here (tests/kept_names.sh).
 // NVS namespace "rtnode" (shared with telemetry, stamps and the advert
 // stamp, under other keys).
 struct NvsCopy : Copy {

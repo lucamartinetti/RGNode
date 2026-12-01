@@ -110,6 +110,7 @@ static RNS::Bytes advertise_cached_infohash;
 static RNS::Bytes advertise_cached_stamp;
 
 #if defined(ESP32)
+// Stays "rtnode" after the rename to RGNode: nodes updated from RTNode keep what they stored here (tests/kept_names.sh).
 static const char* ADV_NVS_NS   = "rtnode";
 static const char* ADV_NVS_IH   = "adv_ih";   // infohash (32 bytes)
 static const char* ADV_NVS_STAMP = "adv_st";   // stamp (32 bytes)
