@@ -118,6 +118,40 @@ then belong on the bench list at the end.
   The remote now makes that stamp before the scenario (`stamp_agent.py
   --stamp-silent`); 24 runs of the three scenarios it hit, all passed.
 
+## On the bench: a Heltec V4.2 in service, 2026-12-01
+
+A V4.2 (GC1109 front end, 2 MB PSRAM) that serves as a node, on USB. Its
+flash was saved first, whole and verified on the chip. The app was written
+(and `boot_app0`), keeping its IDF 4.4 bootloader, NVS and LittleFS, as an
+update over the air would.
+
+- [x] Starts on ESP-IDF 6.1 under the old bootloader. Same transport identity
+  and telemetry address; LoRa settings from the EEPROM image (NVS); its 12
+  paths from LittleFS (the new POSIX code).
+- [x] Radio: GC1109 detected, frames sent and received, no TX timeouts.
+- [x] Battery reading: 3.73 V at start, then 3.79 and 3.80 V in telemetry
+  while charging; the old firmware read 3.67 V an hour before. Scale
+  unchanged.
+- [x] Telemetry end to end: a collector's requests answered over LoRa and
+  accepted by it (PSA and libsodium decrypt, verify, sign, encrypt).
+- [x] Found and fixed: Transport took 25 s to start (byte-at-a-time reads
+  seeking for the file size); now 2.4 s, against about 4 s before.
+- [x] Found and fixed: the stamp search was slower than it could be (cloning
+  a PSA hash per candidate); one call per candidate now, 32,700 tries/s.
+- [x] Timings (`tests/bench_sha`): Ed25519 sign 7.5 ms (old library 39),
+  verify 15 ms (63), X25519 12.5 ms (21), AES-CBC 160 B 0.36 ms, HMAC
+  0.41 ms, SHA-256 one-shot 33,800/s (old 17,300/s).
+- [ ] Known destinations saved and loaded across a restart (the first save
+  is an hour after start).
+- [ ] The NVS copy of the transport identity (read NVS back).
+- Not testable on this bench: WiFi (none set on this node), Bluetooth with a
+  phone, USB Ethernet, the button. USB input: the board takes none at all
+  on the new platform (a write from the host times out), so the KISS drop
+  (item 10) cannot be shown over USB; RTNode reads no USB input by design.
+- Seen, not new: "No interfaces could process the outbound packet" when an
+  announce heard on LoRa has no other interface to go to (this node has
+  LoRa only).
+
 ## Blocked
 
 **On a board:**
