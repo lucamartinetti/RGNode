@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.1",
+    "name": "v2.0.1 \u2014 firmware updates over LXMF (V4, V4 R8), and a path table that keeps near and recent routes and takes nothing from beyond 4 hops over LoRa unless asked",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-02T14:16:23Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v2.0.0",
     "name": "v2.0.0 \u2014 RGNode's first release: a derivative of RTNode 1.0.54 (network stamps, telemetry, battery guard, ESP-IDF 6.1)",
     "stability": "beta",
