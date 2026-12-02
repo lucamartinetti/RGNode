@@ -1,7 +1,7 @@
 // Which routes a full path table keeps (RETICULUM_BEHAVIOUR.md §10): the
 // destination that goes is the one farthest and longest unheard, its time
-// since heard or used times its hops. By time alone, a stream of distant
-// destinations pushed a neighbour out between two of its announces.
+// since heard or used times its hops squared. By time alone, a stream of
+// distant destinations pushed a neighbour out between two of its announces.
 #include "harness.h"
 
 #include <algorithm>
@@ -27,7 +27,8 @@ int main() {
     // ── Neighbours keep their routes through a stream of distant ones ─────
     // One new destination 8 hops away every 30 s fills the 30 other places
     // in about 15 minutes. By time alone a neighbour lasted those 15
-    // minutes; here one at 1 hop lasts until 15 min x 8 hops, two hours.
+    // minutes; here one 2 hops away lasts 15 min x 64 / 4, four hours, and
+    // one at 1 hop sixteen.
     RNS::Identity radio_identity, phone_identity;
     RNS::Destination radio({RNS::Type::NONE}), phone({RNS::Type::NONE});
     lora.receive(announce(radio_identity, "radio", 1, &radio));
@@ -57,20 +58,20 @@ int main() {
     CHECK(!RNS::Transport::has_path(far.front()), "the first distant destinations are gone");
     CHECK(RNS::Transport::has_path(far.back()), "the newest distant one is there");
 
-    // Kept for longer, not for ever: silent for four hours, the radio goes.
-    for (int i = 0; i < 3; i++) {
-        lora.receive(announce(phone_identity, "phone", 2));
-        far_stream(50 * 60);
-    }
-    CHECK(!RNS::Transport::has_path(radio.hash()), "a neighbour silent for four hours goes");
+    // Kept for longer, not for ever: silent for five hours, the phone goes,
+    // while the radio, a hop nearer, stays through six and a half.
+    far_stream(5 * 3600);
+    CHECK(!RNS::Transport::has_path(phone.hash()), "a neighbour 2 hops away silent for five hours goes");
+    CHECK(RNS::Transport::has_path(radio.hash()), "the radio, 1 hop away, silent for longer, stays");
 
-    // Its cached announce goes with it at the next clean; the phone's stays.
+    // The phone's cached announce goes with it at the next clean; the
+    // radio's stays.
     RNS::Transport::clean_caches();
     const auto& table = RNS::Transport::get_destination_table();
-    auto phone_paths = table.find(phone.hash());
-    CHECK(phone_paths != table.end(), "the phone is still there");
-    if (phone_paths != table.end()) {
-        CHECK((bool)RNS::Transport::get_cached_packet(phone_paths->second.front().packet_hash), "the phone's announce is still cached");
+    auto radio_paths = table.find(radio.hash());
+    CHECK(radio_paths != table.end(), "the radio is still there");
+    if (radio_paths != table.end()) {
+        CHECK((bool)RNS::Transport::get_cached_packet(radio_paths->second.front().packet_hash), "the radio's announce is still cached");
     }
 
     // ── A destination's route slots keep its near route ───────────────────
@@ -89,11 +90,11 @@ int main() {
     CHECK(nearest(both.hash()) == 1, "and the near one is among them");
 
     // ── Identities follow the routes ──────────────────────────────────────
-    // 100 are kept (as many as the table, at least 100). The radio's went
-    // with its route; the phone's is the oldest of those with a route and
-    // stays while the identities of destinations already pushed out go.
+    // 100 are kept (as many as the table, at least 100). The radio's is the
+    // oldest of those with a route and stays while the identities of
+    // destinations already pushed out go.
     RNS::Identity::cull_known_destinations();
-    CHECK((bool)RNS::Identity::recall(phone.hash()), "a destination with a route keeps its identity");
+    CHECK((bool)RNS::Identity::recall(radio.hash()), "a destination with a route keeps its identity");
     CHECK(!RNS::Identity::recall(far.front()), "an old one without a route has lost it");
     size_t without_path = 0;
     for (const auto& d : far) {

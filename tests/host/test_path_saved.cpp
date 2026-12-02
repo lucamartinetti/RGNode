@@ -31,9 +31,9 @@ int main() {
     RNS::Transport::remove_path(mid.hash());
     RNS::Transport::remove_path(far.hash());
     RNS::Transport::read_path_table();
-    CHECK(RNS::Transport::has_path(mid.hash()), "saved: 2 hops, 10 min unheard (20 hop-minutes)");
-    CHECK(RNS::Transport::has_path(far.hash()), "saved: 8 hops, 1 min unheard (8 hop-minutes)");
-    CHECK(!RNS::Transport::has_path(unheard.hash()), "not saved: 1 hop, 5 hours unheard (300 hop-minutes)");
+    CHECK(RNS::Transport::has_path(mid.hash()), "saved: 2 hops, 10 min unheard (staleness 10 x 4 = 40)");
+    CHECK(RNS::Transport::has_path(far.hash()), "saved: 8 hops, 1 min unheard (1 x 64 = 64)");
+    CHECK(!RNS::Transport::has_path(unheard.hash()), "not saved: 1 hop, 5 hours unheard (300 x 1 = 300)");
 
     return host::report("test_path_saved");
 }

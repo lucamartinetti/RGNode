@@ -11,13 +11,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - A full path table lets go of the destination farthest and longest
-  unheard: its time since heard or used times its hops
+  unheard: its time since heard or used times its hops squared
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10). It went by time
   alone, so on a busy LoRa network, where a node hears over a hundred new
-  destinations an hour, a neighbour lost its route between two of its
-  announces. A destination's three route slots and the 12 routes saved to
-  flash follow the same rule, and identities of destinations with no route
-  are the first to go from the identity store.
+  destinations an hour, most of them 4 to 6 hops away, neighbours 1 and 2
+  hops away lost their routes after 80 minutes unheard. A destination's
+  three route slots and the 12 routes saved to flash follow the same rule,
+  and identities of destinations with no route are the first to go from
+  the identity store.
 - The announce cache is cleaned with one sorted pass over the routes; it
   asked the whole path table about each cached announce, every minute.
 

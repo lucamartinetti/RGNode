@@ -3,8 +3,9 @@
 // there (RETICULUM_BEHAVIOUR.md §10).
 //
 // Without arguments the stream is made up here, shaped like what a LoRa node
-// in a busy area hears: a few neighbours 1 to 3 hops away announcing every two
-// hours, and some 130 new destinations an hour from far away. The neighbours
+// in a busy area was measured to hear: some 170 new destinations an hour,
+// nine in ten of them 4 to 6 hops away and most heard once, and a few
+// neighbours 1 to 3 hops away announcing every three hours. The neighbours
 // must keep their routes.
 //
 // With PATH_TRACE=<file> it replays a stream taken from a board's log
@@ -22,22 +23,23 @@ static std::vector<Event> made_up() {
     std::vector<Event> events;
     std::mt19937 rng(7);
     const double hours = 8;
-    // Six neighbours: 1, 1, 2, 2, 3 and 3 hops, every two hours, staggered.
+    // Six neighbours: 1, 1, 2, 2, 3 and 3 hops, every three hours, staggered.
     for (int n = 0; n < 6; n++) {
-        for (double t = 60 + n * 600; t < hours * 3600; t += 7200) {
+        for (double t = 60 + n * 600; t < hours * 3600; t += 3 * 3600) {
             events.push_back({t, "near" + std::to_string(n), (uint8_t)(1 + n / 2)});
         }
     }
-    // Far destinations: one new every 28 s, at 4 to 20 hops; a third of
-    // them heard again within the hour.
-    std::uniform_int_distribution<int> hops(4, 20);
+    // Far destinations: one new every 21 s, by hops as measured (4: 9%,
+    // 5: 53%, 6: 32%, 7 to 9: 6%); a fifth of them heard again within the
+    // hour.
+    std::discrete_distribution<int> hops({0, 0, 0, 0, 9, 53, 32, 2, 2, 2});
     std::uniform_real_distribution<double> again(0, 3600);
     int far = 0;
-    for (double t = 30; t < hours * 3600; t += 28) {
+    for (double t = 30; t < hours * 3600; t += 21) {
         std::string dest = "far" + std::to_string(far++);
         uint8_t h = (uint8_t)hops(rng);
         events.push_back({t, dest, h});
-        if (far % 3 == 0) events.push_back({t + again(rng), dest, h});
+        if (far % 5 == 0) events.push_back({t + again(rng), dest, h});
     }
     std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.t < b.t; });
     return events;

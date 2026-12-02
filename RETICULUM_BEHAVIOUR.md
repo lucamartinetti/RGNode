@@ -596,20 +596,32 @@ table's size in `RNode_Firmware.ino`. Tests: `tests/host/test_path_eviction.cpp`
 
 Reticulum keeps a path for every destination it hears. A node has room for
 a few hundred (256 on a board with PSRAM, 24 without), and one in an area
-with a busy LoRa network fills that within the hour: a hundred and more new
-destinations an hour, most of them many hops away and heard once. So the
-node has to choose which to let go.
+with a busy LoRa network fills that within the hour. One such node, over
+LoRa alone, heard some 170 new destinations an hour: 94% of them 4 to 6
+hops away (5 the most common), under 2% within 3 hops, and four in five
+heard once. Its table was full after 85 minutes and from then on let a
+destination go every 20 seconds or so. So the node has to choose which to
+let go.
 
 **Staleness.** A destination's staleness is the time since any of its
 routes was last heard or used (a route is used when the node forwards over
-it), times the hops of its nearest route; a route over 0 hops counts as 1.
-When a new destination finds the table full, the destination with the
-largest staleness goes; on a tie, the one heard or used longest ago. A
-neighbour one hop away can so go unheard ten times as long as a destination
-ten hops away, and a destination just heard is never the one to go.
-Choosing by time alone let a stream of distant destinations push a node's
-neighbours out between two of their announces; choosing by bitrate over
-hops alone let LoRa destinations go first however busy they were.
+it), times the square of the hops of its nearest route; a route over 0 hops
+counts as 1. When a new destination finds the table full, the destination
+with the largest staleness goes; on a tie, the one heard or used longest
+ago. A destination twice as far must be heard four times as often to stay:
+where the bulk is 5 hops away and lasts about 80 minutes unheard, as on
+the node above, a neighbour 3 hops away lasts nearly four hours, one 2 hops
+away eight, and one a hop away until its path expires. A destination just
+heard is never the one to go.
+
+Choosing by time alone, that node let its neighbours 1 and 2 hops away go
+after 80 minutes unheard. Hops without the square gave a neighbour 3 hops
+away a little over two hours and one 2 hops away a little over three: in a
+replay of that node's traffic, neighbours announcing every three hours
+still lost their routes. The price is that the few destinations 7 hops
+away or more go sooner: after some 40 minutes unheard at 7 hops and 25 at
+9, on that node. Choosing by bitrate over hops alone let LoRa destinations
+go first however busy they were.
 
 **Route slots.** A destination keeps up to three routes. When a fourth is
 taken, the one with the largest staleness among the other three goes,

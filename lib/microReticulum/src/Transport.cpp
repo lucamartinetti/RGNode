@@ -257,12 +257,14 @@ static std::string short_hash(const Bytes& h) {
 #define WLOG(fmt, ...) do {} while(0)
 
 // How readily a full path table lets a route go: the time since it was last
-// heard or used, times its hops (a route over 0 hops counts as 1). A route
-// one hop away can go unheard ten times as long as one ten hops away, and
-// a route just heard is never the one to go (RETICULUM_BEHAVIOUR.md §10).
+// heard or used, times its hops squared (a route over 0 hops counts as 1).
+// A route twice as far must be heard four times as often to stay: one hop
+// away it can go unheard 25 times as long as one five hops away, and a route
+// just heard is never the one to go (RETICULUM_BEHAVIOUR.md §10).
 static double path_staleness(double age, uint8_t hops) {
 	if (age < 0) age = 0;
-	return age * (double)(hops < 1 ? 1 : hops);
+	double h = hops < 1 ? 1 : hops;
+	return age * h * h;
 }
 
 // FIREWALL MODE: Check if an interface is the backbone
