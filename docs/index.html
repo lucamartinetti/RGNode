@@ -365,7 +365,7 @@
       </div>
 
       <p id="flash-desc">
-        Writes only the application region (0x10000).
+        Writes the application (0x10000) and the record that says which app slot starts (0xe000).
         Bootloader, partition table, and all saved settings (LoRa config, identity, WiFi) are left untouched.
       </p>
 
@@ -562,8 +562,20 @@
   let detectedFw = null;
   let detectedR8 = false;
 
-  const UPDATE_DESC = 'Writes only the application region (0x10000). ' +
+  const UPDATE_DESC = 'Writes the application (0x10000) and the record that says which app slot starts (0xe000). ' +
     'Bootloader, partition table, and all saved settings (LoRa config, identity, WiFi) are left untouched.';
+
+  // The OTA data as the framework's boot_app0.bin has it: start the app in
+  // the first slot. A board updated over the air may be running from the
+  // second slot, and an app written to the first alone would never start.
+  const BOOT_SLOT_ADDR = 0xe000;
+  function bootSlotRecord() {
+    const record = new Uint8Array(8192).fill(0xff);
+    record.set([0x01, 0x00, 0x00, 0x00], 0);          // the first slot, chosen once
+    record.set([0x9a, 0x98, 0x43, 0x47], 28);         // that entry's checksum
+    record.set([0x00, 0x00, 0x00, 0x00], 4096);       // the second entry: none
+    return Array.from(record, b => String.fromCharCode(b)).join('');
+  }
   const FULL_DESC = '\u26A0\uFE0F Writes the full image from offset 0x0 and erases the entire flash first. ' +
     'Bootloader, partition table, app, and all saved settings will be wiped. ' +
     'Use for first-time installs or when the partition layout has changed.';
@@ -721,7 +733,9 @@
       log('Flashing...');
       setProgress(0);
       await loader.writeFlash({
-        fileArray: [{ data: binData, address: addr }],
+        fileArray: currentIsUpdate
+          ? [{ data: bootSlotRecord(), address: BOOT_SLOT_ADDR }, { data: binData, address: addr }]
+          : [{ data: binData, address: addr }],
         flashSize: 'keep',
         flashMode: 'keep',
         flashFreq: 'keep',

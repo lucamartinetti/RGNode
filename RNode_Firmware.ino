@@ -49,6 +49,7 @@ void save_before_restart();
 #include "IdentityKeep.h"
 #include "HeapWatch.h"
 #include "Telemetry.h"
+#include "FirmwareUpdate.h"
 #include "BleInterface.h"
 #include "MdnsService.h"
 #include "EthernetUsb.h"
@@ -1478,6 +1479,7 @@ void setup() {
       // Telemetry over LXMF (TELEMETRY.md). A no-op unless the user has
       // enabled "Telemetry" in the captive-portal configuration.
       telemetry_init();
+      fwupdate_init();
 #ifdef RGNODE_BLE
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
         ble::start();
@@ -3136,6 +3138,9 @@ void loop() {
     advertise_loop();
     telemetry_loop();
   }
+  // Firmware updates (FIRMWARE_UPDATE.md). Also without Reticulum: an image
+  // on trial has its trial ended either way.
+  fwupdate_loop();
 #ifdef RGNODE_BLE
   if (reticulum) {
     res::Timed res_ble(res::BLE);

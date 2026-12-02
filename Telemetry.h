@@ -26,6 +26,9 @@
 #include "FirewallMode.h"
 #include "ResourceMonitor.h"
 #include "TelemetryResponder.h"
+#if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE
+    #include "FirmwareUpdateResponder.h"
+#endif
 
 #if defined(ESP32)
     #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
@@ -253,9 +256,26 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     sample.set(No::LoraCodingRate, lora_cr);
     if (lora_txp != 0xFF) sample.set(No::LoraTxPowerDbm, lora_txp);
     sample.set(No::FirmwareVersion, ((int64_t)MAJ_VERS << 8) | MIN_VERS);
+#if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE
+    // Firmware updates, on a node that takes them.
+    if (fw_update::started()) {
+        sample.set(No::FirmwareSequence, fw_update::sequence());
+        sample.set(No::UpdateState, fw_update::update_state());
+    }
+#endif
 }
 
 // ─── Public API ─────────────────────────────────────────────────────────────
+
+// The display name of the node's LXMF address: the node's name, or, as the
+// interface discovery announce names a node without one, "RGNode-" and the
+// start of its hash. `buffer` holds the second kind.
+inline const char* lxmf_display_name(char* buffer, size_t size) {
+    if (firewall_state.node_name[0] != '\0') return firewall_state.node_name;
+    const char* hex = (rtc_node_hash_magic == NODE_HASH_RTC_MAGIC && rtc_node_hash_hex[0] != '\0') ? rtc_node_hash_hex : "";
+    snprintf(buffer, size, "RGNode-%.8s", hex[0] ? hex : "unknown");
+    return buffer;
+}
 
 // Call once after RNS has started and Transport::identity() is available.
 // Notes the telemetry address for the captive-portal page whether telemetry
@@ -273,14 +293,7 @@ inline void telemetry_init() {
 
     telemetry::Settings settings = {};
     char name_buf[40];
-    if (firewall_state.node_name[0] != '\0') {
-        settings.name = firewall_state.node_name;
-    } else {
-        // As the interface discovery announce names a node without a name.
-        const char* hex = (rtc_node_hash_magic == NODE_HASH_RTC_MAGIC && rtc_node_hash_hex[0] != '\0') ? rtc_node_hash_hex : "";
-        snprintf(name_buf, sizeof(name_buf), "RGNode-%.8s", hex[0] ? hex : "unknown");
-        settings.name = name_buf;
-    }
+    settings.name = lxmf_display_name(name_buf, sizeof(name_buf));
     settings.announce_interval_s = (uint32_t)firewall_state.telemetry_announce_hours * 60UL * 60UL;
     settings.requester_count = FIREWALL_TELEMETRY_REQUESTERS;
     memcpy(settings.requesters, firewall_state.telemetry_requesters, sizeof(settings.requesters));

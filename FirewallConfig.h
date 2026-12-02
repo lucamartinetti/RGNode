@@ -123,6 +123,44 @@ static uint8_t config_default_display_rotation() {
 
 // ─── HTML Page Generation ────────────────────────────────────────────────────
 
+// Bytes as hex digits for a field of the page; nothing for bytes that are
+// all zero, which is how an address or a key that is not set is kept.
+static String firewall_hex_or_empty(const uint8_t* bytes, size_t length) {
+    bool set = false;
+    for (size_t i = 0; i < length; i++) { if (bytes[i] != 0) set = true; }
+    String hex;
+    if (!set) return hex;
+    hex.reserve(2 * length);
+    for (size_t i = 0; i < length; i++) {
+        char pair[3];
+        snprintf(pair, sizeof(pair), "%02x", bytes[i]);
+        hex += pair;
+    }
+    return hex;
+}
+
+// Exactly `length` bytes as hex digits, in either case, with spaces or
+// colons between them if any. False, and `out` all zeros, for anything else.
+static bool firewall_read_hex(const char* text, uint8_t* out, size_t length) {
+    memset(out, 0, length);
+    if (text == nullptr) return false;
+    size_t digits = 0;
+    for (const char* c = text; *c != '\0'; c++) {
+        uint8_t value;
+        if (*c >= '0' && *c <= '9')      value = (uint8_t)(*c - '0');
+        else if (*c >= 'a' && *c <= 'f') value = (uint8_t)(*c - 'a' + 10);
+        else if (*c >= 'A' && *c <= 'F') value = (uint8_t)(*c - 'A' + 10);
+        else if (*c == ' ' || *c == ':') continue;
+        else { memset(out, 0, length); return false; }
+        if (digits >= 2 * length) { memset(out, 0, length); return false; }
+        if (digits % 2 == 0) out[digits / 2] = (uint8_t)(value << 4);
+        else                 out[digits / 2] |= value;
+        digits++;
+    }
+    if (digits != 2 * length) { memset(out, 0, length); return false; }
+    return true;
+}
+
 static void config_send_html() {
     config_portal_used_ms = millis();
     // Read current values from EEPROM/globals for pre-population
@@ -573,6 +611,55 @@ static void config_send_html() {
         }
         html += F(".</p>");
     }
+#endif
+
+#if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE
+    // ── Firmware update Section ──
+    html += F(
+        "<h2>&#x1f4e6; Firmware updates (LXMF)</h2>"
+        "<p class='note'>When enabled, this node takes new firmware sent to its LXMF address (the telemetry "
+        "address above) by the updaters listed here, and only firmware signed by a release key listed here.  "
+        "A new firmware runs on trial: unless the updater confirms it, the node goes back to the one before "
+        "by itself.  <code>tools/rgnode_update.py address</code> in the RGNode repository prints an updater's "
+        "address, <code>tools/rgnode_bundle.py pubkey</code> a release key's public key.  Without an updater "
+        "and a key, nothing is taken.</p>"
+        "<label>Firmware updates</label>"
+        "<select name='upd_en'>"
+    );
+    html += F("<option value='1'");
+    if (firewall_state.update_enabled) html += F(" selected");
+    html += F(">Enabled</option>");
+    html += F("<option value='0'");
+    if (!firewall_state.update_enabled) html += F(" selected");
+    html += F(">Disabled</option>");
+    html += F("</select>");
+
+    for (size_t u = 0; u < FIREWALL_UPDATE_UPDATERS; u++) {
+        html += F("<label>Updater ");
+        html += String((unsigned)(u + 1));
+        html += F(" (LXMF address)</label><input id='upd_addr");
+        html += String((unsigned)u);
+        html += F("' name='upd_addr");
+        html += String((unsigned)u);
+        html += F("' maxlength='48' autocapitalize='off' autocorrect='off' spellcheck='false' "
+                  "placeholder='32 hex digits, or empty' value='");
+        html += firewall_hex_or_empty(firewall_state.update_updaters[u], FIREWALL_TELEMETRY_ADDRESS_LEN);
+        html += F("'>");
+    }
+    for (size_t k = 0; k < FIREWALL_UPDATE_KEYS; k++) {
+        html += F("<label>Release key ");
+        html += String((unsigned)(k + 1));
+        html += F(" (public key)</label><input id='upd_key");
+        html += String((unsigned)k);
+        html += F("' name='upd_key");
+        html += String((unsigned)k);
+        html += F("' maxlength='96' autocapitalize='off' autocorrect='off' spellcheck='false' "
+                  "placeholder='64 hex digits, or empty' value='");
+        html += firewall_hex_or_empty(firewall_state.update_keys[k], FIREWALL_UPDATE_KEY_LEN);
+        html += F("'>");
+    }
+    html += F("<p class='note'>The second key is for a spare: a key kept elsewhere, for the day the first is "
+              "lost.  Keys and updaters can only be changed here, with the board in hand.</p>");
 #endif
 
     // ── LoRa Radio Section ──
@@ -1049,6 +1136,21 @@ static void config_handle_save() {
         pg.on_mv = to_mv(config_server->arg("pg_on"));
         pg.check_min = (minutes > 0 && minutes < 1000) ? (uint16_t)minutes : 0;
         power_guard_settings_store(pg);
+    }
+#endif
+
+#if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE
+    // ── Firmware updates ──
+    // A field that does not hold an address, or a key, is saved as none.
+    firewall_state.update_enabled = (config_server->arg("upd_en").toInt() == 1);
+    for (size_t u = 0; u < FIREWALL_UPDATE_UPDATERS; u++) {
+        String field = String("upd_addr") + String((unsigned)u);
+        memset(firewall_state.update_updaters[u], 0, FIREWALL_TELEMETRY_ADDRESS_LEN);
+        LxmfLite::read_address(config_server->arg(field).c_str(), firewall_state.update_updaters[u]);
+    }
+    for (size_t k = 0; k < FIREWALL_UPDATE_KEYS; k++) {
+        String field = String("upd_key") + String((unsigned)k);
+        firewall_read_hex(config_server->arg(field).c_str(), firewall_state.update_keys[k], FIREWALL_UPDATE_KEY_LEN);
     }
 #endif
 

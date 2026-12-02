@@ -441,8 +441,10 @@ packet in 64 is logged, with the count so far.
 
 ## 9. LXMF messages and telemetry requests
 
-*Code: `LxmfLite.h` (the message, and the MessagePack it takes), `Metrics.h`
-(the telemetry) and `TelemetryResponder.h` (what the node does with them);
+*Code: `LxmfLite.h` (the message, and the MessagePack it takes),
+`LxmfEndpoint.h` (the node's LXMF address, which firmware updates use too:
+FIRMWARE_UPDATE.md), `Metrics.h` (the telemetry) and `TelemetryResponder.h`
+(what the node does with them);
 tests in `tests/native/test_lxmf_lite.cpp` and `test_metrics.cpp`, with
 vectors from LXMF itself (`tests/native/lxmf_vectors.py`).*
 

@@ -53,6 +53,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 # ── Configuration ──────────────────────────────────────────────────────────────
@@ -307,6 +308,21 @@ def _partitions_bin():
 
 def _firmware_bin():
     return FIRMWARE_BIN()
+
+
+def boot_slot_record():
+    """The OTA data as the framework's boot_app0.bin has it: start the app in slot 0.
+
+    A board whose firmware was updated over the air (FIRMWARE_UPDATE.md) may be
+    running from the second app slot. An app flashed to the first slot alone
+    would then never start; with this record flashed beside it, it does. The
+    record is next to the settings in flash, not among them: they are kept.
+    """
+    record = bytearray(b"\xff" * 8192)
+    record[0:4] = bytes.fromhex("01000000")       # the first slot, chosen once
+    record[28:32] = bytes.fromhex("9a984347")     # that entry's checksum
+    record[4096:4100] = bytes.fromhex("00000000") # the second entry: none
+    return bytes(record)
 
 
 def find_boot_app0():
@@ -1174,6 +1190,13 @@ def flash_firmware(firmware_path, port, esptool_cmd, baud=None,
     ]
     if inline_verify:
         cmd.append("--verify")
+    if not is_merged:
+        # The app goes to the first slot: make that the slot that starts.
+        record_path = os.path.join(tempfile.gettempdir(), "rgnode_boot_slot_record.bin")
+        with open(record_path, "wb") as record_file:
+            record_file.write(boot_slot_record())
+        print(f"  Also: the boot slot record at 0x{BOOT_APP0_ADDR:x}, so that the first app slot starts")
+        cmd += [f"0x{BOOT_APP0_ADDR:x}", record_path]
     cmd += [flash_addr, firmware_path]
 
     print("Running: " + " ".join(cmd[-8:]))

@@ -1,0 +1,12 @@
+{
+  "name": "detools",
+  "version": "0.53.1",
+  "description": "detools 0.53.1, the C library that applies a binary patch (BSD-2-Clause), unchanged, with RGNode's settings in rgnode/ (GPL-3), for RGNode's firmware updates; see RGNODE.md.",
+  "license": "BSD-2-Clause",
+  "build": {
+    "srcDir": ".",
+    "srcFilter": [
+      "+<rgnode/detools_rgnode.c>"
+    ]
+  }
+}

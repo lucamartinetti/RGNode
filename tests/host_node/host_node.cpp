@@ -5,6 +5,7 @@
 // "Network stamps, on a host").
 //
 //   host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]
+//             [--update ADDRESS[,ADDRESS] --release-key HEX --slots DIR [--board NAME]]
 //
 // --lan connects a LAN-side interface, registered as LoRa and Bluetooth are;
 // --wan a backbone interface, which a LoRa-only node does not have. Both
@@ -13,7 +14,11 @@
 // board keeps them in flash; without it every run is a new node. With
 // --telemetry it answers telemetry requests from those LXMF addresses
 // (TelemetryResponder.h; tests/host_node/telemetry_interop.py), with made-up
-// values.
+// values. With --update it takes firmware updates from those LXMF addresses,
+// signed by that release key (FirmwareUpdateResponder.h;
+// tests/host_node/update_interop.py), on a board whose flash is two files in
+// DIR: a "restart" ends the program, and the next run starts the slot a
+// bootloader would.
 //
 // Not the firmware: no radio, no WiFi, no heap limits, no portal. It runs the
 // transport code and nothing else.
@@ -50,6 +55,10 @@
 // build.sh sets HOST_NODE_TELEMETRY for this checkout's own tree.
 #ifdef HOST_NODE_TELEMETRY
 #include "../../TelemetryResponder.h"
+#endif
+// And HOST_NODE_UPDATE.
+#ifdef HOST_NODE_UPDATE
+#include "../../FirmwareUpdateResponder.h"
 #endif
 
 HostSerial Serial;
@@ -272,6 +281,142 @@ static bool telemetry_settings(const std::string& list, telemetry::Settings& set
 }
 #endif
 
+#ifdef HOST_NODE_UPDATE
+// A board whose flash is files: two app slots, and beside them what a
+// board keeps elsewhere. `boot` holds what otadata holds on a board: the slot
+// running, whether it is on trial, and the slot to start next and whether on
+// trial. A run of this program is one start of the board.
+class HostBoard : public FwUpdate::Platform {
+public:
+    static const uint32_t SLOT = 256 * 1024;
+    static const uint32_t STAGING = 64 * 1024;
+
+    HostBoard(const std::string& directory, const std::string& board_name) : _directory(directory), _board(board_name) {
+        for (int slot = 0; slot < 2; slot++) {
+            if (access(slot_path(slot).c_str(), F_OK) != 0) {
+                std::vector<uint8_t> blank(SLOT, 0xFF);
+                write_whole(slot_path(slot), blank.data(), blank.size());
+            }
+        }
+        // What the bootloader does.
+        int running = 0, trial = 0, next = 0, next_trial = 0;
+        FILE* file = fopen(path("boot").c_str(), "r");
+        if (file) {
+            if (fscanf(file, "%d %d %d %d", &running, &trial, &next, &next_trial) != 4) { running = trial = next = next_trial = 0; }
+            fclose(file);
+        }
+        if (next != running) { running = next; trial = next_trial; }
+        else if (trial) { running ^= 1; trial = 0; }      // restarted on trial, not confirmed: the old image
+        _running = (uint8_t)running;
+        _trial = trial != 0;
+        write_boot(_running, false);
+    }
+
+    const char* board() override { return _board.c_str(); }
+    uint32_t slot_size() override { return SLOT; }
+    uint32_t staging_size() override { return STAGING; }
+    bool slot_read(uint32_t offset, uint8_t* out, size_t length) override { return read_at(slot_path(_running ^ 1), offset, out, length); }
+    bool slot_erase(uint32_t offset, size_t length) override {
+        if (offset % 4096 != 0 || length % 4096 != 0 || offset > SLOT || length > SLOT - offset) { return false; }
+        std::vector<uint8_t> blank(length, 0xFF);
+        return write_at(slot_path(_running ^ 1), offset, blank.data(), length);
+    }
+    bool slot_write(uint32_t offset, const uint8_t* data, size_t length) override {
+        if (offset > SLOT || length > SLOT - offset) { return false; }
+        // As flash: a write clears bits and sets none.
+        std::vector<uint8_t> now(length);
+        if (!read_at(slot_path(_running ^ 1), offset, now.data(), length)) { return false; }
+        for (size_t i = 0; i < length; i++) { now[i] &= data[i]; }
+        return write_at(slot_path(_running ^ 1), offset, now.data(), length);
+    }
+    uint8_t running_slot() override { return _running; }
+    uint32_t running_size() override {
+        // The test says how long each slot's image is; a board reads it from the image's header.
+        unsigned size = 0;
+        FILE* file = fopen(path(_running ? "size1" : "size0").c_str(), "r");
+        if (file) { if (fscanf(file, "%u", &size) != 1) { size = 0; } fclose(file); }
+        return size;
+    }
+    bool running_read(uint32_t offset, uint8_t* out, size_t length) override { return read_at(slot_path(_running), offset, out, length); }
+    bool on_trial() override { return _trial; }
+    bool confirm() override { _trial = false; return write_boot(_running, false); }
+    bool start_unused_slot() override { return write_boot(_running ^ 1, true); }
+    void restart() override { printf("HOSTNODE restart\n"); fflush(stdout); exit(0); }
+    void fall_back() override { write_boot(_running ^ 1, false); printf("HOSTNODE fallback\n"); fflush(stdout); exit(0); }
+    bool load(FwUpdate::Saved& saved) override {
+        FILE* file = fopen(path("saved").c_str(), "rb");
+        if (!file) { return false; }
+        const bool ok = fread(&saved, 1, sizeof(saved), file) == sizeof(saved);
+        fclose(file);
+        return ok;
+    }
+    bool save(const FwUpdate::Saved& saved) override { return write_whole(path("saved"), (const uint8_t*)&saved, sizeof(saved)); }
+    uint16_t battery_mv() override { return read_battery(0); }
+    bool charging() override { return read_battery(1) != 0; }
+    uint32_t random32() override { return randombytes_random(); }
+
+private:
+    std::string path(const char* name) const { return _directory + "/" + name; }
+    std::string slot_path(int slot) const { return path(slot ? "slot1" : "slot0"); }
+    bool write_boot(int next, bool next_trial) {
+        char text[32];
+        const int length = snprintf(text, sizeof(text), "%d %d %d %d\n", _running, _trial ? 1 : 0, next, next_trial ? 1 : 0);
+        return write_whole(path("boot"), (const uint8_t*)text, (size_t)length);
+    }
+    uint16_t read_battery(int which) const {
+        unsigned values[2] = { 0, 0 };
+        FILE* file = fopen(path("battery").c_str(), "r");
+        if (file) { if (fscanf(file, "%u %u", &values[0], &values[1]) < 1) { values[0] = values[1] = 0; } fclose(file); }
+        return (uint16_t)values[which];
+    }
+    static bool write_whole(const std::string& file_path, const uint8_t* data, size_t length) {
+        FILE* file = fopen(file_path.c_str(), "wb");
+        if (!file) { return false; }
+        const bool ok = fwrite(data, 1, length, file) == length;
+        return fclose(file) == 0 && ok;
+    }
+    static bool read_at(const std::string& file_path, uint32_t offset, uint8_t* out, size_t length) {
+        if (offset > SLOT || length > SLOT - offset) { return false; }
+        FILE* file = fopen(file_path.c_str(), "rb");
+        if (!file) { return false; }
+        const bool ok = fseek(file, (long)offset, SEEK_SET) == 0 && fread(out, 1, length, file) == length;
+        fclose(file);
+        return ok;
+    }
+    static bool write_at(const std::string& file_path, uint32_t offset, const uint8_t* data, size_t length) {
+        FILE* file = fopen(file_path.c_str(), "r+b");
+        if (!file) { return false; }
+        const bool ok = fseek(file, (long)offset, SEEK_SET) == 0 && fwrite(data, 1, length, file) == length;
+        return fclose(file) == 0 && ok;
+    }
+
+    std::string _directory;
+    std::string _board;
+    uint8_t     _running = 0;
+    bool        _trial = false;
+};
+
+static bool update_settings(const std::string& list, const std::string& key, fw_update::Settings& settings) {
+    settings = {};
+    settings.name = "Host node";
+    size_t start = 0;
+    while (start < list.size()) {
+        size_t comma = list.find(',', start);
+        if (comma == std::string::npos) { comma = list.size(); }
+        RNS::Bytes address;
+        address.assignHex(list.substr(start, comma - start).c_str());
+        if (address.size() != LxmfLite::HASH_LENGTH || settings.updater_count >= fw_update::UPDATERS) { return false; }
+        memcpy(settings.updaters[settings.updater_count++], address.data(), LxmfLite::HASH_LENGTH);
+        start = comma + 1;
+    }
+    RNS::Bytes public_key;
+    public_key.assignHex(key.c_str());
+    if (public_key.size() != FwBundle::PUBLIC_KEY_LENGTH) { return false; }
+    memcpy(settings.keys[0], public_key.data(), FwBundle::PUBLIC_KEY_LENGTH);
+    return settings.updater_count > 0;
+}
+#endif
+
 static bool host_and_port(const char* text, std::string& host, int& port) {
     const char* colon = strrchr(text, ':');
     if (!colon) { return false; }
@@ -284,16 +429,21 @@ static volatile sig_atomic_t stopping = 0;
 static void stop(int) { stopping = 1; }
 
 int main(int argc, char** argv) {
-    std::string lan_host, wan_host, telemetry_requesters;
+    std::string lan_host, wan_host, telemetry_requesters, update_updaters, release_key, slots_dir, board_name = "host_node";
     int lan_port = 0, wan_port = 0;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--lan")) { host_and_port(argv[i + 1], lan_host, lan_port); }
         else if (!strcmp(argv[i], "--wan")) { host_and_port(argv[i + 1], wan_host, wan_port); }
         else if (!strcmp(argv[i], "--keep")) { keep_dir = argv[i + 1]; }
         else if (!strcmp(argv[i], "--telemetry")) { telemetry_requesters = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--update")) { update_updaters = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--release-key")) { release_key = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--slots")) { slots_dir = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--board")) { board_name = argv[i + 1]; }
     }
     if (!lan_port) {
-        fprintf(stderr, "usage: host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]\n");
+        fprintf(stderr, "usage: host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]\n"
+                        "                 [--update ADDRESS[,ADDRESS] --release-key HEX --slots DIR [--board NAME]]\n");
         return 2;
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -355,11 +505,26 @@ int main(int argc, char** argv) {
         printf("HOSTNODE telemetry %s\n", telemetry::address().toHex().c_str());
     }
 #endif
+#ifdef HOST_NODE_UPDATE
+    if (!update_updaters.empty()) {
+        fw_update::Settings settings;
+        if (slots_dir.empty() || !update_settings(update_updaters, release_key, settings)) {
+            fprintf(stderr, "--update takes up to %d LXMF addresses in hex, with --release-key (64 hex digits) and --slots DIR\n", fw_update::UPDATERS);
+            return 2;
+        }
+        static HostBoard board(slots_dir, board_name);
+        fw_update::begin(settings, board);
+        printf("HOSTNODE update %s slot %d trial %d\n", lxmf_endpoint::address().toHex().c_str(), board.running_slot(), board.on_trial() ? 1 : 0);
+    }
+#endif
 
     while (!stopping) {
         reticulum.loop();
 #ifdef HOST_NODE_TELEMETRY
         telemetry::loop();
+#endif
+#ifdef HOST_NODE_UPDATE
+        fw_update::loop();
 #endif
         usleep(200);
     }
