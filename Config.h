@@ -23,8 +23,8 @@
 	// firmware carries MAJ.MIN only (screen, telemetry, the serial version
 	// reply), so versions keep the shape MAJ.0.MIN: 2.0.1 is MIN_VERS 0x01.
 	#define MAJ_VERS  0x02
-	#define MIN_VERS  0x00	// the release's last number: the version page shows MAJ.MIN
-	#define FW_RELEASE_TAG "2.0.0"
+	#define MIN_VERS  0x01	// the release's last number: the version page shows MAJ.MIN
+	#define FW_RELEASE_TAG "2.0.1"
 
 	#define MODE_HOST 0x11
 	#define MODE_TNC  0x12
