@@ -6,7 +6,7 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 2.0.1 (not yet released)
+## 2.0.1 (2026-12-02)
 
 ### Changed
 
@@ -45,7 +45,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `tools/rgnode_bundle.py` makes and signs bundles. Two telemetry values:
   `rgnode_firmware_sequence` (43) and `rgnode_update_state` (44). Tested on
   a host, against Python LXMF, and on an emulated ESP32-S3
-  (`tests/qemu_update`); not yet run on a board.
+  (`tests/qemu_update`). A Heltec V4.2 took two updates in a row over LoRa,
+  sent through a gateway node, each started on trial and confirmed; going
+  back to the old image when a trial fails has run in the emulator only.
 - The node's LXMF address has a file of its own (`LxmfEndpoint.h`), which
   telemetry and firmware updates share.
 - The update mode of `flash.py` and the web flasher also writes the record

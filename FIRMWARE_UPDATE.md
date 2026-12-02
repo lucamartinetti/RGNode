@@ -5,9 +5,12 @@ An RGNode on a roof can be asked how it is doing
 firmware without going up there, over the same LXMF messages, relayed onto
 LoRa where a node has nothing else.
 
-**All of it is built, and none of it has run on a board** (2026-11-29). The
-Heltec V4 and V4 R8 builds have it, off until it is turned on in the setup
-page. What it was tested on:
+**It has run on a board** (2026-12-02): a Heltec V4.2 on the bench took two
+updates in a row over LoRa, sent through a gateway node, each started on
+trial and confirmed by the updater. Going back to the old image when a
+trial fails has run in the emulator only. The Heltec V4 and V4 R8 builds
+have it, off until it is turned on in the setup page. What it was tested
+on:
 
 | Part | Where | Tested |
 |---|---|---|
@@ -16,8 +19,8 @@ page. What it was tested on:
 | What the node does with an update: storing, building, trial, going back | `FwReceiver.h` | on a host on a flash that is memory; on an emulated ESP32-S3 |
 | Taking the messages from LXMF and answering them | `FirmwareUpdateResponder.h`, `LxmfEndpoint.h` | on a host, against Python LXMF |
 | The updater that sends a bundle to a node | `tools/rgnode_update.py` | against the node's code on a host |
-| The board: flash, boot slots, the bootloader's way back, saved values | `FwEsp32Board.h` | on an emulated ESP32-S3 with the real bootloader |
-| Settings, the setup page, start and main loop | `FirmwareUpdate.h`, `FirewallMode.h`, `FirewallConfig.h` | built; the firmware starts in the emulator. **Not run** |
+| The board: flash, boot slots, the bootloader's way back, saved values | `FwEsp32Board.h` | on an emulated ESP32-S3 with the real bootloader; on a Heltec V4.2, all but the way back |
+| Settings, the setup page, start and main loop | `FirmwareUpdate.h`, `FirewallMode.h`, `FirewallConfig.h` | on a Heltec V4.2 |
 
 "Tests" at the end says what each of these runs, and "On a board for the
 first time" what only a board can show. Why it is made as it is, what other
@@ -502,18 +505,25 @@ restarts a node six times in five minutes; `announce_rate_target` and
 
 ## On a board for the first time
 
-Nothing here has run on a board. What the emulator and the host tests cannot
-show, and what to look at on a bench board with USB at hand before any node
-that is hard to reach gets this:
+What the emulator and the host tests cannot show, what to look at on a
+bench board with USB at hand before any node that is hard to reach gets
+this, and what the first runs showed. They were on a Heltec V4.2 on the
+bench, LoRa only (WiFi and Bluetooth off), charging, updated over one LoRa
+hop at SF8 and 250 kHz from a gateway node with a backbone:
 
-| Not shown without a board | What to look at |
-|---|---|
-| The bootloader's way back on the real chip | Start an update and pull the power during the trial: the old firmware must run again, and `rgnode_update.py status` must say that the last update fell back |
-| Flash erases while the radio, WiFi and Bluetooth run: a sector erase stops the processor for tens of milliseconds | During `send` and while the image is built (a minute or so): does the node still route, does a phone on Bluetooth stay connected, does the reset counter stay where it was |
-| Memory under the firmware's real load | `rgnode_heap_min_free_bytes` before and after an update |
-| How long a signature check takes on the board, and so how fast pieces can come over a backbone | The time `send` takes over WiFi; pieces that did not fit the queue are sent again, so it only costs time |
-| Loss on a real LoRa hop, and the airtime the transfer takes | `send` with `--airtime`, against `rgnode_lora_airtime_seconds_total` of the gateway |
-| The battery level below which a flash write is no longer safe | Not known; an image is not started below 3.6 V unless charging |
+| Not shown without a board | What to look at | Seen on the first runs (2026-12-02) |
+|---|---|---|
+| The bootloader's way back on the real chip | Start an update and pull the power during the trial: the old firmware must run again, and `rgnode_update.py status` must say that the last update fell back | Not tried yet |
+| Flash erases while the radio, WiFi and Bluetooth run: a sector erase stops the processor for tens of milliseconds | During `send` and while the image is built (a minute or so): does the node still route, does a phone on Bluetooth stay connected, does the reset counter stay where it was | No restart in a 90-minute `send` and the build; the main loop's longest pass as without an update (the hourly save, about 2.4 s); WiFi and Bluetooth not tried |
+| Memory under the firmware's real load | `rgnode_heap_min_free_bytes` before and after an update | Internal RAM's low point 211 KB, 7 KB under a run without an update; PSRAM as without one |
+| How long a signature check takes on the board, and so how fast pieces can come over a backbone | The time `send` takes over WiFi; pieces that did not fit the queue are sent again, so it only costs time | Not measured: the runs were over LoRa |
+| Loss on a real LoRa hop, and the airtime the transfer takes | `send` with `--airtime`, against `rgnode_lora_airtime_seconds_total` of the gateway | A 94 KB difference: 378 messages, 3 pieces sent again, 90 minutes at `--airtime 5`; the gateway's airtime went from 2.7 % to 7.8 % |
+| The battery level below which a flash write is no longer safe | Not known; an image is not started below 3.6 V unless charging | Not known |
+
+On a V4, opening the USB serial port resets the board (the port's DTR and
+RTS lines), and a reset during a trial goes back to the old image. Keep a
+serial console closed from `activate` until the image is confirmed, or keep
+one open throughout that does not open the port again.
 
 A first run, on one board: flash the build over USB; set updater and key;
 `info`; make a bundle from that build to a second build of the same source
