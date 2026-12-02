@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Firmware updates over LXMF between RTNode's code and Python LXMF, on a host.
+"""Firmware updates over LXMF between RGNode's code and Python LXMF, on a host.
 
     phone --- host_node --- server --- updater, stranger
         LAN side       backbone
@@ -9,11 +9,11 @@ and, for a node that has LoRa only:
     host_node B --- air --- host_node A --- server --- updater
               LAN side of both       backbone
 
-host_node is RTNode's transport and its firmware update code built for the
+host_node is RGNode's transport and its firmware update code built for the
 host (host_node.cpp, FirmwareUpdateResponder.h), on a board whose flash is
 two files; when the node "restarts", this test starts it again, and it runs
-the slot a bootloader would. The updater is tools/rtnode_update.py, on Python
-Reticulum and LXMF (update_agent.py), sending bundles tools/rtnode_bundle.py
+the slot a bootloader would. The updater is tools/rgnode_update.py, on Python
+Reticulum and LXMF (update_agent.py), sending bundles tools/rgnode_bundle.py
 made; the stranger is another one, which the node does not list. The server
 is a Python transport node that requires stamps; the phone and the air are
 plain Python instances (stamp_agent.py).
@@ -43,7 +43,7 @@ from stamp_interop import Agent, config, tcp_client, tcp_server
 from telemetry_interop import Report
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("rtnode_bundle", os.path.join(HERE, "..", "..", "tools", "rtnode_bundle.py"))
+_spec = importlib.util.spec_from_file_location("rgnode_bundle", os.path.join(HERE, "..", "..", "tools", "rgnode_bundle.py"))
 bundle_tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bundle_tool)
 
@@ -186,12 +186,12 @@ def make_bundles(work, images):
     paths = []
     for index in range(1, len(images)):
         bundle = bundle_tool.make_bundle(key, BOARD, 4 + index, images[index], base=images[index - 1], label="test-%d" % index)
-        path = os.path.join(work, "bundle-%d.rtfw" % index)
+        path = os.path.join(work, "bundle-%d.rgfw" % index)
         with open(path, "wb") as f:
             f.write(bundle.to_bytes())
         paths.append(path)
     whole = bundle_tool.make_bundle(key, "another_board", 99, images[1], label="for another board")
-    other = os.path.join(work, "bundle-other-board.rtfw")
+    other = os.path.join(work, "bundle-other-board.rgfw")
     with open(other, "wb") as f:
         f.write(whole.to_bytes())
     return bundle_tool.public_bytes(key).hex(), paths, other
@@ -417,7 +417,7 @@ def main():
     args = parser.parse_args()
 
     only = [name.strip() for name in args.only.split(",")] if args.only else None
-    work_root = tempfile.mkdtemp(prefix="rtnode-update-")
+    work_root = tempfile.mkdtemp(prefix="rgnode-update-")
     print("logs in %s" % work_root, flush=True)
 
     report = Report()

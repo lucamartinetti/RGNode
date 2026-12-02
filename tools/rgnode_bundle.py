@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Makes, signs and checks firmware update bundles for RTNodes.
+"""Makes, signs and checks firmware update bundles for RGNodes.
 
-    rtnode_bundle.py keygen KEYFILE              a new release key; prints its public key
-    rtnode_bundle.py pubkey KEYFILE              the public key of a release key, for the nodes' setup pages
-    rtnode_bundle.py make --key KEYFILE --board BOARD --sequence N --new NEW.bin [--base OLD.bin] -o FILE
-    rtnode_bundle.py inspect FILE                what a bundle says
-    rtnode_bundle.py verify FILE --pubkey HEX [--base OLD.bin] [--new NEW.bin]
+    rgnode_bundle.py keygen KEYFILE              a new release key; prints its public key
+    rgnode_bundle.py pubkey KEYFILE              the public key of a release key, for the nodes' setup pages
+    rgnode_bundle.py make --key KEYFILE --board BOARD --sequence N --new NEW.bin [--base OLD.bin] -o FILE
+    rgnode_bundle.py inspect FILE                what a bundle says
+    rgnode_bundle.py verify FILE --pubkey HEX [--base OLD.bin] [--new NEW.bin]
 
 A bundle is what a node needs to go from one firmware image to another: a
 signed manifest and a payload. With --base the payload is the difference
 between the two images, which is what goes over LoRa; without it, it is the
 whole new image. NEW.bin and OLD.bin are app images as PlatformIO builds them
-(rtnode_heltec_v4.bin), not the merged images the flashers write.
+(rgnode_heltec_v4.bin), not the merged images the flashers write.
 
 A node takes a bundle only when its manifest is signed by a release key the
 node was given, names the node's board, carries a sequence number higher than
@@ -19,7 +19,7 @@ any the node has confirmed, and, for a difference, starts from exactly the
 image the node runs. Keep the release key off any machine that is online.
 
 Needs the `cryptography` package, and `detools` to make or fully verify a
-bundle. FIRMWARE_UPDATE.md in the RTNode repository has the formats.
+bundle. FIRMWARE_UPDATE.md in the RGNode repository has the formats.
 """
 
 import argparse
@@ -33,7 +33,7 @@ import sys
 
 # ─── The formats, as FwBundle.h in the firmware reads them ──────────────────
 MAGIC = b"RTFW\x01"                 # a bundle file, and a node's staging area, start with this
-SIGN_CONTEXT = b"RTNode firmware manifest 1\x00"   # signed in front of the SHA-256 of the manifest's body
+SIGN_CONTEXT = b"RGNode firmware manifest 1\x00"   # signed in front of the SHA-256 of the manifest's body
 MANIFEST_MAX = 8192 - len(MAGIC) - 2
 FORMAT = 1
 BLOCK_SIZE = 4096
@@ -392,7 +392,7 @@ def describe(bundle):
 def _passphrase(args, confirm=False):
     if getattr(args, "no_passphrase", False):
         return None
-    from_environment = os.environ.get("RTNODE_KEY_PASSPHRASE")
+    from_environment = os.environ.get("RGNODE_KEY_PASSPHRASE")
     if from_environment is not None:
         return from_environment.encode() or None
     first = getpass.getpass("Passphrase for the release key: ")
@@ -507,7 +507,7 @@ def main(argv=None):
     try:
         args.run(args)
     except (BundleError, OSError) as error:
-        print("rtnode_bundle.py: %s" % error, file=sys.stderr)
+        print("rgnode_bundle.py: %s" % error, file=sys.stderr)
         return 1
     return 0
 

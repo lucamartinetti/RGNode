@@ -189,5 +189,4 @@ code only a board can check:
   choice);
 - dropping the non-Heltec build environments;
 - moving the old firmware binaries in `docs/firmware` and `Release/` (about
-  190 MB) to GitHub Releases;
-- rebasing the OTA PR 2 ("ota for now").
+  190 MB) to GitHub Releases.

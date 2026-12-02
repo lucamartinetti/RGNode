@@ -50,7 +50,7 @@ update_sources=""
 update_libs=""
 if [ "$tree" = "$checkout" ] && [ -f "$tree/FirmwareUpdateResponder.h" ]; then
     flags="$flags -DHOST_NODE_UPDATE"
-    update_sources="$tree/lib/detools/rtnode/detools_rtnode.c $tree/lib/xz-embedded/src/xz_crc32.c $tree/lib/xz-embedded/src/xz_dec_lzma2.c $tree/lib/xz-embedded/src/xz_dec_stream.c"
+    update_sources="$tree/lib/detools/rgnode/detools_rgnode.c $tree/lib/xz-embedded/src/xz_crc32.c $tree/lib/xz-embedded/src/xz_dec_lzma2.c $tree/lib/xz-embedded/src/xz_dec_stream.c"
     update_libs="-lsodium"
 fi
 includes="-include $here/arduino_shim.h -I$tree/lib/microReticulum/src $crypto_includes -I$deps/ArduinoJson/src"

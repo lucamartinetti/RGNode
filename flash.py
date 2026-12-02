@@ -1192,7 +1192,7 @@ def flash_firmware(firmware_path, port, esptool_cmd, baud=None,
         cmd.append("--verify")
     if not is_merged:
         # The app goes to the first slot: make that the slot that starts.
-        record_path = os.path.join(tempfile.gettempdir(), "rtnode_boot_slot_record.bin")
+        record_path = os.path.join(tempfile.gettempdir(), "rgnode_boot_slot_record.bin")
         with open(record_path, "wb") as record_file:
             record_file.write(boot_slot_record())
         print(f"  Also: the boot slot record at 0x{BOOT_APP0_ADDR:x}, so that the first app slot starts")

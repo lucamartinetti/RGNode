@@ -2,7 +2,7 @@
 """A firmware updater for the update interop run (update_interop.py).
 
 Starts Reticulum on the config file it is given, and on it the updater of
-tools/rtnode_update.py, with its identity kept in --storage. Takes JSON
+tools/rgnode_update.py, with its identity kept in --storage. Takes JSON
 commands on stdin, one per line, and answers each with a JSON event that
 carries the command's `id`.
 
@@ -10,7 +10,7 @@ Commands (address: the node's LXMF address; bundle: a bundle file):
     info {address}
     status {address}
     send {address, bundle, lose, stop_after}
-                        send the bundle as `rtnode_update.py send` does.
+                        send the bundle as `rgnode_update.py send` does.
                         lose: the share of data pieces dropped on the way;
                         stop_after: give up after that many blocks
     activate {address, bundle, trial}
@@ -46,8 +46,8 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
 import RNS
 from RNS.vendor import umsgpack
 
-import rtnode_bundle
-import rtnode_update
+import rgnode_bundle
+import rgnode_update
 
 
 def emit(**event):
@@ -60,7 +60,7 @@ class Stop(Exception):
     pass
 
 
-class TestUpdater(rtnode_update.Updater):
+class TestUpdater(rgnode_update.Updater):
     """The updater, with a way to lose data pieces before they are sent."""
     lose = 0.0
     lost = 0
@@ -70,7 +70,7 @@ class TestUpdater(rtnode_update.Updater):
         pass
 
     def send(self, node, data):
-        if data[0] & 0x7F == rtnode_update.DATA and random.random() < self.lose:
+        if data[0] & 0x7F == rgnode_update.DATA and random.random() < self.lose:
             self.sent += 1
             self.lost += 1
             return None
@@ -113,7 +113,7 @@ def main():
     last = {}
 
     def bundle_of(command):
-        return rtnode_bundle.Bundle.from_bytes(open(command["bundle"], "rb").read())
+        return rgnode_bundle.Bundle.from_bytes(open(command["bundle"], "rb").read())
 
     def raw(command, address):
         timeout = command.get("timeout", 12)
@@ -127,8 +127,8 @@ def main():
                 data += updater.ticket(address).to_bytes(4, "big")
             if kind == "forged":
                 timestamp = time.time()
-                packed = umsgpack.packb([timestamp, b"", b"", {rtnode_update.FIELD_CUSTOM_TYPE: rtnode_update.CUSTOM_TYPE,
-                                                               rtnode_update.FIELD_CUSTOM_DATA: data}])
+                packed = umsgpack.packb([timestamp, b"", b"", {rgnode_update.FIELD_CUSTOM_TYPE: rgnode_update.CUSTOM_TYPE,
+                                                               rgnode_update.FIELD_CUSTOM_DATA: data}])
                 source = bytes.fromhex(command["as"])
                 hashed = address + source + packed
                 content = source + updater.identity.sign(hashed + RNS.Identity.full_hash(hashed)) + packed
@@ -185,7 +185,7 @@ def main():
             return status_fields(updater.confirm(address, bundle))
         if cmd == "cancel":
             return status_fields(updater.cancel(address, bundle))
-        raise rtnode_update.UpdateError("no such command: %s" % cmd)
+        raise rgnode_update.UpdateError("no such command: %s" % cmd)
 
     for line in sys.stdin:
         try:
@@ -201,7 +201,7 @@ def main():
             continue
         try:
             emit(event=cmd, id=command.get("id"), ok=True, **run(command))
-        except (rtnode_update.UpdateError, rtnode_bundle.BundleError, OSError, KeyError) as error:
+        except (rgnode_update.UpdateError, rgnode_bundle.BundleError, OSError, KeyError) as error:
             emit(event=cmd, id=command.get("id"), ok=False, error=str(error))
     emit(event="bye")
     os._exit(0)

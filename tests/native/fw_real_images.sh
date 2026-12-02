@@ -1,6 +1,6 @@
 #!/bin/sh
 # Runs real app images through the firmware update code on a host: for each
-# pair OLD.bin NEW.bin it has tools/rtnode_bundle.py make and sign a bundle
+# pair OLD.bin NEW.bin it has tools/rgnode_bundle.py make and sign a bundle
 # with the difference, and one with the whole of NEW.bin, and has the node's
 # code (FwReceiver.h, on a flash that is memory, the size of a Heltec V4's)
 # take each in 256-byte pieces, build the image, and compare it with NEW.bin.
@@ -33,7 +33,7 @@ done
 # shellcheck disable=SC2086
 c++ -std=c++17 -O1 -Wall -Wextra -Werror $flags -o "$out/receiver" "$test_source" $objects $(sed -n 's|^// build-libs: ||p' "$test_source")
 
-bundle="$python $root/tools/rtnode_bundle.py"
+bundle="$python $root/tools/rgnode_bundle.py"
 $bundle keygen "$out/key" --no-passphrase > /dev/null
 public=$($bundle pubkey "$out/key" | sed -n 's/^public key  *//p')
 

@@ -286,8 +286,8 @@ Optional: let an updater send this node a new firmware over the Reticulum networ
 | Field | Description |
 |-------|-------------|
 | **Firmware updates** | Enable/Disable. Enabled, with an updater and a key listed, the node takes updates at its LXMF address (the Telemetry Address above) |
-| **Updater 1–2** | The LXMF addresses that may send an update, 32 hex digits each (`tools/rtnode_update.py address` prints an updater's). The node answers nobody else |
-| **Release key 1–2** | The public keys an update's manifest may be signed with, 64 hex digits each (`tools/rtnode_bundle.py pubkey` prints one). The second is for a spare key |
+| **Updater 1–2** | The LXMF addresses that may send an update, 32 hex digits each (`tools/rgnode_update.py address` prints an updater's). The node answers nobody else |
+| **Release key 1–2** | The public keys an update's manifest may be signed with, 64 hex digits each (`tools/rgnode_bundle.py pubkey` prints one). The second is for a spare key |
 
 After saving, the device reboots with the new configuration applied.
 

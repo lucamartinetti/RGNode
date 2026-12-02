@@ -6,6 +6,28 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Firmware updates over LXMF ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md)), in
+  the V4 builds, off unless turned on in the setup page with an updater's
+  address and a release key. An update is a signed bundle (Ed25519 over the
+  manifest, which holds a hash for every 4 KB block) carrying the difference
+  from the image the node runs (a detools patch, xz-compressed), sent in
+  one-packet LXMF messages, over LoRa too, by `tools/rgnode_update.py`. The
+  node builds the new image in its unused app slot and starts it on trial;
+  unless the updater confirms it, the bootloader goes back to the old one.
+  `tools/rgnode_bundle.py` makes and signs bundles. Two telemetry values:
+  `rgnode_firmware_sequence` (43) and `rgnode_update_state` (44). Tested on
+  a host, against Python LXMF, and on an emulated ESP32-S3
+  (`tests/qemu_update`); not yet run on a board.
+- The node's LXMF address has a file of its own (`LxmfEndpoint.h`), which
+  telemetry and firmware updates share.
+- The update mode of `flash.py` and the web flasher also writes the record
+  that says which app slot starts (0xe000), so that a board running from its
+  second slot after an update starts the image written to the first.
+
 ## 2.0.0 (2026-12-01)
 
 ### Changed (name and version)

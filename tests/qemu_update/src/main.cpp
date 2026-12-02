@@ -1,5 +1,5 @@
 // The firmware update code on an emulated ESP32-S3, driven over the UART
-// (tests/qemu/drive.py). FwReceiver.h and FwEsp32Board.h as the firmware has
+// (tests/qemu_update/drive.py). FwReceiver.h and FwEsp32Board.h as the firmware has
 // them; in place of LXMF, lines of text:
 //
 //   O <hex> <time>   an offer's custom data, and the time of its message

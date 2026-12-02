@@ -13,8 +13,8 @@
 //  verifyRollbackLater() says to wait; this file says so, and the receiver
 //  marks it when an updater has confirmed it.
 //
-//  It knows nothing of RTNode's settings, radio or Reticulum, so that the
-//  same class runs in the firmware and in the small program tests/qemu runs
+//  It knows nothing of RGNode's settings, radio or Reticulum, so that the
+//  same class runs in the firmware and in the small program tests/qemu_update runs
 //  on an emulated ESP32-S3.
 // ─────────────────────────────────────────────────────────────────────────────
 #ifndef FW_ESP32_BOARD_H
@@ -23,7 +23,7 @@
 #if defined(ESP32)
 
 #include <Arduino.h>
-#include <Preferences.h>
+#include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 #include <esp_image_format.h>
 #include <esp_ota_ops.h>
 #include <esp_partition.h>

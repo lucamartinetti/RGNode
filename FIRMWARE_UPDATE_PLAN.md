@@ -12,17 +12,17 @@ image looked for in the unused slot before any block is asked for. Section
 12 lists the decisions, one made and six still open (the code follows the
 recommendation in each).
 
-**Scope:** updating the firmware of an RTNode that cannot be reached by hand
+**Scope:** updating the firmware of an RGNode that cannot be reached by hand
 (a roof, a mast), over the path telemetry already uses
 ([TELEMETRY.md](TELEMETRY.md)): LXMF messages, relayed onto LoRa where a node
 has nothing else.
 
 Three roles are named throughout:
 
-- the **node**: the RTNode being updated;
+- the **node**: the RGNode being updated;
 - the **updater**: a program on a machine with Python Reticulum and LXMF, the
   kind of machine that runs the telemetry collector;
-- the **gateway**: an RTNode with a backbone and LoRa, through which
+- the **gateway**: an RGNode with a backbone and LoRa, through which
   LoRa-only nodes are reached.
 
 Firmware references are to this branch's base, `telemetry` at `9d6d54d`.
@@ -69,7 +69,7 @@ LoRa formula and the firmware's constants. Nothing here has run on a board.
 |---|---|
 | RNode firmware (stock and CE) | USB only (`rnodeconf`, web flasher). The device compares the hash of its firmware with a hash the host wrote to EEPROM; that hash is not signed and nothing on the device checks a signature over the image. ESP32 builds have a single app slot. |
 | RTNode-HeltecV4 | USB only. The setup page configures, it does not update. |
-| microReticulum (upstream, 0.4.0) | No update support. It has had large transfers (`Resource`) since June 2026, with open problems on lossy LoRa links (issue 93, a transport loop that deadlocks when a transfer is interrupted). RTNode vendors version 0.2.4, where `Resource` is an empty stub. |
+| microReticulum (upstream, 0.4.0) | No update support. It has had large transfers (`Resource`) since June 2026, with open problems on lossy LoRa links (issue 93, a transport loop that deadlocks when a transfer is interrupted). RGNode vendors version 0.2.4, where `Resource` is an empty stub. |
 | ScotMesh's firmware | The closest: a command over Reticulum opens a 20-minute window, then the image travels over Bluetooth or a WiFi access point. No image signature seen. |
 | RTNode PR 46 (open) | Remote configuration over a Reticulum link, each answer in one packet. Not updates, but it is the first code that makes an RTNode accept a link. |
 
@@ -300,7 +300,7 @@ packet is 275 bytes. A data message uses 264 of them.
 | Reticulum's encryption: one-time public key, IV, HMAC | 80 |
 | The updater's LXMF address | 16 |
 | The updater's signature over the message | 64 |
-| LXMF's list: the time, an empty title, an empty content, the two field numbers, the type `rtfw` | 28 |
+| LXMF's list: the time, an empty title, an empty content, the two field numbers, the type `rgfw` | 28 |
 | Piece header: kind with the "report" flag, update id (4), block (2), piece (1) | 8 |
 | **Update data** | **256** |
 | Padding to the cipher's block | 12 |
@@ -323,7 +323,7 @@ Cheapest checks first; anything that fails is counted and dropped.
 
 1. The packet is decrypted, as every packet to one of the node's addresses
    is. The sender's address is inside.
-2. It is one well-formed LXMF message whose custom type is `rtfw`.
+2. It is one well-formed LXMF message whose custom type is `rgfw`.
 3. Its sender is one of the listed updaters.
 4. The update id is that of the manifest in hand, the block is one not yet
    stored, the piece is one not yet held. A piece that comes twice stops
@@ -511,7 +511,7 @@ has not passed the gate of stage 3.
 
 **Stage 1. The bundle, on a workstation.** *About the size of the telemetry
 formats work.*
-- `tools/rtnode_bundle.py`: make a key, make a bundle (delta or whole), sign,
+- `tools/rgnode_bundle.py`: make a key, make a bundle (delta or whole), sign,
   inspect, verify.
 - The node's side of it as plain C++ with no Arduino in it (manifest reader,
   block check, decoder), tested on a host as `LxmfLite.h` is, with test
@@ -525,7 +525,7 @@ formats work.*
 **Stage 2. The node and the updater, over a backbone.** *The largest stage.*
 - `FirmwareUpdate.h` (messages, states, staging, build, switch, trial), the
   setup page section, the four telemetry values, `verifyRollbackLater()`.
-- `tools/rtnode_update.py`: offer, send with pacing, resume, activate,
+- `tools/rgnode_update.py`: offer, send with pacing, resume, activate,
   confirm, cancel; its state on disk. Its own LXMF identity, separate from the
   collector's, so that reading telemetry gives no right to update.
 - Host test in the style of `tests/host_node`: the node's code against Python

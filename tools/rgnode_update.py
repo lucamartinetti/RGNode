@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Sends a firmware update to an RTNode over LXMF, and starts it.
+"""Sends a firmware update to an RGNode over LXMF, and starts it.
 
-    rtnode_update.py address                     this updater's LXMF address, for the nodes' setup pages
-    rtnode_update.py info NODE                   what the node runs: board, image, sequence number
-    rtnode_update.py status NODE                 where the node is with an update
-    rtnode_update.py send BUNDLE NODE            send a bundle, or the rest of it, until the node has built the image
-    rtnode_update.py activate BUNDLE NODE        start the image on trial, wait for the node to come back, confirm it
-    rtnode_update.py confirm BUNDLE NODE         confirm an image that is on trial
-    rtnode_update.py cancel BUNDLE NODE          drop the update; on trial: go back to the old image now
+    rgnode_update.py address                     this updater's LXMF address, for the nodes' setup pages
+    rgnode_update.py info NODE                   what the node runs: board, image, sequence number
+    rgnode_update.py status NODE                 where the node is with an update
+    rgnode_update.py send BUNDLE NODE            send a bundle, or the rest of it, until the node has built the image
+    rgnode_update.py activate BUNDLE NODE        start the image on trial, wait for the node to come back, confirm it
+    rgnode_update.py confirm BUNDLE NODE         confirm an image that is on trial
+    rgnode_update.py cancel BUNDLE NODE          drop the update; on trial: go back to the old image now
 
 NODE is the node's LXMF address (its telemetry address, on its setup page).
-BUNDLE is a file made by rtnode_bundle.py. A node takes updates only from the
+BUNDLE is a file made by rgnode_bundle.py. A node takes updates only from the
 LXMF addresses listed in its setup page ("Firmware updates"), so the first
 step is `address`, and entering what it prints on each node, with the public
 key of the release key that signs the bundles.
@@ -19,15 +19,15 @@ Everything can be interrupted and run again: the node says how far it is,
 and `send` goes on from there. Over LoRa, give the radio's settings and the
 share of airtime the update may take, for the node's gateway to keep to:
 
-    rtnode_update.py send v1.0.55.rtfw <address> --sf 8 --bw 250 --airtime 5
+    rgnode_update.py send v2.1.0.rgfw <address> --sf 8 --bw 250 --airtime 5
 
 Needs the `rns` and `lxmf` Python packages, and a Reticulum that reaches the
 node: a running rnsd is used if there is one, else the interfaces in
 --rns-config. The updater keeps its identity in --storage (default
-~/.rtnode-update). Lose that directory and the updater has a new address, to
+~/.rgnode-update). Lose that directory and the updater has a new address, to
 be entered on every node again.
 
-FIRMWARE_UPDATE.md in the RTNode repository describes all of it.
+FIRMWARE_UPDATE.md in the RGNode repository describes all of it.
 """
 
 import argparse
@@ -39,17 +39,17 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import rtnode_bundle  # noqa: E402
+import rgnode_bundle  # noqa: E402
 
 # ─── The messages, as FwBundle.h in the firmware has them ───────────────────
 FIELD_CUSTOM_TYPE = 0xFB
 FIELD_CUSTOM_DATA = 0xFC
-CUSTOM_TYPE = b"rtfw"
+CUSTOM_TYPE = b"rgfw"
 OFFER, DATA, STATUS_REQUEST, ACTIVATE, CONFIRM, CANCEL, INFO_REQUEST = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
 STATUS, INFO = 0x10, 0x11
 REPORT = 0x80
-PIECE_SIZE = rtnode_bundle.PIECE_SIZE
-BLOCK_SIZE = rtnode_bundle.BLOCK_SIZE
+PIECE_SIZE = rgnode_bundle.PIECE_SIZE
+BLOCK_SIZE = rgnode_bundle.BLOCK_SIZE
 PIECES_PER_BLOCK = BLOCK_SIZE // PIECE_SIZE
 NO_BLOCK = 0xFFFF
 
@@ -144,7 +144,7 @@ def lora_airtime(length, sf, bw_hz, cr=5):
 class Updater:
     """An LXMF address that sends firmware updates to nodes and takes their answers."""
 
-    def __init__(self, storage, rns_config=None, name="RTNode firmware updater", log=None, reticulum=None):
+    def __init__(self, storage, rns_config=None, name="RGNode firmware updater", log=None, reticulum=None):
         import LXMF
         import RNS
         self.LXMF = LXMF
@@ -418,7 +418,7 @@ class Updater:
 
     def confirm(self, address, bundle):
         """Has the node keep the image that is on trial. Returns its status: idle, on the new sequence number."""
-        sequence = bundle.field(rtnode_bundle.K_SEQUENCE)
+        sequence = bundle.field(rgnode_bundle.K_SEQUENCE)
         status = self.command(address, bytes([CONFIRM]) + bundle.update_id,
                               lambda s: s.state != TRIAL and s.sequence == sequence)
         if status.state == TRIAL:
@@ -447,7 +447,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=("address", "info", "status", "send", "activate", "confirm", "cancel"))
     parser.add_argument("arguments", nargs="*", metavar="[BUNDLE] NODE")
-    parser.add_argument("--storage", default=os.path.expanduser("~/.rtnode-update"), help="where the updater keeps its identity")
+    parser.add_argument("--storage", default=os.path.expanduser("~/.rgnode-update"), help="where the updater keeps its identity")
     parser.add_argument("--rns-config", default=None, help="Reticulum's configuration directory (default: Reticulum's own default)")
     parser.add_argument("--gap", type=float, default=None, help="seconds between two messages (default %.2f, or what --airtime works out to)" % BACKBONE_GAP)
     parser.add_argument("--airtime", type=float, default=None, metavar="PERCENT",
@@ -478,7 +478,7 @@ def main(argv=None):
         expected = (2 if wants_bundle else 0 if args.command == "address" else 1)
         if len(args.arguments) != expected:
             raise UpdateError("%s takes %s" % (args.command, "BUNDLE NODE" if wants_bundle else "NODE" if expected else "nothing"))
-        bundle = rtnode_bundle.Bundle.from_bytes(open(args.arguments[0], "rb").read()) if wants_bundle else None
+        bundle = rgnode_bundle.Bundle.from_bytes(open(args.arguments[0], "rb").read()) if wants_bundle else None
 
         updater = Updater(args.storage, args.rns_config, log=log)
         updater.patience = args.patience
@@ -497,7 +497,7 @@ def main(argv=None):
         elif args.command == "status":
             print(updater.status(address))
         elif args.command == "send":
-            log(rtnode_bundle.describe(bundle).replace("\n", "\n         "))
+            log(rgnode_bundle.describe(bundle).replace("\n", "\n         "))
             started = time.time()
             status = updater.send_bundle(address, bundle, progress=log)
             print("%s (%d messages, %.0f s)" % (status, updater.sent, time.time() - started))
@@ -515,11 +515,11 @@ def main(argv=None):
             print(updater.confirm(address, bundle))
         elif args.command == "cancel":
             print(updater.cancel(address, bundle))
-    except (UpdateError, rtnode_bundle.BundleError, OSError) as error:
-        print("rtnode_update.py: %s" % error, file=sys.stderr)
+    except (UpdateError, rgnode_bundle.BundleError, OSError) as error:
+        print("rgnode_update.py: %s" % error, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("rtnode_update.py: interrupted; run it again to go on", file=sys.stderr)
+        print("rgnode_update.py: interrupted; run it again to go on", file=sys.stderr)
         return 130
     return 0
 

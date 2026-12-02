@@ -21,7 +21,7 @@ mkdir -p "$work/bin" "$work/messages" "$work/body" "$work/builder"
 
 flags="-g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -DXZ_DEC_PREALLOC"
 objects=""
-for c_source in lib/detools/rtnode/detools_rtnode.c lib/xz-embedded/src/xz_crc32.c lib/xz-embedded/src/xz_dec_lzma2.c lib/xz-embedded/src/xz_dec_stream.c; do
+for c_source in lib/detools/rgnode/detools_rgnode.c lib/xz-embedded/src/xz_crc32.c lib/xz-embedded/src/xz_dec_lzma2.c lib/xz-embedded/src/xz_dec_stream.c; do
     object="$work/bin/$(basename "$c_source" .c).o"
     clang -std=gnu99 -g -O1 -w -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all -DXZ_DEC_PREALLOC -c "$root/$c_source" -o "$object"
     objects="$objects $object"

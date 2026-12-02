@@ -30,7 +30,7 @@
 
 #include "FwBundle.h"
 #include "FwSelfTestVectors.h"
-#include "lib/detools/rtnode/detools_rtnode.h"
+#include "lib/detools/rgnode/detools_rgnode.h"
 #include "lib/xz-embedded/src/xz.h"
 
 namespace FwUpdate {
@@ -74,7 +74,7 @@ static const uint32_t TICKET_LIFE_S         = 10 * 60;
 static const uint32_t HASH_BYTES_PER_STEP   = 4 * BLOCK_SIZE;
 static const uint32_t SCAN_BLOCKS_PER_STEP  = 4;
 static const uint32_t BUILD_BYTES_PER_STEP  = BLOCK_SIZE;
-// The xz decoder's dictionary: what tools/rtnode_bundle.py compresses for.
+// The xz decoder's dictionary: what tools/rgnode_bundle.py compresses for.
 static const uint32_t XZ_DICTIONARY         = 64UL * 1024UL;
 
 // ─── What outlives a restart ────────────────────────────────────────────────

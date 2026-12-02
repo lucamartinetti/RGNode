@@ -4,9 +4,9 @@
 //
 // The flash here behaves as NOR flash does (a write can only clear bits, so
 // writing without erasing spoils the data) and can lose power in the middle
-// of any write. The bundles are tools/rtnode_bundle.py's (fw_vectors.h).
+// of any write. The bundles are tools/rgnode_bundle.py's (fw_vectors.h).
 //
-// build-c: lib/detools/rtnode/detools_rtnode.c lib/xz-embedded/src/xz_crc32.c lib/xz-embedded/src/xz_dec_lzma2.c lib/xz-embedded/src/xz_dec_stream.c
+// build-c: lib/detools/rgnode/detools_rgnode.c lib/xz-embedded/src/xz_crc32.c lib/xz-embedded/src/xz_dec_lzma2.c lib/xz-embedded/src/xz_dec_stream.c
 // build-libs: -lsodium
 // build-flags: -fsanitize=address,undefined -fno-sanitize-recover=all -DXZ_DEC_PREALLOC
 

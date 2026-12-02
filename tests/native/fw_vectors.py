@@ -5,10 +5,10 @@
     fw_vectors.py self-test > ../../FwSelfTestVectors.h   the firmware's own self-test bundle
     fw_vectors.py check < lines           check what `test_fw_bundle --emit` printed
 
-`make` has tools/rtnode_bundle.py make and sign bundles from images both this
+`make` has tools/rgnode_bundle.py make and sign bundles from images both this
 script and the tests can generate (a small pseudo-random generator), manifests
 that are wrong in one way each, and update messages as LXMF itself packs
-them. `check` gives LXMF a message RTNode's code wrote and fails unless LXMF
+them. `check` gives LXMF a message RGNode's code wrote and fails unless LXMF
 reads it as the message it is meant to be.
 
 Needs lxmf 1.3.1 or later, `cryptography` and `detools`.
@@ -25,7 +25,7 @@ import RNS
 from RNS.vendor import umsgpack
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("rtnode_bundle", os.path.join(HERE, "..", "..", "tools", "rtnode_bundle.py"))
+_spec = importlib.util.spec_from_file_location("rgnode_bundle", os.path.join(HERE, "..", "..", "tools", "rgnode_bundle.py"))
 bundle_tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bundle_tool)
 
@@ -147,7 +147,7 @@ def bad_manifests(key, other, good):
     return cases
 
 
-def lxmf_message(data, custom_type=b"rtfw", extra=None):
+def lxmf_message(data, custom_type=b"rgfw", extra=None):
     """What LXMF puts in the packet for a message with our two fields."""
     fields = {LXMF.FIELD_CUSTOM_TYPE: custom_type, LXMF.FIELD_CUSTOM_DATA: data}
     if extra:
@@ -174,7 +174,7 @@ def make():
     unknown_field = signed_manifest(key, T.pack({**delta.fields, 14: [1, {2: b"x"}], 15: "later"}))
 
     out = [
-        "// Vectors for test_fw_bundle.cpp and test_fw_receiver.cpp, from tools/rtnode_bundle.py",
+        "// Vectors for test_fw_bundle.cpp and test_fw_receiver.cpp, from tools/rgnode_bundle.py",
         "// and LXMF %s (tests/native/fw_vectors.py make). Not written by hand." % LXMF.__version__,
         "#ifndef FW_VECTORS_H",
         "#define FW_VECTORS_H",
@@ -242,7 +242,7 @@ def make():
         c_bytes("FWV_LXMF_LARGEST", lxmf_message(bytes(275))),
         c_bytes("FWV_LXMF_OTHER_TYPE", lxmf_message(bytes([0x03]), custom_type=b"else")),
         c_bytes("FWV_LXMF_WITH_OTHER_FIELDS", lxmf_message(bytes([0x03]), extra={LXMF.FIELD_THREAD: b"t" * 16, 0x7F: [1, 2, {3: None}]})),
-        c_bytes("FWV_LXMF_TYPE_AS_TEXT", lxmf_message(bytes([0x03]), custom_type="rtfw")),
+        c_bytes("FWV_LXMF_TYPE_AS_TEXT", lxmf_message(bytes([0x03]), custom_type="rgfw")),
         "",
         "#endif // FW_VECTORS_H",
     ]
@@ -256,7 +256,7 @@ def make_self_test():
     # A key for this alone. Its private half is these 32 bytes, for anyone to
     # read, so it must never be given to a node as a release key; the
     # self-test hands it to the reader itself and no node's settings hold it.
-    key = T.private_key_from_seed(hashlib.sha256(b"RTNode firmware update self-test").digest())
+    key = T.private_key_from_seed(hashlib.sha256(b"RGNode firmware update self-test").digest())
     base = generate(11, 256)
     new = bytearray(base)
     new[40:40] = generate(12, 24)
@@ -291,7 +291,7 @@ def make_self_test():
 
 
 def check():
-    """Lines of `name hex`: a message list RTNode's code wrote, to be read by LXMF."""
+    """Lines of `name hex`: a message list RGNode's code wrote, to be read by LXMF."""
     failures = 0
     for line in sys.stdin:
         name, _, text = line.strip().partition(" ")
@@ -302,7 +302,7 @@ def check():
             payload = umsgpack.unpackb(packed)
             timestamp, title, content, fields = payload
             ok = (timestamp == TIMESTAMP and title == b"" and content == b""
-                  and fields.get(LXMF.FIELD_CUSTOM_TYPE) == b"rtfw" and isinstance(fields.get(LXMF.FIELD_CUSTOM_DATA), bytes))
+                  and fields.get(LXMF.FIELD_CUSTOM_TYPE) == b"rgfw" and isinstance(fields.get(LXMF.FIELD_CUSTOM_DATA), bytes))
             if name == "status_request":
                 ok = ok and packed == lxmf_message(bytes([0x03]))[80:]
         except Exception as error:

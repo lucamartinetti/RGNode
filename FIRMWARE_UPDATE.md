@@ -1,6 +1,6 @@
 # Firmware updates over LXMF
 
-An RTNode on a roof can be asked how it is doing
+An RGNode on a roof can be asked how it is doing
 ([TELEMETRY.md](TELEMETRY.md)). This is the other half: giving it a new
 firmware without going up there, over the same LXMF messages, relayed onto
 LoRa where a node has nothing else.
@@ -11,11 +11,11 @@ page. What it was tested on:
 
 | Part | Where | Tested |
 |---|---|---|
-| Making and signing a bundle | `tools/rtnode_bundle.py` | on a host |
+| Making and signing a bundle | `tools/rgnode_bundle.py` | on a host |
 | Reading a manifest, checking its signature; the messages | `FwBundle.h` | on a host; fuzzed |
 | What the node does with an update: storing, building, trial, going back | `FwReceiver.h` | on a host on a flash that is memory; on an emulated ESP32-S3 |
 | Taking the messages from LXMF and answering them | `FirmwareUpdateResponder.h`, `LxmfEndpoint.h` | on a host, against Python LXMF |
-| The updater that sends a bundle to a node | `tools/rtnode_update.py` | against the node's code on a host |
+| The updater that sends a bundle to a node | `tools/rgnode_update.py` | against the node's code on a host |
 | The board: flash, boot slots, the bootloader's way back, saved values | `FwEsp32Board.h` | on an emulated ESP32-S3 with the real bootloader |
 | Settings, the setup page, start and main loop | `FirmwareUpdate.h`, `FirewallMode.h`, `FirewallConfig.h` | built; the firmware starts in the emulator. **Not run** |
 
@@ -30,7 +30,7 @@ it, the formats, and the node's behaviour, as the code has them.
 1. **A release key.** On a workstation, once:
 
    ```
-   tools/rtnode_bundle.py keygen release.key
+   tools/rgnode_bundle.py keygen release.key
    ```
 
    It asks for a passphrase and prints the public key. Whoever holds this
@@ -42,10 +42,10 @@ it, the formats, and the node's behaviour, as the code has them.
    with `rns` and `lxmf`, and a Reticulum that reaches the nodes):
 
    ```
-   tools/rtnode_update.py address
+   tools/rgnode_update.py address
    ```
 
-   The updater keeps the identity behind it in `~/.rtnode-update`.
+   The updater keeps the identity behind it in `~/.rgnode-update`.
 
 3. **Each node**, with the board in hand: flash a firmware that has firmware
    updates (the V4 and V4 R8 builds), and in the configuration portal, under
@@ -55,11 +55,11 @@ it, the formats, and the node's behaviour, as the code has them.
    same page. Save.
 
 4. **A new firmware.** Build it, keep its app image
-   (`rtnode_heltec_v4.bin`), and make a bundle from the image the nodes run:
+   (`rgnode_heltec_v4.bin`), and make a bundle from the image the nodes run:
 
    ```
-   tools/rtnode_bundle.py make --key release.key --board heltec_v4 --sequence 1 --label v1.0.55 \
-         --base v1.0.54/rtnode_heltec_v4.bin --new v1.0.55/rtnode_heltec_v4.bin -o v1.0.55.rtfw
+   tools/rgnode_bundle.py make --key release.key --board heltec_v4 --sequence 1 --label v2.1.0 \
+         --base v2.0.0/rgnode_heltec_v4.bin --new v2.1.0/rgnode_heltec_v4.bin -o v2.1.0.rgfw
    ```
 
    The board is `heltec_v4` for the V4 build (a V4.2 or V4.3 runs it) and
@@ -69,9 +69,9 @@ it, the formats, and the node's behaviour, as the code has them.
 5. **Send it, then start it.** Copy the bundle to the updater's machine:
 
    ```
-   tools/rtnode_update.py info <node>                              # what it runs now
-   tools/rtnode_update.py send v1.0.55.rtfw <node> --sf 8 --bw 250 --airtime 5
-   tools/rtnode_update.py activate v1.0.55.rtfw <node>
+   tools/rgnode_update.py info <node>                              # what it runs now
+   tools/rgnode_update.py send v2.1.0.rgfw <node> --sf 8 --bw 250 --airtime 5
+   tools/rgnode_update.py activate v2.1.0.rgfw <node>
    ```
 
    `send` can be stopped and run again at any time. `activate` restarts the
@@ -86,7 +86,7 @@ signature library.
 
 ```
 workstation                 updater                         node
-  rtnode_bundle.py make       sends the bundle in             checks every 4 KB against the
+  rgnode_bundle.py make       sends the bundle in             checks every 4 KB against the
   (signs with a key that      one-packet LXMF messages  ──>   signed manifest, stores it, builds
    is on no online machine)   and asks how far it is   <──    the new image in the unused app slot
                               activate                  ──>   starts it on trial
@@ -106,7 +106,7 @@ workstation                 updater                         node
 
 ## A bundle
 
-One file takes a node from one image to another. `rtnode_bundle.py make`
+One file takes a node from one image to another. `rgnode_bundle.py make`
 writes it:
 
 | Bytes | |
@@ -123,7 +123,7 @@ byte 8192 on.
 
 A MessagePack list of three, all bytes: the **body**, the **id of the key**
 that signed it (the first 8 bytes of the SHA-256 of the public key), and the
-**signature**: Ed25519 over the text `RTNode firmware manifest 1` with a
+**signature**: Ed25519 over the text `RGNode firmware manifest 1` with a
 zero byte after it, followed by the SHA-256 of the body.
 
 The signature is checked over the body as bytes. Only a body whose signature
@@ -171,12 +171,12 @@ Between RTNode releases a difference has been 1 to 10 % of the image
 ### Making one
 
 ```
-tools/rtnode_bundle.py keygen release.key          # once; asks for a passphrase
-tools/rtnode_bundle.py pubkey release.key          # the public key, for the nodes' setup pages
-tools/rtnode_bundle.py make --key release.key --board heltec_v4 --sequence 12 --label v1.0.55 \
-      --base v1.0.54/rtnode_heltec_v4.bin --new v1.0.55/rtnode_heltec_v4.bin -o v1.0.55-from-v1.0.54.rtfw
-tools/rtnode_bundle.py inspect v1.0.55-from-v1.0.54.rtfw
-tools/rtnode_bundle.py verify v1.0.55-from-v1.0.54.rtfw --pubkey <64 hex digits> --base v1.0.54/rtnode_heltec_v4.bin
+tools/rgnode_bundle.py keygen release.key          # once; asks for a passphrase
+tools/rgnode_bundle.py pubkey release.key          # the public key, for the nodes' setup pages
+tools/rgnode_bundle.py make --key release.key --board heltec_v4 --sequence 12 --label v2.1.0 \
+      --base v2.0.0/rgnode_heltec_v4.bin --new v2.1.0/rgnode_heltec_v4.bin -o v2.1.0-from-v2.0.0.rgfw
+tools/rgnode_bundle.py inspect v2.1.0-from-v2.0.0.rgfw
+tools/rgnode_bundle.py verify v2.1.0-from-v2.0.0.rgfw --pubkey <64 hex digits> --base v2.0.0/rgnode_heltec_v4.bin
 ```
 
 - Without `--base` the bundle holds the whole image.
@@ -185,14 +185,14 @@ tools/rtnode_bundle.py verify v1.0.55-from-v1.0.54.rtfw --pubkey <64 hex digits>
   that comes out.
 - A difference needs its base byte for byte: keep every released binary.
 - The release key signs what every node with its public key will run. Keep
-  it off any machine that is online. `RTNODE_KEY_PASSPHRASE` gives the
+  it off any machine that is online. `RGNODE_KEY_PASSPHRASE` gives the
   passphrase where nobody can type it.
 - Needs Python with `cryptography`, and `detools` to make or fully verify.
 
 ## The messages
 
 Each is the custom data of an ordinary LXMF message whose custom type is
-`rtfw` (LXMF's fields `0xFB` and `0xFC`), small enough for one packet: one
+`rgfw` (LXMF's fields `0xFB` and `0xFC`), small enough for one packet: one
 packet holds 275 bytes of custom data beside the type. Numbers are
 big-endian. The first byte is the kind.
 
@@ -410,7 +410,7 @@ is on trial, was confirmed while the record of it was lost, or went back.
   decompressor, for the minute it lasts. On a board with PSRAM the core puts
   allocations of that size there.
 - Telemetry carries the sequence number of the firmware running
-  (`rtnode_firmware_sequence`) and the update state (`rtnode_update_state`).
+  (`rgnode_firmware_sequence`) and the update state (`rgnode_update_state`).
 - **Flashing over USB afterwards.** A node that was updated may be running
   from its second app slot. The flashers' update mode (`flash.py`, the web
   flasher) therefore writes, beside the app in the first slot, the record
@@ -422,7 +422,7 @@ is on trial, was confirmed while the record of it was lost, or went back.
 address, which telemetry uses too.*
 
 A message is the update code's when it comes from one of the up to two
-listed updaters and its custom type is `rtfw`. Nobody else is answered.
+listed updaters and its custom type is `rgfw`. Nobody else is answered.
 
 - A data piece the node has no use for (held already, of a block stored, of
   another update) goes no further, unless it asks for a status. Everything
@@ -445,14 +445,14 @@ listed updaters and its custom type is `rtfw`. Nobody else is answered.
 ## The updater
 
 ```
-tools/rtnode_update.py address                          # once: this updater's LXMF address, for the nodes' setup pages
-tools/rtnode_update.py info <node>                      # board, slot, image, sequence number
-tools/rtnode_update.py send v1.0.55-from-v1.0.54.rtfw <node> --sf 8 --bw 250 --airtime 5
-tools/rtnode_update.py activate v1.0.55-from-v1.0.54.rtfw <node>
+tools/rgnode_update.py address                          # once: this updater's LXMF address, for the nodes' setup pages
+tools/rgnode_update.py info <node>                      # board, slot, image, sequence number
+tools/rgnode_update.py send v2.1.0-from-v2.0.0.rgfw <node> --sf 8 --bw 250 --airtime 5
+tools/rgnode_update.py activate v2.1.0-from-v2.0.0.rgfw <node>
 ```
 
 `<node>` is the node's LXMF address. The updater keeps its identity in
-`~/.rtnode-update` (`--storage`), and nothing else: the node says how far it
+`~/.rgnode-update` (`--storage`), and nothing else: the node says how far it
 is, so every command can be interrupted and run again.
 
 - **`send`** offers the manifest, then sends the first block the node misses,
@@ -508,11 +508,11 @@ that is hard to reach gets this:
 
 | Not shown without a board | What to look at |
 |---|---|
-| The bootloader's way back on the real chip | Start an update and pull the power during the trial: the old firmware must run again, and `rtnode_update.py status` must say that the last update fell back |
+| The bootloader's way back on the real chip | Start an update and pull the power during the trial: the old firmware must run again, and `rgnode_update.py status` must say that the last update fell back |
 | Flash erases while the radio, WiFi and Bluetooth run: a sector erase stops the processor for tens of milliseconds | During `send` and while the image is built (a minute or so): does the node still route, does a phone on Bluetooth stay connected, does the reset counter stay where it was |
-| Memory under the firmware's real load | `rtnode_heap_min_free_bytes` before and after an update |
+| Memory under the firmware's real load | `rgnode_heap_min_free_bytes` before and after an update |
 | How long a signature check takes on the board, and so how fast pieces can come over a backbone | The time `send` takes over WiFi; pieces that did not fit the queue are sent again, so it only costs time |
-| Loss on a real LoRa hop, and the airtime the transfer takes | `send` with `--airtime`, against `rtnode_lora_airtime_seconds_total` of the gateway |
+| Loss on a real LoRa hop, and the airtime the transfer takes | `send` with `--airtime`, against `rgnode_lora_airtime_seconds_total` of the gateway |
 | The battery level below which a flash write is no longer safe | Not known; an image is not started below 3.6 V unless charging |
 
 A first run, on one board: flash the build over USB; set updater and key;
@@ -527,7 +527,7 @@ No board is needed for any of these.
 - `tests/native/run.sh` builds and runs `test_fw_bundle.cpp` and
   `test_fw_receiver.cpp` with the others, with the address and
   undefined-behaviour sanitizers on. They need `libsodium`.
-  - The manifests and messages are `rtnode_bundle.py`'s and LXMF's own
+  - The manifests and messages are `rgnode_bundle.py`'s and LXMF's own
     (`fw_vectors.py make`); what the node's code writes is read back by LXMF
     (`test_fw_bundle --emit | fw_vectors.py check`).
   - Manifests wrong in one way each; a good one with each single bit
@@ -547,14 +547,14 @@ No board is needed for any of these.
   Six pairs of releases from v1.0.49 to v1.0.54 pass.
 - `tests/host_node/run_update.sh` builds the node's transport and update
   code for the host, on a board whose flash is two files, and runs
-  `tools/rtnode_update.py` against it over Python Reticulum and LXMF
+  `tools/rgnode_update.py` against it over Python Reticulum and LXMF
   (`update_interop.py`), through a transport node that requires stamps: a
   transfer with pieces lost and the node restarted half way; start, trial and
   confirmation; a stranger and a forged sender; a recorded activation played
   back, which its used-up ticket makes count for nothing; an image that restarts on trial, and one nobody confirms, each going
   back to the old image; and a node with LoRa only, updated through a node
   with a backbone. About ten minutes.
-- `tests/qemu/run.sh` runs the update code on **an emulated ESP32-S3**
+- `tests/qemu_update/run.sh` runs the update code on **an emulated ESP32-S3**
   (Espressif's QEMU) with the real bootloader, the V4's partition table and
   flash mode and 2 MB of PSRAM: a small program with `FwReceiver.h` and
   `FwEsp32Board.h` as the firmware has them, driven over the UART, updated to
@@ -570,7 +570,7 @@ No board is needed for any of these.
   update code's part in the start does no harm. 39 checks, about five
   minutes. The emulator does not show timing, the radio or
   WiFi.
-- `tests/fuzz/run.sh` fuzzes, with libFuzzer and the sanitizers, what reads
+- `tests/fuzz/update/run.sh` fuzzes, with libFuzzer and the sanitizers, what reads
   bytes from the network before any signature is checked, a manifest's
   fields under a good signature, and a payload in the image builder. A run
   of fifteen minutes each on 2026-11-29 (190 million, 18 million and 5.5

@@ -8,7 +8,7 @@
 //  the settings, gives the update code the board (FwEsp32Board.h) and the
 //  battery, and calls it from the main loop.
 //
-//  A build has it with -DRTNODE_FWUPDATE=1. Off, or without an updater and a
+//  A build has it with -DRGNODE_FWUPDATE=1. Off, or without an updater and a
 //  key, it costs one comparison per pass of loop() and sends nothing; but an
 //  image that is on trial always has its trial ended, whatever the settings
 //  say.
@@ -16,7 +16,7 @@
 #ifndef FIRMWARE_UPDATE_H
 #define FIRMWARE_UPDATE_H
 
-#if defined(FIREWALL_MODE) && defined(RTNODE_FWUPDATE) && RTNODE_FWUPDATE && defined(ESP32)
+#if defined(FIREWALL_MODE) && defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE && defined(ESP32)
 
 #include <Arduino.h>
 #include <Transport.h>
@@ -36,7 +36,7 @@
     #elif BOARD_MODEL == BOARD_HELTEC32_V4
         #define FWUPDATE_BOARD "heltec_v4"
     #else
-        #error "a build with RTNODE_FWUPDATE needs a name for its board here, as a bundle's manifest carries it"
+        #error "a build with RGNODE_FWUPDATE needs a name for its board here, as a bundle's manifest carries it"
     #endif
 #endif
 

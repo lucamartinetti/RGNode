@@ -7,7 +7,7 @@ Builds two versions of a small program (src/main.cpp: FwReceiver.h and
 FwEsp32Board.h as the firmware has them, driven over the UART), puts the
 first into a 16 MB flash image with the bootloader, the partition table and
 the flash mode of the Heltec V4 build, starts Espressif's QEMU on it, and
-updates it to the second and back, as tools/rtnode_bundle.py and an updater
+updates it to the second and back, as tools/rgnode_bundle.py and an updater
 would. What a host test cannot show is checked here: ESP-IDF's partition and
 OTA calls, the bootloader starting a new slot on trial and going back to the
 old one, the saved values in NVS, power lost at any moment (the emulator is
@@ -35,17 +35,17 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import rtnode_bundle  # noqa: E402
-import rtnode_update  # noqa: E402
+import rgnode_bundle  # noqa: E402
+import rgnode_update  # noqa: E402
 
-from rtnode_update import (ACTIVATE, BUILDING, CANCEL, CHECKING, CONFIRM, DATA, FAILED, FLAG_FELL_BACK, FLAG_SELF_TEST,  # noqa: E402
+from rgnode_update import (ACTIVATE, BUILDING, CANCEL, CHECKING, CONFIRM, DATA, FAILED, FLAG_FELL_BACK, FLAG_SELF_TEST,  # noqa: E402
                            IDLE, OFFER, OFFERED, READY, RECEIVING, REPORT, RESTARTING, TRIAL)
 
 FLASH_SIZE = 16 * 1024 * 1024
 SLOT = [0x10000, 0x650000]          # default_16MB.csv: app0 and app1
 BOARD = "qemu_s3"
-PIECE = rtnode_bundle.PIECE_SIZE
-BLOCK = rtnode_bundle.BLOCK_SIZE
+PIECE = rgnode_bundle.PIECE_SIZE
+BLOCK = rgnode_bundle.BLOCK_SIZE
 RELEASE_SEED = bytes(range(32))     # the key src/main.cpp has the public half of
 
 
@@ -168,7 +168,7 @@ class Board:
         raise RuntimeError("the board did not answer %r; see the log" % text[:40])
 
     def status(self):
-        return rtnode_update.Status(bytes.fromhex(self.ask("S")["S"]))
+        return rgnode_update.Status(bytes.fromhex(self.ask("S")["S"]))
 
     def settled(self, seconds=120, while_in=(CHECKING, BUILDING)):
         """The status once the board is done checking and building."""
@@ -219,7 +219,7 @@ class Board:
     def command(self, kind, bundle, extra=b""):
         ticket = struct.pack(">I", self.status().ticket)
         answer = self.ask("C %s" % (bytes([kind]) + bundle.update_id + extra + ticket).hex())
-        return rtnode_update.Status(bytes.fromhex(answer["S"]))
+        return rgnode_update.Status(bytes.fromhex(answer["S"]))
 
     def slot(self, index, length):
         with open(self.flash_path, "rb") as flash:
@@ -252,11 +252,11 @@ def firmware_starts(qemu, pio, work, report):
     no settings and no network here, so it gets as far as its setup portal and no further. That
     it gets there says the update code's part in the start (the question the Arduino core asks
     about a new image, the board object) does no harm on a board that was never updated."""
-    result = subprocess.run([pio, "run", "-d", ROOT, "-e", "rtnode_heltec_v4_emu"], capture_output=True, text=True)
-    if not report.check("firmware-builds", result.returncode == 0, "rtnode_heltec_v4_emu" if result.returncode == 0 else result.stdout[-400:]):
+    result = subprocess.run([pio, "run", "-d", ROOT, "-e", "rgnode_heltec_v4_emu"], capture_output=True, text=True)
+    if not report.check("firmware-builds", result.returncode == 0, "rgnode_heltec_v4_emu" if result.returncode == 0 else result.stdout[-400:]):
         return
-    build_dir = os.path.join(ROOT, ".pio", "build", "rtnode_heltec_v4_emu")
-    with open(os.path.join(build_dir, "rtnode_heltec_v4_emu.bin"), "rb") as f:
+    build_dir = os.path.join(ROOT, ".pio", "build", "rgnode_heltec_v4_emu")
+    with open(os.path.join(build_dir, "rgnode_heltec_v4_emu.bin"), "rb") as f:
         image = f.read()
     flash = os.path.join(work, "firmware-flash.bin")
     flash_image(flash, build_dir, image)
@@ -279,7 +279,7 @@ def usb_flash(path, image, with_record):
             import importlib.util
             saved_argv, sys.argv = sys.argv, ["flash.py"]
             try:
-                spec = importlib.util.spec_from_file_location("rtnode_flash", os.path.join(ROOT, "flash.py"))
+                spec = importlib.util.spec_from_file_location("rgnode_flash", os.path.join(ROOT, "flash.py"))
                 flasher = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(flasher)
             finally:
@@ -309,13 +309,13 @@ def flash_image(path, build_dir, image):
 def run(qemu, pio, work, report):
     images, build_dir = build(pio, work)
     v1, v2 = images
-    key = rtnode_bundle.private_key_from_seed(RELEASE_SEED)
-    to_v2 = rtnode_bundle.make_bundle(key, BOARD, 2, v2, base=v1, label="v2")
-    back_to_v1 = rtnode_bundle.make_bundle(key, BOARD, 3, v1, base=v2, label="v1 again")
-    to_v2_again = rtnode_bundle.make_bundle(key, BOARD, 4, v2, base=v1, label="v2 again")
-    whole_v2 = rtnode_bundle.make_bundle(key, BOARD, 5, v2, label="v2 whole")
-    other_board = rtnode_bundle.make_bundle(key, "another_board", 9, v2, base=v1)
-    other_key = rtnode_bundle.make_bundle(rtnode_bundle.private_key_from_seed(bytes(range(100, 132))), BOARD, 9, v2, base=v1)
+    key = rgnode_bundle.private_key_from_seed(RELEASE_SEED)
+    to_v2 = rgnode_bundle.make_bundle(key, BOARD, 2, v2, base=v1, label="v2")
+    back_to_v1 = rgnode_bundle.make_bundle(key, BOARD, 3, v1, base=v2, label="v1 again")
+    to_v2_again = rgnode_bundle.make_bundle(key, BOARD, 4, v2, base=v1, label="v2 again")
+    whole_v2 = rgnode_bundle.make_bundle(key, BOARD, 5, v2, label="v2 whole")
+    other_board = rgnode_bundle.make_bundle(key, "another_board", 9, v2, base=v1)
+    other_key = rgnode_bundle.make_bundle(rgnode_bundle.private_key_from_seed(bytes(range(100, 132))), BOARD, 9, v2, base=v1)
     print("  version 1 is %d bytes, version 2 %d; the difference is %d bytes in %d blocks, the whole of version 2 %d bytes"
           % (len(v1), len(v2), len(to_v2.payload), to_v2.blocks, len(whole_v2.payload)), flush=True)
 
@@ -332,7 +332,7 @@ def run(qemu, pio, work, report):
         report.check("image-size", boot["size"] == len(v1), "the running image's length, from its header: %d (the file: %d)" % (boot["size"], len(v1)))
         info = None
         for _ in range(200):
-            info = rtnode_update.Info(bytes.fromhex(board.ask("I")["I"]))
+            info = rgnode_update.Info(bytes.fromhex(board.ask("I")["I"]))
             if info.hash_known:
                 break
             time.sleep(0.05)
@@ -353,7 +353,7 @@ def run(qemu, pio, work, report):
         report.check("tickets-differ", len(set(tickets)) == len(tickets), "after each of three starts: %s" % " ".join("%08x" % t for t in tickets))
         status = board.command(CANCEL, other_board)
         stale = struct.pack(">I", tickets[-1])
-        again = rtnode_update.Status(bytes.fromhex(board.ask("C %s" % (bytes([CANCEL]) + other_board.update_id + stale).hex())["S"]))
+        again = rgnode_update.Status(bytes.fromhex(board.ask("C %s" % (bytes([CANCEL]) + other_board.update_id + stale).hex())["S"]))
         report.check("ticket-used-up", status.reason == 13 and again.reason == 18 and again.ticket == status.ticket != tickets[-1],
                      "a command with the ticket: %s; once more: %s" % (status, again))
 
@@ -526,7 +526,7 @@ def main():
     if shutil.which(args.qemu) is None:
         print("drive.py: %s is not there; Espressif's QEMU is needed (https://github.com/espressif/qemu)" % args.qemu, file=sys.stderr)
         return 2
-    work = args.keep or tempfile.mkdtemp(prefix="rtnode-qemu-")
+    work = args.keep or tempfile.mkdtemp(prefix="rgnode-qemu-")
     os.makedirs(work, exist_ok=True)
     print("the flash image and the board's log are in %s" % work, flush=True)
     report = Report()

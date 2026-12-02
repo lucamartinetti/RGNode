@@ -3,8 +3,8 @@
 
     python3 tests/update_checks.py
 
-What tools/rtnode_bundle.py makes and refuses (a bundle changed in any part
-is not good), its release key file, and the parts of tools/rtnode_update.py
+What tools/rgnode_bundle.py makes and refuses (a bundle changed in any part
+is not good), its release key file, and the parts of tools/rgnode_update.py
 that stand alone: a status and an info read from bytes, the time a message
 is on air on LoRa, an address as people write it, and the updater's way
 through a transfer, against a node that is a few lines of Python here. The
@@ -19,8 +19,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
-import rtnode_bundle as bundles  # noqa: E402
-import rtnode_update as update  # noqa: E402
+import rgnode_bundle as bundles  # noqa: E402
+import rgnode_update as update  # noqa: E402
 
 failed = []
 
@@ -102,7 +102,7 @@ def bundle_checks(work):
         with open(os.path.join(work, name), "wb") as f:
             f.write(content)
     plain = os.path.join(work, "plain.key")
-    out = os.path.join(work, "update.rtfw")
+    out = os.path.join(work, "update.rgfw")
     quiet = _quietly(lambda: bundles.main(["keygen", plain, "--no-passphrase"]))
     made = _quietly(lambda: bundles.main(["make", "--key", plain, "--board", "heltec_v4", "--sequence", "3", "--label", "test",
                                           "--base", os.path.join(work, "old.bin"), "--new", os.path.join(work, "new.bin"), "-o", out]))

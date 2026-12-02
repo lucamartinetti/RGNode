@@ -2,7 +2,7 @@
 //  FwBundle.h — a firmware update's manifest, and the messages that carry it
 //
 //  The formats of firmware updates over LXMF (FIRMWARE_UPDATE.md): the signed
-//  manifest of a bundle as tools/rtnode_bundle.py writes it, and the contents
+//  manifest of a bundle as tools/rgnode_bundle.py writes it, and the contents
 //  of the LXMF messages an updater and a node exchange.
 //
 //  Everything read here came from the network. The reader checks every length
@@ -27,7 +27,7 @@
 
 namespace FwBundle {
 
-// ─── Sizes (the same numbers as in tools/rtnode_bundle.py) ──────────────────
+// ─── Sizes (the same numbers as in tools/rgnode_bundle.py) ──────────────────
 static const size_t   HASH_LENGTH        = 32;    // SHA-256
 static const size_t   PUBLIC_KEY_LENGTH  = 32;    // Ed25519
 static const size_t   SIGNATURE_LENGTH   = 64;
@@ -48,7 +48,7 @@ static const size_t   MANIFEST_MAX       = MANIFEST_AREA - HEADER_LENGTH;
 static const uint8_t  FORMAT             = 1;
 static const uint8_t  PAYLOAD_XZ_DETOOLS = 1;     // an xz stream holding a detools sequential patch
 // A manifest's signature is made over this text, then the SHA-256 of the body.
-static const char     SIGN_CONTEXT[]     = "RTNode firmware manifest 1";   // with its ending zero
+static const char     SIGN_CONTEXT[]     = "RGNode firmware manifest 1";   // with its ending zero
 static const size_t   SIGN_CONTEXT_LENGTH = sizeof(SIGN_CONTEXT);
 
 static_assert(PIECE_SIZE * PIECES_PER_BLOCK == BLOCK_SIZE, "a block is a whole number of pieces");
@@ -294,7 +294,7 @@ inline bool block_matches(const Manifest& manifest, uint32_t block, const uint8_
 // CUSTOM_TYPE. Numbers are big-endian. The first byte is the kind.
 static const uint8_t FIELD_CUSTOM_TYPE = 0xFB;   // LXMF's fields for data of an application's own
 static const uint8_t FIELD_CUSTOM_DATA = 0xFC;
-static const char    CUSTOM_TYPE[]     = "rtfw";
+static const char    CUSTOM_TYPE[]     = "rgfw";
 static const size_t  CUSTOM_TYPE_LENGTH = 4;
 // What fits one packet next to the type (LxmfLite::PACKET_CONTENT_MAX).
 static const size_t  CUSTOM_DATA_MAX   = 275;

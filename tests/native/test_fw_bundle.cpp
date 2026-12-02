@@ -2,7 +2,7 @@
 // messages that carry an update (FIRMWARE_UPDATE.md). Run with
 // tests/native/run.sh — no board needed.
 //
-// fw_vectors.h holds bundles that tools/rtnode_bundle.py made and signed,
+// fw_vectors.h holds bundles that tools/rgnode_bundle.py made and signed,
 // manifests that are wrong in one way each, and update messages as LXMF
 // itself packs them (fw_vectors.py make). What FwBundle.h writes is checked
 // the other way, by LXMF: `test_fw_bundle --emit | fw_vectors.py check`.
