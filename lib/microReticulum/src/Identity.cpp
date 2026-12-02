@@ -453,28 +453,31 @@ namespace {
 	// with a path but no identity has links through this node fail.
 	const size_t keep = std::max((size_t)_known_destinations_maxsize, (size_t)Transport::path_table_maxsize());
 	if (_known_destinations.size() > keep) {
-		// prune by age
+		// Identities of destinations with no path go first, then the rest,
+		// each oldest first. By age alone, a stream of new destinations
+		// took the identity of one the path table still kept (it keeps the
+		// near ones longest), and links through the node to it failed.
+		struct Candidate { Bytes destination_hash; double timestamp; bool has_path; };
+		const auto& paths = Transport::get_destination_table();
+		std::vector<Candidate> candidates;
+		candidates.reserve(_known_destinations.size());
+		for (const auto& [destination_hash, identity_entry] : _known_destinations) {
+			candidates.push_back({destination_hash, identity_entry._timestamp, paths.find(destination_hash) != paths.end()});
+		}
+		std::sort(candidates.begin(), candidates.end(), [](const Candidate& left, const Candidate& right) {
+			if (left.has_path != right.has_path) return !left.has_path;
+			return left.timestamp < right.timestamp;
+		});
 		uint16_t count = 0;
-		std::vector<std::pair<Bytes, IdentityEntry>> sorted_pairs;
-		// Copy key/value pairs from map into vector
-		std::for_each(_known_destinations.begin(), _known_destinations.end(), [&](const std::pair<const Bytes, IdentityEntry>& ref) {
-			sorted_pairs.push_back(ref);
-		});
-		// Sort vector using specified comparator
-		std::sort(sorted_pairs.begin(), sorted_pairs.end(), [](const std::pair<Bytes, IdentityEntry> &left, const std::pair<Bytes, IdentityEntry> &right) {
-			return left.second._timestamp < right.second._timestamp;
-		});
-		// Iterate vector of sorted values
-		for (auto& [destination_hash, identity_entry] : sorted_pairs) {
-			TRACE("Transport::cull_path_table: Removing destination " + destination_hash.toHex() + " from known destinations");
-			// Remove destination from known destinations
-			if (_known_destinations.erase(destination_hash) < 1) {
-				WARNING("Failed to remove destination " + destination_hash.toHex() + " from known destinations");
-			}
-			++count;
+		for (const auto& candidate : candidates) {
 			if (_known_destinations.size() <= keep) {
 				break;
 			}
+			TRACE("Identity::cull_known_destinations: Removing destination " + candidate.destination_hash.toHex() + " from known destinations");
+			if (_known_destinations.erase(candidate.destination_hash) < 1) {
+				WARNING("Failed to remove destination " + candidate.destination_hash.toHex() + " from known destinations");
+			}
+			++count;
 		}
 		DEBUG("Removed " + std::to_string(count) + " path(s) from known destinations");
 	}

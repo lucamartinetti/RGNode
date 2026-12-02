@@ -6,7 +6,31 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.1 (not yet released)
+
+### Changed
+
+- Announces from more than 4 hops away over LoRa are not taken unless the
+  destination has a route or a path request waits for it
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10). On a busy LoRa
+  network nine in ten new destinations are 5 or 6 hops away; they turned
+  the path table over every few hours, and the firewall's whitelists
+  (200 addresses each) within the hour. A destination farther away is
+  still reached when a client asks for it, but the node no longer passes
+  its announces on. A backbone's announces are not limited.
+- The path table has room for 512 destinations on a board with PSRAM (256
+  before); full, that is about 1.5 MB of the V4's 2 MB.
+- A full path table lets go of the destination farthest and longest
+  unheard: its time since heard or used times its hops squared
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10). It went by time
+  alone, so on a busy LoRa network, where a node hears over a hundred new
+  destinations an hour, most of them 4 to 6 hops away, neighbours 1 and 2
+  hops away lost their routes after 80 minutes unheard. A destination's
+  three route slots and the 12 routes saved to flash follow the same rule,
+  and identities of destinations with no route are the first to go from
+  the identity store.
+- The announce cache is cleaned with one sorted pass over the routes; it
+  asked the whole path table about each cached announce, every minute.
 
 ### Added
 
@@ -27,6 +51,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The update mode of `flash.py` and the web flasher also writes the record
   that says which app slot starts (0xe000), so that a board running from its
   second slot after an update starts the image written to the first.
+- The path table in the log: a `[PATH+]` line for each route taken, a
+  `[PATH-]` line for each destination let go, and every 10 minutes a
+  `[PATHS]` summary by distance and age (every route listed every 30).
+  `tools/path_trace.py` turns a log into a stream that
+  `tests/host/test_path_replay.cpp` replays.
 
 ## 2.0.0 (2026-12-01)
 

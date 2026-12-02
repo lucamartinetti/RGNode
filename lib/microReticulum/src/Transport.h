@@ -486,6 +486,9 @@ namespace RNS {
 		static uint32_t ingress_dropped_count();
 		static void clear_caches_in_memory();   // heap pressure: half the reverse table, unproven link requests (keeps the duplicate filter)
 		static void dump_stats();
+		// The path table by distance and age, every 10 minutes, and every
+		// route in it every 30 (called from dump_stats()).
+		static void dump_paths(double now);
 		static void dump_whitelists();
 		static void exit_handler();
 
@@ -530,6 +533,13 @@ namespace RNS {
 		inline static void path_table_maxsize(uint16_t path_table_maxsize) { _path_table_maxsize = path_table_maxsize; }
 		inline static uint16_t probe_destination_enabled() { return _path_table_maxpersist; }
 		inline static void path_table_maxpersist(uint16_t path_table_maxpersist) { _path_table_maxpersist = path_table_maxpersist; }
+		// An announce from farther than this, heard on an interface other
+		// than a backbone, is not taken unless its destination has a route
+		// or a path request waits for it (RETICULUM_BEHAVIOUR.md §10).
+		// PATHFINDER_M, the default, is no limit.
+		inline static uint8_t path_table_max_hops() { return _path_table_max_hops; }
+		inline static void path_table_max_hops(uint8_t hops) { _path_table_max_hops = hops; }
+		inline static uint32_t far_announces_refused() { return _far_announces_refused; }
 		// CBA TEST
 		static inline void identity(Identity& identity) { _identity = identity; }
 
@@ -587,7 +597,6 @@ namespace RNS {
 			bool on_flash = false;
 		};
 		static std::vector<CachedAnnounce> _announce_cache;
-		static bool path_references_packet(const Bytes& packet_hash);
 		static void prune_announce_cache();
 		static void persist_cached_announce(const Bytes& packet_hash);
 		// Global anti-replay blob vector (capped at MAX_GLOBAL_BLOBS, linear search OK at N=8)
@@ -696,6 +705,8 @@ namespace RNS {
 		// CBA
 		static uint16_t _path_table_maxsize;
 		static uint16_t _path_table_maxpersist;
+		static uint8_t _path_table_max_hops;
+		static uint32_t _far_announces_refused;
 		static double _last_saved;
 		static float _save_interval;
 		static uint32_t _destination_table_crc;
@@ -710,6 +721,14 @@ namespace RNS {
 		static uint32_t _packets_sent;
 		static uint32_t _packets_received;
 		static uint32_t _destinations_added;
+		// For dump_paths(): destinations pushed out of a full table since the
+		// last summary, by distance, and their summed age.
+		static uint32_t _paths_evicted[5];
+		static double _paths_evicted_age;
+		static uint32_t _paths_added;
+		static uint32_t _paths_refused;
+		static double _paths_last_summary;
+		static double _paths_last_list;
 		static size_t _last_memory;
 		static size_t _last_flash;
 	};
