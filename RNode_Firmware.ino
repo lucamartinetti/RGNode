@@ -1152,9 +1152,15 @@ void setup() {
       // cached announces and announce history), measured as the table filled.
       // With Reticulum's heap in PSRAM (V4) there is room for a LAN's worth:
       // at 24, a burst of new announces evicted paths still in use, and
-      // links to them failed.
-      RNS::Transport::path_table_maxsize(RNS::Utilities::OS::heap_in_psram() ? 256 : 24);
+      // links to them failed. 512 full is about 1.5 MB of the V4's 2 MB;
+      // the heap watch halves it if PSRAM runs short.
+      RNS::Transport::path_table_maxsize(RNS::Utilities::OS::heap_in_psram() ? 512 : 24);
       RNS::Transport::path_table_maxpersist(12);
+      // Announces from more than 4 hops away over LoRa are not taken unless
+      // asked for (RETICULUM_BEHAVIOUR.md §10). On a busy network one node
+      // heard 16 destinations within 3 hops, 79 at 4 and over a thousand at
+      // 5 and 6, a hundred of them new every hour.
+      RNS::Transport::path_table_max_hops(4);
       nominal_path_table_maxsize = RNS::Transport::path_table_maxsize();
       nominal_path_table_maxpersist = RNS::Transport::probe_destination_enabled();
       firewall_load_config();

@@ -200,6 +200,8 @@ static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
 /*static*/ uint16_t Transport::_path_table_maxsize		= 100;
 // CBA ACCUMULATES
 /*static*/ uint16_t Transport::_path_table_maxpersist	= 100;
+/*static*/ uint8_t Transport::_path_table_max_hops		= PATHFINDER_M;
+/*static*/ uint32_t Transport::_far_announces_refused	= 0;
 /*static*/ double Transport::_last_saved				= 0.0;
 /*static*/ float Transport::_save_interval				= 3600.0;
 /*static*/ uint32_t Transport::_destination_table_crc	= 0;
@@ -344,6 +346,7 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 /*static*/ uint32_t Transport::_paths_evicted[5] = {0, 0, 0, 0, 0};
 /*static*/ double Transport::_paths_evicted_age = 0;
 /*static*/ uint32_t Transport::_paths_added = 0;
+/*static*/ uint32_t Transport::_paths_refused = 0;
 /*static*/ double Transport::_paths_last_summary = 0;
 /*static*/ double Transport::_paths_last_list = 0;
 /*static*/ size_t Transport::_last_memory = 0;
@@ -1714,6 +1717,36 @@ static uint32_t ingress_dropped = 0;
 		return;
 	}
 	packet.hops(packet.hops() + 1);
+
+	// Distance limit (RETICULUM_BEHAVIOUR.md §10): an announce from farther
+	// than path_table_max_hops(), heard on LoRa or another LAN-side
+	// interface, is dropped on arrival unless its destination has a route
+	// already or a path request is waiting for it. On a busy LoRa network
+	// nine in ten new destinations are 5 or 6 hops away and most are heard
+	// once; taking them turned the path table over every few hours, and the
+	// firewall's whitelists, which every LAN packet's addresses go into,
+	// within the hour. Nothing is kept for them: no route, identity or
+	// whitelist entry, no rebroadcast, and no signature check. A backbone's
+	// announces are let through by the firewall for whitelisted destinations
+	// only, and are not limited.
+	if (packet.packet_type() == Type::Packet::ANNOUNCE && packet.hops() > _path_table_max_hops
+	    && packet.receiving_interface() && !is_backbone_interface(packet.receiving_interface())
+	    && _destination_table.find(packet.destination_hash()) == _destination_table.end()) {
+		const Bytes& announced = packet.destination_hash();
+		bool awaited =
+			std::any_of(_path_requests.begin(), _path_requests.end(),
+			            [&](const std::pair<Bytes, double>& request) { return request.first == announced; }) ||
+			std::any_of(_discovery_path_requests.begin(), _discovery_path_requests.end(),
+			            [&](const std::pair<Bytes, PathRequestEntry>& request) { return request.first == announced; });
+		if (!awaited) {
+			if (_far_announces_refused++ % 256 == 0) {
+				NOTICEF("[PATH-FAR] announces from more than %u hops not taken, %u so far",
+				        (unsigned)_path_table_max_hops, (unsigned)_far_announces_refused);
+			}
+			++_paths_refused;
+			return;
+		}
+	}
 
 	// Helper: determine destination zone from path table / local dests
 	auto dest_zone = [&](const Bytes& hash) -> const char* {
@@ -4857,11 +4890,14 @@ static uint8_t path_age_bucket(double age) {
 	            by_hops[0], by_hops[1], by_hops[2], by_hops[3], by_hops[4],
 	            by_age[0], by_age[1], by_age[2], by_age[3],
 	            near_by_age[0], near_by_age[1], near_by_age[2], near_by_age[3]);
-	OS::console("[PATHS] last 10 min: %u new, %u pushed out (hops 1:%u 2-3:%u 4-6:%u 7-12:%u 13+:%u), their mean age %u min\r\n",
+	OS::console("[PATHS] last 10 min: %u new, %u pushed out (hops 1:%u 2-3:%u 4-6:%u 7-12:%u 13+:%u), their mean age %u min;"
+	            " %u announces from more than %u hops not taken\r\n",
 	            (unsigned)_paths_added, (unsigned)evicted,
 	            _paths_evicted[0], _paths_evicted[1], _paths_evicted[2], _paths_evicted[3], _paths_evicted[4],
-	            (unsigned)(evicted ? _paths_evicted_age / evicted / 60 : 0));
+	            (unsigned)(evicted ? _paths_evicted_age / evicted / 60 : 0),
+	            (unsigned)_paths_refused, (unsigned)_path_table_max_hops);
 	_paths_added = 0;
+	_paths_refused = 0;
 	_paths_evicted_age = 0;
 	for (auto& n : _paths_evicted) n = 0;
 

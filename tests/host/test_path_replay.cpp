@@ -69,7 +69,8 @@ int main() {
     host::Node node;
     auto& lora = node.add("lora");
     node.start();
-    RNS::Transport::path_table_maxsize(256);   // as on a board with PSRAM
+    RNS::Transport::path_table_maxsize(512);   // as on a board with PSRAM
+    // No hop limit (path_table_max_hops): the eviction rule alone.
 
     std::map<std::string, RNS::Identity> identities;
     std::map<std::string, RNS::Bytes> hashes;

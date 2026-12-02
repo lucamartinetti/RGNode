@@ -587,21 +587,43 @@ itself, every 30 seconds ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)).
 
 ## 10. Which destinations a full path table keeps
 
-*Code: `path_staleness()`, `Transport::cull_path_table()`, the route slots in
-`Transport::inbound()`, `Transport::write_path_table()`,
-`Transport::dump_paths()` and `Identity::cull_known_destinations()`; the
-table's size in `RNode_Firmware.ino`. Tests: `tests/host/test_path_eviction.cpp`,
-`tests/host/test_path_saved.cpp`, `tests/host/test_path_replay.cpp`
-(`tools/path_trace.py` turns a board's log into a stream it replays).*
+*Code: `path_staleness()`, `Transport::cull_path_table()`, the distance
+limit and the route slots in `Transport::inbound()`,
+`Transport::write_path_table()`, `Transport::dump_paths()` and
+`Identity::cull_known_destinations()`; the table's size and the limit in
+`RNode_Firmware.ino`. Tests: `tests/host/test_path_hops.cpp`,
+`tests/host/test_path_eviction.cpp`, `tests/host/test_path_saved.cpp`,
+`tests/host/test_path_replay.cpp` (`tools/path_trace.py` turns a board's log
+into a stream it replays).*
 
 Reticulum keeps a path for every destination it hears. A node has room for
-a few hundred (256 on a board with PSRAM, 24 without), and one in an area
-with a busy LoRa network fills that within the hour. One such node, over
+a few hundred (512 on a board with PSRAM, 24 without), and one in an area
+with a busy LoRa network fills that within hours. One such node, over
 LoRa alone, heard some 170 new destinations an hour: 94% of them 4 to 6
 hops away (5 the most common), under 2% within 3 hops, and four in five
-heard once. Its table was full after 85 minutes and from then on let a
-destination go every 20 seconds or so. So the node has to choose which to
-let go.
+heard once. With room for 256 its table was full after 85 minutes and from
+then on let a destination go every 20 seconds or so. So the node takes
+fewer (the distance limit) and has to choose which to let go (staleness).
+
+**Distance limit.** An announce heard on LoRa or another LAN-side interface
+from more than 4 hops away is not taken, unless its destination has a
+route already or a path request is waiting for it: one the node sent, or
+one it passed on for a client. It is dropped on arrival: nothing is kept
+for it (no route, identity or cached announce, and no place in the
+firewall's whitelists, which every LAN-side packet's addresses go into and
+which those announces turned over within the hour), it is not sent on, and
+its signature is not checked.
+Over 9.6 hours the node above heard 1,219 destinations: 16 within 3 hops,
+79 at 4, 1,094 at 5 and 6, and 30 farther. Within 4 hops some 7 new
+destinations came an hour against about 105 in all; routes expire after a
+day, so 512 places are not filled there, where without the limit they
+turned over every five hours. What it costs: a destination farther away is
+reached through this node only once someone asks for it. A client that
+asks gets the route as before, and the destination keeps it while it
+announces; but the node no longer passes those announces on, so its
+clients and the backbone do not hear of them from it. A backbone's
+announces are not limited: the firewall lets them through for whitelisted
+destinations only ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)).
 
 **Staleness.** A destination's staleness is the time since any of its
 routes was last heard or used (a route is used when the node forwards over
@@ -643,5 +665,7 @@ keeps also keeps the identity that relaying its link proofs needs.
 new or again, LAN or WAN side) and every destination let go a `[PATH-]`
 line (its hops and seconds since heard or used). Every 10 minutes a
 `[PATHS]` summary counts the destinations by distance and by time since
-heard or used, and what went; every 30 minutes it lists every route as
-`destination:hops:minutes`, with `W` for a route learnt on the WAN side.
+heard or used, what went, and the announces the distance limit did not
+take (`[PATH-FAR]` keeps a running count, every 256th); every 30 minutes it
+lists every route as `destination:hops:minutes`, with `W` for a route
+learnt on the WAN side.

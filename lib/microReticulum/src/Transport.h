@@ -533,6 +533,13 @@ namespace RNS {
 		inline static void path_table_maxsize(uint16_t path_table_maxsize) { _path_table_maxsize = path_table_maxsize; }
 		inline static uint16_t probe_destination_enabled() { return _path_table_maxpersist; }
 		inline static void path_table_maxpersist(uint16_t path_table_maxpersist) { _path_table_maxpersist = path_table_maxpersist; }
+		// An announce from farther than this, heard on an interface other
+		// than a backbone, is not taken unless its destination has a route
+		// or a path request waits for it (RETICULUM_BEHAVIOUR.md §10).
+		// PATHFINDER_M, the default, is no limit.
+		inline static uint8_t path_table_max_hops() { return _path_table_max_hops; }
+		inline static void path_table_max_hops(uint8_t hops) { _path_table_max_hops = hops; }
+		inline static uint32_t far_announces_refused() { return _far_announces_refused; }
 		// CBA TEST
 		static inline void identity(Identity& identity) { _identity = identity; }
 
@@ -698,6 +705,8 @@ namespace RNS {
 		// CBA
 		static uint16_t _path_table_maxsize;
 		static uint16_t _path_table_maxpersist;
+		static uint8_t _path_table_max_hops;
+		static uint32_t _far_announces_refused;
 		static double _last_saved;
 		static float _save_interval;
 		static uint32_t _destination_table_crc;
@@ -717,6 +726,7 @@ namespace RNS {
 		static uint32_t _paths_evicted[5];
 		static double _paths_evicted_age;
 		static uint32_t _paths_added;
+		static uint32_t _paths_refused;
 		static double _paths_last_summary;
 		static double _paths_last_list;
 		static size_t _last_memory;

@@ -33,7 +33,7 @@ static const uint32_t INTERNAL_TRIM      = 24000;
 static const uint32_t INTERNAL_CRITICAL  = 20000;
 static const uint32_t INTERNAL_RECOVERED = 34000;
 
-// PSRAM (2 MB on a V4; the capped tables need a few hundred KB).
+// PSRAM (2 MB on a V4; a full path table of 512 takes about 1.5 MB).
 static const uint32_t PSRAM_SHED      = 128 * 1024;
 static const uint32_t PSRAM_TRIM      = 64 * 1024;
 static const uint32_t PSRAM_RECOVERED = 192 * 1024;

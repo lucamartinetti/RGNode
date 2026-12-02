@@ -10,6 +10,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Announces from more than 4 hops away over LoRa are not taken unless the
+  destination has a route or a path request waits for it
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10). On a busy LoRa
+  network nine in ten new destinations are 5 or 6 hops away; they turned
+  the path table over every few hours, and the firewall's whitelists
+  (200 addresses each) within the hour. A destination farther away is
+  still reached when a client asks for it, but the node no longer passes
+  its announces on. A backbone's announces are not limited.
+- The path table has room for 512 destinations on a board with PSRAM (256
+  before); full, that is about 1.5 MB of the V4's 2 MB.
 - A full path table lets go of the destination farthest and longest
   unheard: its time since heard or used times its hops squared
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10). It went by time
