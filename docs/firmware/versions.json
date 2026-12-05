@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.2",
+    "name": "v2.0.2 \u2014 an airtime limit for traffic passing through, and the backbone keeps reaching LoRa devices after a restart",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-05T15:52:44Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v2.0.1",
     "name": "v2.0.1 \u2014 firmware updates over LXMF (V4, V4 R8), and a path table that keeps near and recent routes and takes nothing from beyond 4 hops over LoRa unless asked",
     "stability": "beta",
