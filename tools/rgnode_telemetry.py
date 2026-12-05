@@ -97,8 +97,12 @@ STATE_BITS = [
     (8, "rgnode_battery_guard_on", "The battery guard is on (POWER_GUARD.md)."),
 ]
 
-# Number 42 is the firmware version, major * 256 + minor: the version label of rgnode_info.
+# The version label of rgnode_info. Number 48 is the firmware's three numbers,
+# major * 65536 + minor * 256 + patch (Config.h). Before it, RTNode's 1.0.x and
+# RGNode's releases before 2.0.2 sent 42, major * 256 + the last number, read as
+# major.0.last, as those releases are named.
 VERSION_NUMBER = 42
+RELEASE_NUMBER = 48
 INFO_HELP = "The firmware version, in the version label."
 
 # What the collector adds, per node.
@@ -140,6 +144,7 @@ def table_lines():
     for bit, name, text in STATE_BITS:
         lines.append("%d.%d\tgauge\t1\t%s\t%s" % (STATE_NUMBER, bit, name, text))
     lines.append("%d\tinfo\t1\trgnode_info\t%s" % (VERSION_NUMBER, INFO_HELP))
+    lines.append("%d\tinfo\t1\trgnode_info\t%s" % (RELEASE_NUMBER, INFO_HELP))
     return lines
 
 
@@ -151,7 +156,8 @@ def table_markdown():
         rows.append("| %d | `%s%s` | %s | %s | %s |" % (number, name, "{%s}" % labels if labels else "", kind, units[scale], text))
     for bit, name, text in STATE_BITS:
         rows.append("| %d, bit %d | `%s` | gauge | 0 or 1 | %s |" % (STATE_NUMBER, bit, name, text))
-    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + minor | %s |" % (VERSION_NUMBER, INFO_HELP))
+    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + the last number | %s Sent before 2.0.2; read as major.0.last. |" % (VERSION_NUMBER, INFO_HELP))
+    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | %s |" % (RELEASE_NUMBER, INFO_HELP))
     for name, kind, text in COLLECTOR_METRICS:
         rows.append("| — | `%s` | %s | added by the collector | %s |" % (name, kind, text))
     return rows
@@ -186,9 +192,12 @@ def decode(telemetry):
     if whole(values.get(STATE_NUMBER)):
         for bit, name, text in STATE_BITS:
             metrics[(name, "")] = (values[STATE_NUMBER] >> bit) & 1
-    if whole(values.get(VERSION_NUMBER)):
+    if whole(values.get(RELEASE_NUMBER)):
+        release = values[RELEASE_NUMBER]
+        metrics[("rgnode_info", 'version="%d.%d.%d"' % (release >> 16, (release >> 8) & 0xFF, release & 0xFF))] = 1
+    elif whole(values.get(VERSION_NUMBER)):
         version = values[VERSION_NUMBER]
-        metrics[("rgnode_info", 'version="%d.%d"' % (version >> 8, version & 0xFF))] = 1
+        metrics[("rgnode_info", 'version="%d.0.%d"' % (version >> 8, version & 0xFF))] = 1
     battery = sensors.get(SENSOR_BATTERY)
     if isinstance(battery, list) and len(battery) >= 1 and isinstance(battery[0], (int, float)) and not isinstance(battery[0], bool):
         metrics[("rgnode_battery_percent", "")] = battery[0]

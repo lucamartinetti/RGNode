@@ -19,12 +19,41 @@
 #ifndef CONFIG_H
 	#define CONFIG_H
 
-	// RGNode 2.0.0 follows RTNode 1.0.54, the release it split from. The
-	// firmware carries MAJ.MIN only (screen, telemetry, the serial version
-	// reply), so versions keep the shape MAJ.0.MIN: 2.0.1 is MIN_VERS 0x01.
-	#define MAJ_VERS  0x02
-	#define MIN_VERS  0x01	// the release's last number: the version page shows MAJ.MIN
+	// RGNode's version, as its releases are named: three numbers, and the
+	// same as text, which the screen shows and the Makefile's release check
+	// reads. RGNode 2.0.0 followed RTNode 1.0.54, the release it split from.
+	// Telemetry carries all three (value 48, Metrics.h).
+	#define RGNODE_VERSION_MAJOR 2
+	#define RGNODE_VERSION_MINOR 0
+	#define RGNODE_VERSION_PATCH 1
 	#define FW_RELEASE_TAG "2.0.1"
+
+	// RNode's two version numbers, for RNode's serial protocol, which RGNode
+	// does not answer (its USB serial is a log). They are the major and the
+	// patch number, as RTNode's 1.0.x releases had them; RGNode sent them in
+	// telemetry (value 42) until 2.0.2.
+	#define MAJ_VERS  0x02
+	#define MIN_VERS  0x01
+
+	#ifdef __cplusplus
+	// A build stops where these name different versions.
+	namespace rgnode_version {
+	constexpr bool number_at(const char*& s, int value) {
+		int digits = 0, read = 0;
+		for (; *s >= '0' && *s <= '9'; ++s, ++digits) read = read * 10 + (*s - '0');
+		return digits > 0 && (digits == 1 || s[-digits] != '0') && read == value;
+	}
+	// Whether s is the text of major.minor.patch.
+	constexpr bool names(const char* s, int major, int minor, int patch) {
+		return number_at(s, major) && *s++ == '.' && number_at(s, minor) && *s++ == '.'
+		    && number_at(s, patch) && *s == '\0';
+	}
+	}
+	static_assert(rgnode_version::names(FW_RELEASE_TAG, RGNODE_VERSION_MAJOR, RGNODE_VERSION_MINOR, RGNODE_VERSION_PATCH),
+	              "FW_RELEASE_TAG must be RGNODE_VERSION_MAJOR.MINOR.PATCH");
+	static_assert(MAJ_VERS == RGNODE_VERSION_MAJOR && MIN_VERS == RGNODE_VERSION_PATCH,
+	              "MAJ_VERS and MIN_VERS must be the major and the patch number");
+	#endif
 
 	#define MODE_HOST 0x11
 	#define MODE_TNC  0x12

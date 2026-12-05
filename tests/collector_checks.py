@@ -194,11 +194,19 @@ def decode_checks():
         print("skip  decode checks (no RNS in this Python)")
         return
     good = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{collector.VERSION_NUMBER: 0x0136}]]]}
-    check("a well-formed reply decodes", ("rgnode_info", 'version="1.54"') in collector.decode(umsgpack.packb(good)))
+    check("a well-formed reply decodes", ("rgnode_info", 'version="1.0.54"') in collector.decode(umsgpack.packb(good)))
     old = {collector.SENSOR_CUSTOM: [["rtnode", [{collector.VERSION_NUMBER: 0x0136, 3: 3712}]]]}
     check("a reply from RTNode's firmware (label \"rtnode\") gives the same metrics",
-          collector.decode(umsgpack.packb(old)) == {("rgnode_info", 'version="1.54"'): 1, ("rgnode_battery_volts", ""): 3.712},
+          collector.decode(umsgpack.packb(old)) == {("rgnode_info", 'version="1.0.54"'): 1, ("rgnode_battery_volts", ""): 3.712},
           collector.decode(umsgpack.packb(old)))
+    release = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{collector.VERSION_NUMBER: 0x0201, collector.RELEASE_NUMBER: 0x020100}]]]}
+    check("the three numbers (48) are the version, before 42",
+          collector.decode(umsgpack.packb(release)) == {("rgnode_info", 'version="2.1.0"'): 1},
+          collector.decode(umsgpack.packb(release)))
+    two = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{collector.VERSION_NUMBER: 0x0201}]]]}
+    check("from a node without 48, 2.0.1 is 2.0.1, not 2.1",
+          collector.decode(umsgpack.packb(two)) == {("rgnode_info", 'version="2.0.1"'): 1},
+          collector.decode(umsgpack.packb(two)))
     other = {collector.SENSOR_CUSTOM: [["sideband", [{collector.VERSION_NUMBER: 0x0136}]]]}
     try:
         collector.decode(umsgpack.packb(other))

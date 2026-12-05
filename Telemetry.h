@@ -255,7 +255,7 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     sample.set(No::LoraSpreadingFactor, lora_sf);
     sample.set(No::LoraCodingRate, lora_cr);
     if (lora_txp != 0xFF) sample.set(No::LoraTxPowerDbm, lora_txp);
-    sample.set(No::FirmwareVersion, ((int64_t)MAJ_VERS << 8) | MIN_VERS);
+    sample.set(No::FirmwareRelease, ((int64_t)RGNODE_VERSION_MAJOR << 16) | (RGNODE_VERSION_MINOR << 8) | RGNODE_VERSION_PATCH);
 #if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE
     // Firmware updates, on a node that takes them.
     if (fw_update::started()) {

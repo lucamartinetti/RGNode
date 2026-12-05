@@ -259,7 +259,7 @@ static void collect_telemetry(Metrics::Sample& sample, Metrics::Battery& battery
     sample.set(No::Paths, (int64_t)RNS::Transport::get_destination_table().size());
     sample.set(No::TelemetryReplies, telemetry::replies());
     sample.set(No::TelemetryRejected, telemetry::rejected());
-    sample.set(No::FirmwareVersion, 0x0136);
+    sample.set(No::FirmwareRelease, 0x020001);   // 2.0.1, as the firmware sends it
     battery = { true, 87, false };
 }
 

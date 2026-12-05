@@ -6,6 +6,20 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- Telemetry showed 2.0.1 as version "2.1". It carried two numbers (value
+  42, `MAJ_VERS` and `MIN_VERS`), which the collector printed as
+  major.minor, while releases are named with three. It now carries all
+  three (value 48, major × 65536 + minor × 256 + patch), in place of value
+  42, so a release with a minor number of its own is told apart too. The
+  collector reads value 42 from older nodes as major.0.last (2.0.1,
+  1.0.54), as those releases are named. `Config.h` has the three numbers
+  beside `FW_RELEASE_TAG`, and a build where they name different versions
+  stops.
+
 ## 2.0.1 (2026-12-02)
 
 ### Changed
