@@ -6,7 +6,7 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 2.0.2 (not yet released)
+## 2.0.2 (2026-12-05)
 
 ### Added
 
@@ -17,8 +17,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   in the setup page (0 = off): what a node may transmit in the 869.4–869.65
   MHz sub-band. The node's own frames, and those to or from its LoRa
   neighbours and its Bluetooth, LAN or backbone clients, never wait for it;
-  they may take it a little past, and a lower limit keeps room for them. Path requests other transport nodes passed on count
-  as far: on a busy network they are most of what a node passes on.
+  they may take it a little past, and a lower limit keeps room for them.
+  Path requests other transport nodes passed on count as far: on a busy
+  network they are most of what a node passes on.
   Telemetry: `rgnode_lora_transit_held_total` and
   `rgnode_lora_transit_limited`.
 
@@ -30,12 +31,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   devices announce. The routes restored at start now put the devices they
   were learned for back on it ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md)
   §12).
-
-### Removed
-
-- The path request for its own transport identity that the node sent on LoRa
-  at start, meant to make local devices announce: Reticulum nodes do not
-  announce for it, so it only added a request to the air at every start.
 - Telemetry showed 2.0.1 as version "2.1". It carried two numbers (value
   42, `MAJ_VERS` and `MIN_VERS`), which the collector printed as
   major.minor, while releases are named with three. It now carries all
@@ -45,6 +40,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   1.0.54), as those releases are named. `Config.h` has the three numbers
   beside `FW_RELEASE_TAG`, and a build where they name different versions
   stops.
+
+### Removed
+
+- The path request for its own transport identity that the node sent on LoRa
+  at start, meant to make local devices announce: Reticulum nodes do not
+  announce for it, so it only added a request to the air at every start.
 
 ## 2.0.1 (2026-12-02)
 
