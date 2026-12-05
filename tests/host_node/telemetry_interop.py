@@ -53,7 +53,7 @@ MADE_UP = {
     "rgnode_battery_charging": 0,
     "rgnode_lora_noise_floor_dbm": -112,
     "rgnode_lora_last_snr_db": -9.25,
-    'rgnode_info{version="1.54"}': 1,
+    'rgnode_info{version="2.0.1"}': 1,
 }
 
 

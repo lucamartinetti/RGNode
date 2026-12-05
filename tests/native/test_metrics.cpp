@@ -64,6 +64,7 @@ static void test_table() {
     }
     check(numbers.insert(No::State).second, "the state bits have their own number");
     check(numbers.insert(No::FirmwareVersion).second, "the firmware version has its own number");
+    check(numbers.insert(No::FirmwareRelease).second, "the firmware release has its own number");
 
     std::set<int> bits;
     for (size_t i = 0; i < STATE_BITS_SIZE; i++) {
@@ -161,7 +162,7 @@ static Sample largest_sample() {
         if (!largest) largest = ends_with(name, "_dbm") || ends_with(name, "_db") ? -32768 : 0xFFFFFFFFLL;
         sample.set(TABLE[i].number, largest);
     }
-    sample.set(No::FirmwareVersion, 0xFFFF);
+    sample.set(No::FirmwareRelease, 0xFFFFFF);
     return sample;
 }
 
@@ -297,6 +298,7 @@ static int table() {
         std::printf("%u.%u\tgauge\t1\t%s\t%s\n", No::State, STATE_BITS[i].bit, STATE_BITS[i].name, STATE_BITS[i].help);
     }
     std::printf("%u\tinfo\t1\trgnode_info\tThe firmware version, in the version label.\n", No::FirmwareVersion);
+    std::printf("%u\tinfo\t1\trgnode_info\tThe firmware version, in the version label.\n", No::FirmwareRelease);
     return 0;
 }
 

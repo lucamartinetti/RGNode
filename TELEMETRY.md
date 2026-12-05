@@ -247,7 +247,8 @@ before the radio has measured it.
 | 4, bit 6 | `rgnode_ethernet_up` | gauge | 0 or 1 | Wired Ethernet is up. |
 | 4, bit 7 | `rgnode_bluetooth_running` | gauge | 0 or 1 | Bluetooth is on. |
 | 4, bit 8 | `rgnode_battery_guard_on` | gauge | 0 or 1 | The battery guard is on (POWER_GUARD.md). |
-| 42 | `rgnode_info{version="…"}` | gauge, always 1 | major × 256 + minor | The firmware version, in the version label. |
+| 42 | `rgnode_info{version="…"}` | gauge, always 1 | major × 256 + the last number | The firmware version, in the version label. Sent before 2.0.2; read as major.0.last. |
+| 48 | `rgnode_info{version="…"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | The firmware version, in the version label. |
 | — | `rgnode_up` | gauge | added by the collector | Whether the node answered the last request. |
 | — | `rgnode_battery_percent` | gauge | added by the collector | Battery charge, as the node estimates it from the voltage. |
 | — | `rgnode_telemetry_last_reply_timestamp_seconds` | gauge | added by the collector | When the node last answered, on the collector's clock. |

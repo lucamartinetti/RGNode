@@ -71,12 +71,13 @@ namespace No {
         LoraSpreadingFactor    = 39,
         LoraCodingRate         = 40,
         LoraTxPowerDbm         = 41,
-        FirmwareVersion        = 42,  // major * 256 + minor
+        FirmwareVersion        = 42,  // MAJ_VERS * 256 + MIN_VERS: sent before 2.0.2, now 48
         FirmwareSequence       = 43,
         UpdateState            = 44,
         GuardSleeps            = 45,  // since power was last cut
         GuardLastSleepReason   = 46,  // power_guard::Reason
         GuardLastSleepMv       = 47,
+        FirmwareRelease        = 48,  // major * 65536 + minor * 256 + patch
     };
 }
 
@@ -174,7 +175,8 @@ static const StateBit STATE_BITS[] = {
 };
 static const size_t STATE_BITS_SIZE = sizeof(STATE_BITS) / sizeof(STATE_BITS[0]);
 
-// No::FirmwareVersion becomes the labels of rgnode_info, whose value is 1.
+// No::FirmwareRelease (from a node before 2.0.2, No::FirmwareVersion)
+// becomes the version label of rgnode_info, whose value is 1.
 
 // ─── A sample: the values of one reply ──────────────────────────────────────
 // Values are packed in the order they were set, and when a reply has no room
