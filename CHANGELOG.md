@@ -8,6 +8,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- A limit on the airtime spent passing traffic on
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §11): a frame passed on
+  between two ends that are both more than one hop away is not sent on LoRa
+  while the node's airtime over the last hour is at the limit, 9% unless set
+  in the setup page (0 = off). The node's own frames, and those to or from its
+  LoRa neighbours and its Bluetooth, LAN or backbone clients, never wait for
+  it, so a node in the 869.4–869.65 MHz sub-band stays within its 10% while
+  others' traffic grows. Path requests other transport nodes passed on count
+  as far: on a busy network they are most of what a node passes on.
+  Telemetry: `rgnode_lora_transit_held_total` and
+  `rgnode_lora_transit_limited`.
+
 ### Fixed
 
 - Telemetry showed 2.0.1 as version "2.1". It carried two numbers (value

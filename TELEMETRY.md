@@ -204,6 +204,7 @@ before the radio has measured it.
 | 10 | `rgnode_lora_last_rssi_dbm` | gauge | as it is | Signal strength of the last LoRa packet received. |
 | 11 | `rgnode_lora_last_snr_db` | gauge | quarters | Signal to noise ratio of the last LoRa packet received. |
 | 12 | `rgnode_lora_tx_dropped_packets_total` | counter | as it is | Packets not sent on LoRa because its queue was full. |
+| 49 | `rgnode_lora_transit_held_total` | counter | as it is | Frames passing through between far ends not sent on LoRa: the last hour's airtime was at the transit limit. |
 | 13 | `rgnode_interface_rx_packets_total{side="lora"}` | counter | as it is | Reticulum packets received. |
 | 14 | `rgnode_interface_tx_packets_total{side="lora"}` | counter | as it is | Reticulum packets sent. |
 | 15 | `rgnode_interface_rx_bytes_total{side="lora"}` | counter | as it is | Bytes of Reticulum packets received. |
@@ -247,6 +248,7 @@ before the radio has measured it.
 | 4, bit 6 | `rgnode_ethernet_up` | gauge | 0 or 1 | Wired Ethernet is up. |
 | 4, bit 7 | `rgnode_bluetooth_running` | gauge | 0 or 1 | Bluetooth is on. |
 | 4, bit 8 | `rgnode_battery_guard_on` | gauge | 0 or 1 | The battery guard is on (POWER_GUARD.md). |
+| 4, bit 9 | `rgnode_lora_transit_limited` | gauge | 0 or 1 | Frames passing through between far ends are held back: the last hour's airtime is at the transit limit. |
 | 42 | `rgnode_info{version="…"}` | gauge, always 1 | major × 256 + the last number | The firmware version, in the version label. Sent before 2.0.2; read as major.0.last. |
 | 48 | `rgnode_info{version="…"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | The firmware version, in the version label. |
 | — | `rgnode_up` | gauge | added by the collector | Whether the node answered the last request. |

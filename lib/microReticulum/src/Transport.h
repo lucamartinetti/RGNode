@@ -299,6 +299,9 @@ namespace RNS {
 			Interface _receiving_interface = {Type::NONE};
 			Interface _outbound_interface = {Type::NONE};
 			double _timestamp = 0;
+			// Hops the packet had come when the node passed it on: how far
+			// its sender, whom the proof goes back to, is. 0: not known.
+			uint8_t _origin_hops = 0;
 		};
 
 		// CBA TODO Analyze safety of using Inrerface references here
@@ -379,6 +382,11 @@ namespace RNS {
 		static void loop();
 		static void jobs();
 		static void transmit(Interface& interface, const Bytes& raw);
+		// far: a frame sent for others between two ends more than one hop
+		// away (RETICULUM_BEHAVIOUR.md §11), which an interface's
+		// send_outgoing() can hold back; it asks sending_far().
+		static void transmit(Interface& interface, const Bytes& raw, bool far);
+		inline static bool sending_far() { return _sending_far; }
 		static bool outbound(Packet& packet);
 		static bool packet_filter(const Packet& packet);
 		//static void inbound(const Bytes& raw, const Interface& interface = {Type::NONE});
@@ -431,14 +439,16 @@ namespace RNS {
 		static bool heard_from(const Bytes& destination_hash, const Interface& interface);
 		static bool mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface = {});
 		//static void request_path(const Bytes& destination_hash, const Interface& on_interface = {Type::NONE}, const Bytes& tag = {}, bool recursive = false);
-		static void request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag = {}, bool recursive = false, const Bytes& ext = {});
+		// far: a request passed on for someone beyond another transport node
+		// (RETICULUM_BEHAVIOUR.md §11).
+		static void request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag = {}, bool recursive = false, const Bytes& ext = {}, bool far = false);
 		static void request_path(const Bytes& destination_hash);
 		static void path_request_handler(const Bytes& data, const Packet& packet);
 		static void path_request(const Bytes& destination_hash, bool is_from_local_client, const Interface& attached_interface, const Bytes& requestor_transport_id = {}, const Bytes& tag = {}, const Bytes& ext = {});
 		// Network stamps on path requests (RETICULUM_BEHAVIOUR.md §8): the
 		// stamps this node makes, a slice of work per loop() pass.
-		static void forward_path_request(const Bytes& destination_hash, const Interface& attached_interface, const Bytes& tag, bool recursive, const Bytes& ext);
-		static bool queue_path_request_stamp(const Bytes& destination_hash, const Bytes& tag, const Interface& interface, bool forward, bool recursive);
+		static void forward_path_request(const Bytes& destination_hash, const Interface& attached_interface, const Bytes& tag, bool recursive, const Bytes& ext, bool far = false);
+		static bool queue_path_request_stamp(const Bytes& destination_hash, const Bytes& tag, const Interface& interface, bool forward, bool recursive, bool far = false);
 		static void work_on_stamps();
 		inline static bool stamp_path_requests() { return _stamp_path_requests; }
 		inline static void stamp_path_requests(bool stamp) { _stamp_path_requests = stamp; }
@@ -635,6 +645,7 @@ namespace RNS {
 			Interface interface = {Type::NONE};
 			bool forward = false;    // a request passed on for someone else
 			bool recursive = false;
+			bool far = false;        // passed on for someone beyond another transport
 			double queued = 0;
 		};
 		static const uint8_t PATH_REQUEST_STAMP_JOBS = 8;
@@ -706,6 +717,8 @@ namespace RNS {
 		static uint16_t _path_table_maxsize;
 		static uint16_t _path_table_maxpersist;
 		static uint8_t _path_table_max_hops;
+		static bool _sending_far;
+		static bool _outbound_far;   // the packet outbound() sends is a far path request
 		static uint32_t _far_announces_refused;
 		static double _last_saved;
 		static float _save_interval;

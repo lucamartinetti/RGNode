@@ -176,8 +176,11 @@ public:
         _bitrate = bitrate;
     }
     std::vector<RNS::Bytes> sent;
+    // Whether Transport sent each frame as far (Transport::sending_far()).
+    std::vector<bool> sent_far;
     void send_outgoing(const RNS::Bytes& data) override {
         sent.push_back(data);
+        sent_far.push_back(RNS::Transport::sending_far());
         InterfaceImpl::handle_outgoing(data);
     }
     void receive(const RNS::Bytes& data) { InterfaceImpl::handle_incoming(data); }
@@ -189,6 +192,7 @@ struct Port {
     FakeInterface* impl;
     RNS::Interface iface;
     std::vector<RNS::Bytes>& sent;
+    std::vector<bool>& sent_far;
     void receive(const RNS::Bytes& raw) { impl->receive(raw); }
 };
 
@@ -203,7 +207,7 @@ public:
     Port& add(const char* name, bool backbone = false) {
         FakeInterface* impl = backbone ? new FakeInterface(name, 10000000, 1064)
                                        : new FakeInterface(name, 5000, 508);
-        ports.push_back(std::unique_ptr<Port>(new Port{impl, RNS::Interface(impl), impl->sent}));
+        ports.push_back(std::unique_ptr<Port>(new Port{impl, RNS::Interface(impl), impl->sent, impl->sent_far}));
         Port& p = *ports.back();
         if (backbone) p.iface.is_backbone(true);
         RNS::Transport::register_interface(p.iface);

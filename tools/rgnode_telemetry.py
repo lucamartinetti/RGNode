@@ -47,6 +47,7 @@ TABLE = [
     (10, "rgnode_lora_last_rssi_dbm", "", "gauge", 1, "Signal strength of the last LoRa packet received."),
     (11, "rgnode_lora_last_snr_db", "", "gauge", 0.25, "Signal to noise ratio of the last LoRa packet received."),
     (12, "rgnode_lora_tx_dropped_packets_total", "", "counter", 1, "Packets not sent on LoRa because its queue was full."),
+    (49, "rgnode_lora_transit_held_total", "", "counter", 1, "Frames passing through between far ends not sent on LoRa: the last hour's airtime was at the transit limit."),
     (13, "rgnode_interface_rx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets received."),
     (14, "rgnode_interface_tx_packets_total", 'side="lora"', "counter", 1, "Reticulum packets sent."),
     (15, "rgnode_interface_rx_bytes_total", 'side="lora"', "counter", 1, "Bytes of Reticulum packets received."),
@@ -95,6 +96,7 @@ STATE_BITS = [
     (6, "rgnode_ethernet_up", "Wired Ethernet is up."),
     (7, "rgnode_bluetooth_running", "Bluetooth is on."),
     (8, "rgnode_battery_guard_on", "The battery guard is on (POWER_GUARD.md)."),
+    (9, "rgnode_lora_transit_limited", "Frames passing through between far ends are held back: the last hour's airtime is at the transit limit."),
 ]
 
 # The version label of rgnode_info. Number 48 is the firmware's three numbers,
