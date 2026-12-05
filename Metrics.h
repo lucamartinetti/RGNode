@@ -78,6 +78,7 @@ namespace No {
         GuardLastSleepReason   = 46,  // power_guard::Reason
         GuardLastSleepMv       = 47,
         FirmwareRelease        = 48,  // major * 65536 + minor * 256 + patch
+        TransitHeld            = 49,
     };
 }
 
@@ -104,6 +105,7 @@ static const Metric TABLE[] = {
     { No::LoraLastRssiDbm,        "rgnode_lora_last_rssi_dbm",             "",              Type::Gauge,   1,      "Signal strength of the last LoRa packet received." },
     { No::LoraLastSnrQuarterDb,   "rgnode_lora_last_snr_db",               "",              Type::Gauge,   0.25,   "Signal to noise ratio of the last LoRa packet received." },
     { No::LoraTxDropped,          "rgnode_lora_tx_dropped_packets_total",  "",              Type::Counter, 1,      "Packets not sent on LoRa because its queue was full." },
+    { No::TransitHeld,            "rgnode_lora_transit_held_total",        "",              Type::Counter, 1,      "Frames passing through between far ends not sent on LoRa: the last hour's airtime was at the transit limit." },
     { No::LoraRxPackets,          "rgnode_interface_rx_packets_total",     "side=\"lora\"", Type::Counter, 1,      "Reticulum packets received." },
     { No::LoraTxPackets,          "rgnode_interface_tx_packets_total",     "side=\"lora\"", Type::Counter, 1,      "Reticulum packets sent." },
     { No::LoraRxBytes,            "rgnode_interface_rx_bytes_total",       "side=\"lora\"", Type::Counter, 1,      "Bytes of Reticulum packets received." },
@@ -159,6 +161,7 @@ namespace Bit {
         EthernetUp         = 6,
         BluetoothRunning   = 7,
         BatteryGuardOn     = 8,
+        TransitLimited     = 9,
     };
 }
 
@@ -172,6 +175,7 @@ static const StateBit STATE_BITS[] = {
     { Bit::EthernetUp,         "rgnode_ethernet_up",          "Wired Ethernet is up." },
     { Bit::BluetoothRunning,   "rgnode_bluetooth_running",    "Bluetooth is on." },
     { Bit::BatteryGuardOn,     "rgnode_battery_guard_on",     "The battery guard is on (POWER_GUARD.md)." },
+    { Bit::TransitLimited,     "rgnode_lora_transit_limited", "Frames passing through between far ends are held back: the last hour's airtime is at the transit limit." },
 };
 static const size_t STATE_BITS_SIZE = sizeof(STATE_BITS) / sizeof(STATE_BITS[0]);
 

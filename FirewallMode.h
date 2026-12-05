@@ -12,6 +12,8 @@
 #ifndef FIREWALL_MODE_H
 #define FIREWALL_MODE_H
 
+#include "TransitCap.h"
+
 #ifdef FIREWALL_MODE
 
 // ─── Firewall Mode Configuration ────────────────────────────────────────────
@@ -122,13 +124,17 @@
 #define ADDR_CONF_UPD_EN        0x282 // Firmware updates (1 byte; 0x73 = on, 0x00 or 0xFF = off)
 #define ADDR_CONF_UPD_ADDR      0x283 // Updaters: 2 LXMF addresses of 16 bytes (all 0x00 or all 0xFF = none)
 #define ADDR_CONF_UPD_KEY       0x2A3 // Release keys: 2 Ed25519 public keys of 32 bytes (all 0x00 or all 0xFF = none)
+// The airtime limit for traffic passing through (TransitCap.h,
+// RETICULUM_BEHAVIOUR.md §11), stored as the airtime limits above: percent * 10;
+// 0 = off, 0xFF (never written) = the default, 10.0%.
+#define ADDR_CONF_TRANSIT_AL    0x2E3
 // Extra backbone slots 1-3 (slot 0 remains in the legacy BTCP/BHOST/BHPORT
 // fields for backward compatibility with existing devices).
 #define ADDR_CONF_BSLOT_BASE    0x173
 #define ADDR_CONF_BSLOT_EN(slot)   (ADDR_CONF_BSLOT_BASE + ((slot) - 1) * FIREWALL_BACKBONE_SLOT_BYTES)
 #define ADDR_CONF_BSLOT_HOST(slot) (ADDR_CONF_BSLOT_EN(slot) + 1)
 #define ADDR_CONF_BSLOT_PORT(slot) (ADDR_CONF_BSLOT_HOST(slot) + FIREWALL_BACKBONE_HOST_LEN)
-// Total: 0x2E2 (739 bytes — still within the extended CONFIG area used on ESP32,
+// Total: 0x2E3 (740 bytes — still within the extended CONFIG area used on ESP32,
 // which ends where the device information begins, at 824)
 
 #define FIREWALL_ENABLE_BYTE 0x73
@@ -188,6 +194,9 @@ struct FirewallState {
     // Mirrored into the global st_airtime_limit / lt_airtime_limit at boot.
     float    st_airtime_limit; // ~15 second rolling window
     float    lt_airtime_limit; // ~1 hour rolling window
+    // Frames passing through between two far ends are not sent while the
+    // last hour's airtime is at this or above (TransitCap.h); 0 = off.
+    float    transit_airtime_limit;
 
     // mDNS / Bonjour service.  When disabled the device publishes nothing on
     // multicast and is only reachable by IP.  Enabled by default.
@@ -358,6 +367,7 @@ inline void firewall_load_config() {
         firewall_state.lt_airtime_limit = 0.0f;
         st_airtime_limit = 0.0f;
         lt_airtime_limit = 0.0f;
+        firewall_state.transit_airtime_limit = transit_cap::limit_from_byte(0xFF);
         firewall_state.mdns_enabled = true;
         firewall_state.mdns_hostname[0] = '\0';
         firewall_state.telemetry_enabled = false;
@@ -502,6 +512,8 @@ inline void firewall_load_config() {
         // Apply to globals consumed by the airtime_lock check.
         st_airtime_limit = firewall_state.st_airtime_limit;
         lt_airtime_limit = firewall_state.lt_airtime_limit;
+        firewall_state.transit_airtime_limit =
+            transit_cap::limit_from_byte(EEPROM.read(config_addr(ADDR_CONF_TRANSIT_AL)));
     }
 
     // mDNS enable flag — enabled unless explicitly disabled (0xFF = unset = enabled).
@@ -660,6 +672,8 @@ inline void firewall_save_config() {
         uint8_t lt_byte = (uint8_t)(lt_pct * 10.0f + 0.5f);
         EEPROM.write(config_addr(ADDR_CONF_ST_AL), st_byte);
         EEPROM.write(config_addr(ADDR_CONF_LT_AL), lt_byte);
+        EEPROM.write(config_addr(ADDR_CONF_TRANSIT_AL),
+                     transit_cap::byte_from_percent(firewall_state.transit_airtime_limit * 100.0f));
     }
 
     // mDNS enable flag

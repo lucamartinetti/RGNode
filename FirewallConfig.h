@@ -757,6 +757,19 @@ static void config_send_html() {
     html += F("<p class='note'>Pause TX when measured LoRa airtime exceeds these limits. "
               "0 = disabled. EU868 regulations suggest 1% on the 1hr limit.</p>");
 
+    // The airtime limit for traffic passing through (TransitCap.h).
+    char tr_al_str[16];
+    dtostrf(firewall_state.transit_airtime_limit * 100.0f, 1, 1, tr_al_str);
+    html += F("<label>Traffic passing through, 1hr limit (%)</label>"
+              "<input name='tral' type='number' step='0.1' min='0' max='25' value='");
+    html += String(tr_al_str);
+    html += F("'>");
+    html += F("<p class='note'>Frames passed on between two nodes more than one hop away are not sent "
+              "while the node's LoRa airtime over the last hour is at this or above. Its own frames, and those "
+              "to or from its LoRa neighbours and its Bluetooth, LAN and backbone clients, still are. "
+              "0 = off. The default is 10, what a node may transmit in the 869.4&ndash;869.65 MHz sub-band; "
+              "those other frames may take it a little past, and a lower limit keeps room for them.</p>");
+
     // ── IFAC (Interface Access Code) Section ──
     html += F(
         "<h2>&#x1f512; Network Access (IFAC)</h2>"
@@ -1214,6 +1227,14 @@ static void config_handle_save() {
         uint8_t lt_byte = (uint8_t)(lt_pct * 10.0f + 0.5f);
         EEPROM.write(config_addr(ADDR_CONF_ST_AL), st_byte);
         EEPROM.write(config_addr(ADDR_CONF_LT_AL), lt_byte);
+        // A page from before this field leaves the limit as it was.
+        if (config_server->hasArg("tral")) {
+            String tral_arg = config_server->arg("tral");
+            tral_arg.trim();
+            const uint8_t tr_byte = transit_cap::byte_from_percent(tral_arg.length() ? (float)tral_arg.toFloat() : 0.0f);
+            firewall_state.transit_airtime_limit = transit_cap::limit_from_byte(tr_byte);
+            EEPROM.write(config_addr(ADDR_CONF_TRANSIT_AL), tr_byte);
+        }
     }
 
     // Save LoRa config to EEPROM (reuse existing eeprom_conf functions)

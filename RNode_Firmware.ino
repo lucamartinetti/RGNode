@@ -161,6 +161,12 @@ void update_csma_parameters();
 
 #ifdef HAS_RNS
 // CBA LoRa interface
+#ifdef FIREWALL_MODE
+// The airtime limit for traffic passing through (TransitCap.h): what it has
+// held back, for telemetry and the log.
+transit_cap::Gate transit_gate;
+#endif
+
 class LoRaInterface : public RNS::InterfaceImpl {
 public:
 	LoRaInterface() : RNS::InterfaceImpl("LoRaInterface") {
@@ -192,6 +198,26 @@ protected:
     InterfaceImpl::handle_incoming(data);
   }
 	virtual void send_outgoing(const RNS::Bytes& data) {
+#ifdef FIREWALL_MODE
+    // A frame passed on between two ends more than one hop away is not sent
+    // while the last hour's airtime is at the limit for traffic passing
+    // through (TransitCap.h, RETICULUM_BEHAVIOUR.md §11).
+    if (RNS::Transport::sending_far()) {
+      transit_cap::Gate::Change change;
+      const bool goes = transit_gate.pass(firewall_state.transit_airtime_limit, longterm_airtime, change);
+      if (change == transit_cap::Gate::SHUT) {
+        NOTICEF("[TRANSIT] airtime over the last hour %.1f%%, at the limit of %.1f%%: frames passing through between far ends are held back",
+                longterm_airtime * 100.0f, firewall_state.transit_airtime_limit * 100.0f);
+      } else if (change == transit_cap::Gate::OPENED) {
+        NOTICEF("[TRANSIT] airtime over the last hour %.1f%%, below the limit again: %u frames were held back",
+                longterm_airtime * 100.0f, (unsigned)transit_gate.held_while_shut);
+      }
+      if (!goes) {
+        VERBOSEF("[LoRa] TX HELD %u bytes passing through", data.size());
+        return;
+      }
+    }
+#endif
     // CBA NOTE header will be addded later by transmit function
     VERBOSEF("[LoRa] TX %u bytes", data.size());
     TRACEF("LoRaInterface.send_outgoing: (%u bytes) data: %s", data.size(), data.toHex().c_str());
@@ -1413,25 +1439,6 @@ void setup() {
         Serial.write("[R8] no octal PSRAM: not an R8, or its PSRAM did not start; V4 pins\r\n");
       }
 #endif
-
-      // ── Startup LAN probe ──────────────────────────────────────────────
-      // Send a path request for our own transport identity on LoRa to trigger
-      // local devices to announce themselves. This seeds the path table and
-      // Whitelist 1 so the firewall knows about local devices immediately,
-      // rather than waiting for them to transmit on their own schedule.
-      {
-        RNS::Identity transport_id = RNS::Transport::identity();
-        if (transport_id) {
-          HEAD("Sending startup path request on LAN interfaces to discover local devices...", RNS::LOG_NOTICE);
-          // Send on the LoRa interface only (not backbone)
-          RNS::Interface lora_iface = RNS::Transport::find_interface_from_hash(
-              RNS::Identity::full_hash({"Interface[LoRaInterface]"}));
-          if (lora_iface) {
-            RNS::Transport::request_path(transport_id.hash(), lora_iface);
-            HEAD("Startup LAN probe sent on LoRaInterface", RNS::LOG_NOTICE);
-          }
-        }
-      }
 #endif
 
       // CBA load/create local destination for admin node

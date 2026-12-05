@@ -147,6 +147,8 @@ static int64_t bounded(uint8_t number) {
         case No::BluetoothPeers: case No::ResetReason: return 0xFF;
         case No::GuardSleeps: case No::GuardLastSleepMv: return 0xFFFF;
         case No::GuardLastSleepReason: return 0xFF;
+        case No::LoraSpreadingFactor: case No::LoraCodingRate: return 0xFF;   // sent as uint8_t
+        case No::LoraLastSnrQuarterDb: return -128;                           // sent as int8_t
         default: return 0;
     }
 }

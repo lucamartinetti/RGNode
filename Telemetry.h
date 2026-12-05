@@ -51,6 +51,7 @@ extern int      lora_cr;
 extern int      lora_txp;
 extern bool     radio_online;
 extern bool     airtime_lock;
+extern transit_cap::Gate transit_gate;
 extern float    longterm_airtime;
 extern float    longterm_channel_util;
 extern int      noise_floor;
@@ -151,6 +152,7 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     if (firewall_backbone_connected_count() > 0)  state |= 1UL << Bit::BackboneConnected;
     if (firewall_state.ap_tcp_connected)          state |= 1UL << Bit::LanClientConnected;
     if (airtime_lock)                             state |= 1UL << Bit::LoraAirtimeLocked;
+    if (transit_cap::shut(firewall_state.transit_airtime_limit, longterm_airtime)) state |= 1UL << Bit::TransitLimited;
     if (battery_ready && charging)                state |= 1UL << Bit::BatteryCharging;
     if (firewall_state.eth_up)                    state |= 1UL << Bit::EthernetUp;
     if (firewall_state.ble_running)               state |= 1UL << Bit::BluetoothRunning;
@@ -203,6 +205,7 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
         sample.set(No::LoraLastSnrQuarterDb, (int8_t)last_snr_raw);
     }
     sample.set(No::LoraTxDropped, res::lora_drops_total());
+    sample.set(No::TransitHeld, transit_gate.held);
 
     // Traffic, by side: LoRa, the backbone connections, the local TCP server.
     if (lora_interface) {
@@ -252,8 +255,8 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     // What the node is set to.
     sample.set(No::LoraFrequencyHz, lora_freq);
     sample.set(No::LoraBandwidthHz, lora_bw);
-    sample.set(No::LoraSpreadingFactor, lora_sf);
-    sample.set(No::LoraCodingRate, lora_cr);
+    sample.set(No::LoraSpreadingFactor, (uint8_t)lora_sf);   // 5 to 12
+    sample.set(No::LoraCodingRate, (uint8_t)lora_cr);        // 5 to 8
     if (lora_txp != 0xFF) sample.set(No::LoraTxPowerDbm, lora_txp);
     sample.set(No::FirmwareRelease, ((int64_t)RGNODE_VERSION_MAJOR << 16) | (RGNODE_VERSION_MINOR << 8) | RGNODE_VERSION_PATCH);
 #if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE

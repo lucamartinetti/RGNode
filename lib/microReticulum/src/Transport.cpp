@@ -201,6 +201,14 @@ static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
 // CBA ACCUMULATES
 /*static*/ uint16_t Transport::_path_table_maxpersist	= 100;
 /*static*/ uint8_t Transport::_path_table_max_hops		= PATHFINDER_M;
+/*static*/ bool Transport::_sending_far				= false;
+/*static*/ bool Transport::_outbound_far				= false;
+
+// A frame the node sends for others is far when both its ends are more than
+// one hop away (RETICULUM_BEHAVIOUR.md §11): neither end is a LoRa neighbour,
+// a Bluetooth or LAN client, or a node on the backbone. A distance of 0 is
+// not known, and is taken as near.
+static inline bool far_ends(uint8_t a, uint8_t b) { return a > 1 && b > 1; }
 /*static*/ uint32_t Transport::_far_announces_refused	= 0;
 /*static*/ double Transport::_last_saved				= 0.0;
 /*static*/ float Transport::_save_interval				= 3600.0;
@@ -1038,6 +1046,10 @@ static uint32_t ingress_dropped = 0;
 }
 
 /*static*/ void Transport::transmit(Interface& interface, const Bytes& raw) {
+	transmit(interface, raw, false);
+}
+
+/*static*/ void Transport::transmit(Interface& interface, const Bytes& raw, bool far) {
 	TRACE("Transport::transmit()");
 	// CBA
 	if (_callbacks._transmit_packet) {
@@ -1092,13 +1104,18 @@ static uint32_t ingress_dropped = 0;
 			}
 
 			// Send it
+			_sending_far = far;
 			interface.send_outgoing(masked_raw);
+			_sending_far = false;
 		}
 		else {
+			_sending_far = far;
 			interface.send_outgoing(raw);
+			_sending_far = false;
 		}
 	}
 	catch (std::exception& e) {
+		_sending_far = false;
 		ERROR("Error while transmitting on " + interface.toString() + ". The contained exception was: " + e.what());
 	}
 }
@@ -1466,9 +1483,9 @@ static uint32_t ingress_dropped = 0;
 					// thread.start()
 
 #if defined(INTERFACES_SET)
-					transmit(const_cast<Interface&>(interface), packet.raw());
+					transmit(const_cast<Interface&>(interface), packet.raw(), _outbound_far || (packet.packet_type() == Type::Packet::ANNOUNCE && packet.hops() > 1));
 #else
-					transmit(interface, packet.raw());
+					transmit(interface, packet.raw(), _outbound_far || (packet.packet_type() == Type::Packet::ANNOUNCE && packet.hops() > 1));
 #endif
 					sent = true;
 				}
@@ -2093,6 +2110,7 @@ static uint32_t ingress_dropped = 0;
 							);
 							// CBA ACCUMULATES
 							Bytes th = packet.getTruncatedHash();
+							reverse_entry._origin_hops = packet.hops();
 							remember_reverse(th, reverse_entry);
 							// The proof of a LAN packet may come back from the
 							// backbone. (A backbone packet's proof comes from the
@@ -2103,9 +2121,9 @@ static uint32_t ingress_dropped = 0;
 						TRACE("Transport::outbound: Sending packet to next hop...");
 						WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - FWD: " + outbound_interface.toString() + " (" + zone_tag(is_backbone_interface(outbound_interface)) + ") transport hops=" + std::to_string(remaining_hops));
 #if defined(INTERFACES_SET)
-						transmit(const_cast<Interface&>(outbound_interface), new_raw);
+						transmit(const_cast<Interface&>(outbound_interface), new_raw, far_ends(packet.hops(), remaining_hops));
 #else
-						transmit(outbound_interface, new_raw);
+						transmit(outbound_interface, new_raw, far_ends(packet.hops(), remaining_hops));
 #endif
 						// Update timestamp on the selected path entry
 						{
@@ -2254,6 +2272,7 @@ static uint32_t ingress_dropped = 0;
 									packet.receiving_interface(), outbound_interface, OS::time()
 								);
 								Bytes th = packet.getTruncatedHash();
+								reverse_entry._origin_hops = packet.hops();
 								remember_reverse(th, reverse_entry);
 								// Whitelist the truncated hash so the return proof
 								// from the backbone isn't blocked by the firewall.
@@ -2261,7 +2280,7 @@ static uint32_t ingress_dropped = 0;
 							}
 
 							DEBUG(" Forwarding local packet (" + std::to_string(remaining_hops) + " hops, " + std::to_string(new_raw.size()) + " bytes) to " + outbound_interface.toString() + " for " + packet.destination_hash().toHex());
-							transmit(outbound_interface, new_raw);
+							transmit(outbound_interface, new_raw, far_ends(packet.hops(), remaining_hops));
 							// Update timestamp on selected path entry
 							{
 								auto iter = _destination_table.find(packet.destination_hash());
@@ -2336,11 +2355,12 @@ static uint32_t ingress_dropped = 0;
 									ReverseEntry reverse_entry(
 										packet.receiving_interface(), outbound_interface2, OS::time()
 									);
+									reverse_entry._origin_hops = packet.hops();
 									remember_reverse(packet.getTruncatedHash(), reverse_entry);
 								}
 
 								DEBUG(" Forwarding backbone packet (" + std::to_string(remaining_hops2) + " hops) to local device for " + packet.destination_hash().toHex() + " via " + outbound_interface2.toString());
-								transmit(outbound_interface2, new_raw);
+								transmit(outbound_interface2, new_raw, far_ends(packet.hops(), remaining_hops2));
 								// Update timestamp on selected path entry
 								{
 									auto iter = _destination_table.find(packet.destination_hash());
@@ -2436,7 +2456,7 @@ static uint32_t ingress_dropped = 0;
 						new_raw << packet.hops();
 						//new_raw += packet.raw[2:]
 						new_raw << packet.raw().mid(2);
-						transmit(outbound_interface, new_raw);
+						transmit(outbound_interface, new_raw, far_ends(link_entry._hops, link_entry._remaining_hops));
 						link_entry._timestamp = OS::time();
 					}
 					else {
@@ -2948,7 +2968,7 @@ static uint32_t ingress_dropped = 0;
 									new_raw << packet.raw().mid(2);
 									DEBUG("LRPROOF-XPORT: new_raw size=" + std::to_string(new_raw.size()) + " hops=" + std::to_string(packet.hops()) + " flags=0x" + new_raw.left(1).toHex() + " dest=" + new_raw.mid(2, 10).toHex().substr(0,16));
 									link_entry._validated = true;
-									transmit(link_entry._receiving_interface, new_raw);
+									transmit(link_entry._receiving_interface, new_raw, far_ends(link_entry._hops, link_entry._remaining_hops));
 									DEBUG("LRPROOF-XPORT: transmit() returned OK");
 								}
 								else {
@@ -3025,7 +3045,7 @@ static uint32_t ingress_dropped = 0;
 						new_raw << packet.raw().left(1);
 						new_raw << packet.hops();
 						new_raw << packet.raw().mid(2);
-						transmit(reverse_entry._receiving_interface, new_raw);
+						transmit(reverse_entry._receiving_interface, new_raw, far_ends(packet.hops(), reverse_entry._origin_hops));
 					}
 					else {
 						DEBUG("Proof received on wrong interface, not transporting it.");
@@ -3760,7 +3780,7 @@ will announce it.
 :param on_interface: If specified, the path request will only be sent on this interface. In normal use, Reticulum handles this automatically, and this parameter should not be used.
 */
 ///*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface /*= {Type::NONE}*/, const Bytes& tag /*= {}*/, bool recursive /*= false*/) {
-/*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag /*= {}*/, bool recursive /*= false*/, const Bytes& ext /*= {}*/) {
+/*static*/ void Transport::request_path(const Bytes& destination_hash, const Interface& on_interface, const Bytes& tag /*= {}*/, bool recursive /*= false*/, const Bytes& ext /*= {}*/, bool far /*= false*/) {
 	Bytes request_tag;
 	if (!tag) {
 		request_tag = Identity::get_random_hash();
@@ -3773,7 +3793,7 @@ will announce it.
 	// no tag yet) waits for its stamp, and comes back through here with it.
 	// With the queue full it goes now, without one.
 	if (!tag && !ext && _stamp_path_requests
-	    && queue_path_request_stamp(destination_hash, request_tag, on_interface, false, recursive)) {
+	    && queue_path_request_stamp(destination_hash, request_tag, on_interface, false, recursive, far)) {
 		flatmap_upsert(_path_requests, destination_hash, OS::time());
 		return;
 	}
@@ -3816,7 +3836,9 @@ will announce it.
 		}
 	}
 
+	_outbound_far = far;
 	packet.send();
+	_outbound_far = false;
 	flatmap_upsert(_path_requests, destination_hash, OS::time());
 }
 
@@ -4052,8 +4074,13 @@ will announce it.
 			// backbone, it goes on as it came.
 			const bool ours_to_stamp = _stamp_path_requests && !attached_interface.is_backbone()
 				&& NetStamp::pr_is_unstamped(ext ? ext.data() : nullptr);
-			if (!ours_to_stamp || !queue_path_request_stamp(destination_hash, tag, attached_interface, true, recursive)) {
-				forward_path_request(destination_hash, attached_interface, tag, recursive, ext);
+			// RETICULUM_BEHAVIOUR.md §11: a request another transport node
+			// passed on names it, and whoever asked is beyond it: far. One
+			// straight from an end device (a client on Bluetooth or LAN, a
+			// LoRa device that is no transport) names none, and is near.
+			const bool far = requestor_transport_id.size() > 0;
+			if (!ours_to_stamp || !queue_path_request_stamp(destination_hash, tag, attached_interface, true, recursive, far)) {
+				forward_path_request(destination_hash, attached_interface, tag, recursive, ext, far);
 			}
 
 			remember_asker(destination_hash, attached_interface);
@@ -4067,7 +4094,7 @@ will announce it.
 // Passes a path request on to every interface but, on the backbone, the one it
 // came from, under this node's transport id and with the tag, and the stamp
 // extension if any, that it had.
-/*static*/ void Transport::forward_path_request(const Bytes& destination_hash, const Interface& attached_interface, const Bytes& tag, bool recursive, const Bytes& ext) {
+/*static*/ void Transport::forward_path_request(const Bytes& destination_hash, const Interface& attached_interface, const Bytes& tag, bool recursive, const Bytes& ext, bool far /*= false*/) {
 #if defined(INTERFACES_SET)
 	for (const Interface& interface : _interfaces) {
 #elif defined(INTERFACES_LIST)
@@ -4079,7 +4106,7 @@ will announce it.
 			TRACE("Transport::path_request: not requesting path back to sender on backbone " + interface.toString());
 		} else {
 			TRACE("Transport::path_request: requesting path on interface " + interface.toString());
-			request_path(destination_hash, interface, tag, recursive, ext);
+			request_path(destination_hash, interface, tag, recursive, ext, far);
 		}
 	}
 }
@@ -4087,7 +4114,7 @@ will announce it.
 // RETICULUM_BEHAVIOUR.md §8: puts a path request in the queue for a stamp.
 // False when it has to go without one: the queue is full, or the tag is not
 // one a stamp can be made over.
-/*static*/ bool Transport::queue_path_request_stamp(const Bytes& destination_hash, const Bytes& tag, const Interface& interface, bool forward, bool recursive) {
+/*static*/ bool Transport::queue_path_request_stamp(const Bytes& destination_hash, const Bytes& tag, const Interface& interface, bool forward, bool recursive, bool far /*= false*/) {
 	if (destination_hash.size() != NetStamp::HASH_LENGTH || tag.size() != NetStamp::HASH_LENGTH) { return false; }
 	for (uint8_t i = 0; i < _path_request_stamp_job_count; i++) {
 		const PathRequestStampJob& job = _path_request_stamp_jobs[i];
@@ -4108,6 +4135,7 @@ will announce it.
 	job.interface = interface;
 	job.forward = forward;
 	job.recursive = recursive;
+	job.far = far;
 	job.queued = OS::time();
 	return true;
 }
@@ -4184,10 +4212,10 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 			const PathRequestStampJob ready = job;
 			const Bytes ready_ext(ext, sizeof(ext));
 			if (ready.forward) {
-				forward_path_request(ready.destination_hash, ready.interface, ready.tag, ready.recursive, ready_ext);
+				forward_path_request(ready.destination_hash, ready.interface, ready.tag, ready.recursive, ready_ext, ready.far);
 			}
 			else {
-				request_path(ready.destination_hash, ready.interface, ready.tag, ready.recursive, ready_ext);
+				request_path(ready.destination_hash, ready.interface, ready.tag, ready.recursive, ready_ext, ready.far);
 			}
 			done = true;
 		}
@@ -4397,8 +4425,9 @@ static double cap_busy_for(const Interface& interface, size_t bytes) {
 		interface.announce_allowed_at(now + cap_busy_for(interface, next->_raw.size()));
 		const Bytes raw = next->_raw;
 		DEBUG("Announce cap: sending " + next->_destination.toHex().substr(0,8) + " on " + interface.toString() + " (" + std::to_string(waiting.size() - 1) + " left)");
+		const bool far = next->_hops > 1;   // an announce for a destination more than one hop away
 		waiting.erase(next);
-		transmit(interface, raw);
+		transmit(interface, raw, far);
 	}
 }
 
@@ -4497,6 +4526,30 @@ TRACEF("Transport::start: buffer size %d bytes", Persistence::_buffer.size());
 						DEBUGF("Transport::start: trimming loaded path table from %d to %d entries", _destination_table.size(), _path_table_maxsize);
 						cull_path_table();
 					}
+
+#ifdef FIREWALL_MODE
+					// The firewall's whitelist of local devices is kept in memory
+					// only (RETICULUM_BEHAVIOUR.md §12). A route restored here
+					// that was learned on LoRa or the local TCP server came from
+					// a local device's announce, which put its destination on
+					// that list before the restart; it goes back on now. Without
+					// it the backbone could not reach those devices until each
+					// announced again, up to hours later.
+					{
+						unsigned seeded = 0;
+						for (const auto& [destination_hash, deque] : _destination_table) {
+							for (const auto& entry : deque) {
+								Interface iface = find_interface_from_hash(entry.receiving_interface);
+								if (iface && is_trusted_local_interface(iface)) {
+									wl1_push(destination_hash);
+									++seeded;
+									break;
+								}
+							}
+						}
+						NOTICEF("WL#1 from the restored path table: %u local destinations", seeded);
+					}
+#endif
 
 					// Memory diagnostic after path table load
 					size_t total_entries = 0;

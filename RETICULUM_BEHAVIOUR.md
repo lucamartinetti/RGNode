@@ -669,3 +669,84 @@ heard or used, what went, and the announces the distance limit did not
 take (`[PATH-FAR]` keeps a running count, every 256th); every 30 minutes it
 lists every route as `destination:hops:minutes`, with `W` for a route
 learnt on the WAN side.
+
+## 11. Airtime for traffic passing through
+
+*Code: `far_ends()` and the `transmit()` calls in `Transport.cpp`,
+`TransitCap.h`, and `LoRaInterface::send_outgoing()` in `RNode_Firmware.ino`;
+the setting in `FirewallMode.h` and the setup page. Tests:
+`tests/host/test_transit_far.cpp`, `tests/native/test_transit_cap.cpp`.*
+
+In the 869.4–869.65 MHz sub-band a LoRa node may transmit 10% of the time,
+counted over an hour. A node in a busy network passes on traffic between
+other nodes, and that can take it past the limit: one node, a gateway with a
+backbone, spent up to 34% of an hour transmitting when its LoRa traffic grew
+about fivefold, nearly all of it passed on for others. On another, 96% of the
+frames it sent were path requests it passed on.
+
+**The limit.** A frame the node passes on between two ends that are both more
+than one hop away is sent only while the node's airtime over the last hour is
+below the limit for traffic passing through: 10% unless set otherwise in the
+setup page, where 0 turns it off. The node's own frames, and frames to or from
+its LoRa neighbours and its Bluetooth, LAN or backbone clients, are never held
+back by it, so they may take the node a little past 10%; a lower limit keeps
+room for them. A frame held back is not kept for later; it
+is dropped, as if lost on the air, and the retries and proofs of whoever sent
+it take over. The airtime limits that stop all sending (the 15-second and the
+1-hour one) are separate, and stay off unless set; relayed announces have their
+own cap, 2% of the airtime (§7).
+
+**How far each end is.**
+- A packet passed on by its route: its sender as many hops away as it has come,
+  its destination as many as the route says.
+- A link's request, traffic and proof: the two ends' hops in the link table.
+- A proof sent back the way a packet came: the proof's sender as far as it has
+  come, and the packet's sender as far as that packet had come, which the
+  reverse table keeps for this.
+- An announce passed on, a path response, and an announce the announce cap
+  had queued: the announced destination. Whoever asked for a path response is
+  not known there, so it is far when its destination is more than one hop
+  away.
+- A path request passed on: every transport node sends a request on as its
+  own, so each arrives from one hop away. One that another transport node
+  passed on names it, and whoever asked is beyond it: far. One straight from
+  an end device (a client on Bluetooth or LAN, a LoRa device that is not a
+  transport) names none: near. A neighbouring transport's own requests are
+  far too: they cannot be told from those it passes on.
+
+A client on Bluetooth or LAN, and a node on the backbone, is one hop away:
+their packets arrive having come one hop.
+
+**In the log and telemetry.** A `[TRANSIT]` line when the limit starts holding
+frames back and when it stops, with how many it held, and a `[LoRa] TX HELD`
+line for each (verbose). Telemetry has `rgnode_lora_transit_held_total` and the
+state bit `rgnode_lora_transit_limited` (TELEMETRY.md); the last hour's airtime
+it is measured against is `rgnode_lora_airtime_ratio`.
+
+## 12. The firewall's whitelist after a restart
+
+*Code: `Transport::read_path_table()` in `Transport.cpp`. Tests:
+`tests/host/test_whitelist_restart.cpp` and `tests/qemu_whitelist` (the
+same, on an emulated ESP32-S3 with its files on LittleFS, across a power
+cycle).*
+
+The firewall lets a packet from the backbone through only when one of its
+addresses is on one of two lists: the local devices, whose announces the node
+heard on LoRa or its local TCP server, and the addresses those devices'
+packets named ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)). Both are kept
+in memory, so a restart empties them; the node puts back only the addresses
+its own settings name (its updaters and telemetry requesters). From then on
+the backbone could not reach a LoRa device until it announced again: on one
+gateway, a radio that announces every two hours was out of reach for nearly
+two hours after the gateway restarted. A probe the node used to send at
+start, a path request for its own transport identity, did not bring devices
+back: nodes answer a path request with the announce asked for, and do not
+announce themselves for it. It is no longer sent.
+
+Now the routes the node restores at start (§10: the 12 least stale) put back
+the destinations they were learned for on LoRa or the local TCP server, as
+their announces did before the restart, so those devices are reached at once.
+A destination whose route was not among those saved still waits for its next
+announce. In the log: `WL#1 from the restored path table: N local
+destinations`.
+
