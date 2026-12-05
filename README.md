@@ -48,7 +48,8 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
 - **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rgnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
-- **Firmware updates over LXMF (optional, V4; not yet run on a board)** — a signed update sent to the node in small pieces, also over LoRa, started on trial and given up for the old firmware unless it is confirmed ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md))
+- **Firmware updates over LXMF (optional, V4)** — a signed update sent to the node in small pieces, also over LoRa, started on trial and given up for the old firmware unless it is confirmed ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md))
+- **Airtime limit for traffic passing through** — frames passed on between two nodes more than one hop away wait while the node's LoRa airtime over the last hour is at the limit (10% unless set); its own frames, and those of its neighbours and clients, never do ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §11)
 
 ## Hardware
 
@@ -247,6 +248,8 @@ After two brownout restarts in a row the node also pauses, 5 minutes at first, u
 | **Spreading Factor** | SF6 – SF12 (typically `SF7` for backbone, `SF10` for long range) |
 | **Coding Rate** | 4/5 – 4/8 |
 | **TX Power** | 2 – 28 dBm |
+| **15s limit / 1hr limit (%)** | 0 – 25: transmitting pauses while the LoRa airtime over the last 15 seconds or hour is at this. 0 = off |
+| **Traffic passing through, 1hr limit (%)** | 0 – 25, default 10: frames passed on between two nodes more than one hop away wait while the airtime over the last hour is at this; the node's own frames, and those to or from its neighbours and clients, do not. 0 = off. See [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §11 |
 
 #### 📍 Device Advertisement
 Optional: announce this node and its parameters on the Reticulum network so external maps such as [rmap.world](https://rmap.world) can automatically place a pin for it. **Disabled by default** — only enable if you want this node to be publicly listed.
@@ -281,7 +284,7 @@ Optional: let a collector ask this node how it is doing (battery, uptime, airtim
 | **Telemetry Address** | Shown, not set: this node's LXMF address, to give to the collector. Available after the first normal boot |
 
 #### 📦 Firmware updates (LXMF) (V4)
-Optional: let an updater send this node a new firmware over the Reticulum network itself, also to a node that has LoRa and nothing else. The node takes only firmware signed by a release key listed here, runs it on trial, and goes back to the firmware before by itself unless the updater confirms it. **Disabled by default; not yet run on a board.** [FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) describes it, with the tools that make an update and send it.
+Optional: let an updater send this node a new firmware over the Reticulum network itself, also to a node that has LoRa and nothing else. The node takes only firmware signed by a release key listed here, runs it on trial, and goes back to the firmware before by itself unless the updater confirms it. **Disabled by default.** [FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md) describes it, with the tools that make an update and send it.
 
 | Field | Description |
 |-------|-------------|
@@ -376,7 +379,7 @@ The ESP32-S3 has limited RAM compared to a desktop Reticulum node. Several custo
 
 | Table | Default (Desktop) | RGNode | Rationale |
 |-------|-------------------|-----------|-----------|
-| Path table (`_destination_table`) | Unbounded | **24 entries**; **256** with the Reticulum heap in PSRAM (V4) | Prevents unbounded growth; the least recently heard or used path is evicted first |
+| Path table (`_destination_table`) | Unbounded | **24 entries**; **512** with the Reticulum heap in PSRAM (V4) | Prevents unbounded growth. When full, the destination longest unheard and unused, weighted by the square of its hops, goes first; announces from more than 4 hops away on LoRa are not taken unless asked for ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10) |
 | Hash list (`_hashlist`) | 1,000,000 | **100** | Packet dedup list; small is fine for low-throughput LoRa |
 | Path request tags (`_max_pr_tags`) | 32,000 | **32** | Pending path requests rarely exceed a few dozen |
 | Known destinations | 100 | **24** | Identity cache; rarely need more on a transport node |
