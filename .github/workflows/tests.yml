@@ -41,6 +41,8 @@ jobs:
         run: '"$RUNNER_TEMP/test_metrics" --emit | python tests/native/lxmf_vectors.py check'
       - name: Reticulum accepts the node's network stamps
         run: ASAN_OPTIONS=detect_leaks=0 tests/host/.build/test_net_stamp --emit | python tests/native/net_stamp_vectors.py check
+      - name: Reticulum takes the node's tunnel synthesis
+        run: ASAN_OPTIONS=detect_leaks=0 tests/host/.build/test_tunnel_synthesis --emit | python tests/native/tunnel_vectors.py check
       - name: Reticulum accepts the node's tokens, keys, encryption and signatures
         run: ASAN_OPTIONS=detect_leaks=0 tests/host/.build/test_crypto_vectors --emit | python tests/native/crypto_vectors.py check
       - name: Collector and portal checks

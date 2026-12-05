@@ -6,6 +6,19 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Tunnel synthesis ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §14):
+  when the node connects to a backbone over TCP it first sends one signed
+  packet saying which transport node it is, that it runs RGNode and which
+  version, and the stamp costs it asks, as Reticulum 1.6.1 nodes do. The
+  backbone showed an RGNode as "Unknown implementation, unknown version".
+  The node also reads and checks the one the far end sends, and logs it
+  as a `[TUNNEL]` line. As a TCP server it does not send its own back (it
+  would reach every client). RGNode keeps no tunnels.
+
 ## 2.0.2 (2026-12-05)
 
 ### Added

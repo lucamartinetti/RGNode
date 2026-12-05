@@ -750,3 +750,74 @@ A destination whose route was not among those saved still waits for its next
 announce. In the log: `WL#1 from the restored path table: N local
 destinations`.
 
+## 14. Tunnel synthesis: saying who is at the other end of a connection
+
+*Code: `Transport::synthesize_tunnel()` and
+`Transport::tunnel_synthesize_handler()` in `Transport.cpp`; `TcpInterface.h`
+asks for it when it connects. Tests: `tests/host/test_tunnel_synthesis.cpp`,
+with vectors from Reticulum itself (`tests/native/tunnel_vectors.py`).*
+
+When a Reticulum node connects to another over TCP, the side that connected
+sends one packet first that says which transport node it is, signed with that
+node's identity. From Reticulum 1.6.1 it also says which implementation and
+version the node runs, whether it is a transport node, and the stamp costs it
+asks. The other side checks it and, from 1.6.1, sends its own back. Nodes
+show what they learnt next to the connection (in `rnstatus`: the remote
+transport id, "Rem.Vers." and "Rem.Csts."); without it they show "Unknown
+implementation, unknown version". Reticulum also uses it to find paths again
+quickly when a connection comes back (a *tunnel*); RGNode does not keep
+tunnels, and nothing in it depends on them.
+
+**The packet** goes to the plain destination `rnstransport.tunnel.synthesize`
+as a broadcast data packet, header type 1, on the one interface concerned.
+Its data:
+
+| Bytes | Part |
+|---|---|
+| 64 | the transport identity's public key |
+| 32 | the interface's hash (any 32 bytes that name the interface on this node) |
+| 16 | random bytes |
+| 64 | the signature |
+| the rest | the *extension*: a MessagePack map |
+
+The signature is the transport identity's, over the public key, the interface
+hash, the random bytes and the extension, in that order. A packet with less
+than the first four parts (176 bytes) or more than a packet's data can hold
+(464 bytes) is not valid.
+
+**The extension** has five entries, keyed by small numbers (the same as in
+an interface discovery announce, §5):
+
+| Key | Value |
+|---|---|
+| `0xFD` | the implementation's name, a string: `RGNode` |
+| `0xFC` | its version, a string: the release, such as `2.0.2` |
+| `0x01` | whether the node is a transport node, a boolean |
+| `0xFB` | the cost an announce's stamp must meet (§8), a float |
+| `0xFA` | the cost a path request's stamp must meet (§8), a float |
+
+A node on Reticulum 1.6.1 rejects an extension that misses any of the five,
+or has a value of the wrong kind (the costs must be floats, not whole
+numbers), or a version that does not start with a number, or a name with
+characters it would strip. An extension is optional in the format: a node
+from before 1.6.1 sends none.
+
+**When RGNode sends it.** On its TCP interface in client mode (the
+connection to a backbone), once each time the connection is made, on the
+next pass of the main loop. RGNode as a TCP server does not answer with
+its own: a TCP server interface sends to all its clients at once, and a
+client that gets a second synthesis counts it as a protocol violation. Its
+clients then show RGNode as unknown; the backbone it connects to does not.
+
+**When RGNode gets one,** on any interface, it checks the length and the
+signature, then reads the extension if there is one (it needs all five
+entries, of the right kinds, as above). A good one is logged once per
+connection: `[TUNNEL] <interface> is <transport id> (<implementation>
+<version>, transport on|off, costs <announce>/<path request>)`, and
+remembered on the interface. On the backbone side the firewall lets a
+synthesis through to the node (it is never passed on) until one has been
+taken on that connection; a TCP client connection forgets the far end's
+when it is made again. A bad one is counted and logged (one in 16)
+and otherwise ignored: Reticulum drops the connection on a bad signature,
+RGNode leaves that to the far end, whose packet it was.
+
