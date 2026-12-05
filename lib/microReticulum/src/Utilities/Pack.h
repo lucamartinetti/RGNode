@@ -1,6 +1,7 @@
 #pragma once
 
-// The little MessagePack a link speaks (Link.cpp): its RTT, and a request
+// The little MessagePack a link speaks (Link.cpp), and a tunnel synthesis
+// extension (a map; Transport.cpp): a link's RTT, and a request
 // ([time, path hash, data]) or a response ([request id, data]), written the
 // way Reticulum's umsgpack writes them (floats as float64, bytes as bin) and
 // read whatever way a peer wrote them. Every read checks what is left; a
