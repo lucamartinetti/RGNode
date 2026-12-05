@@ -24,6 +24,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- After a restart the backbone could not reach a LoRa device until it
+  announced again, up to hours later: the firewall's whitelist of local
+  devices is kept in memory only, and the probe sent at start did not make
+  devices announce. The routes restored at start now put the devices they
+  were learned for back on it ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md)
+  §12).
+
+### Removed
+
+- The path request for its own transport identity that the node sent on LoRa
+  at start, meant to make local devices announce: Reticulum nodes do not
+  announce for it, so it only added a request to the air at every start.
 - Telemetry showed 2.0.1 as version "2.1". It carried two numbers (value
   42, `MAJ_VERS` and `MIN_VERS`), which the collector printed as
   major.minor, while releases are named with three. It now carries all

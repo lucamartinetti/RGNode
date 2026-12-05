@@ -103,6 +103,8 @@ jobs:
         run: tests/qemu_power/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
       - name: Settings and files across the platform change (tests/qemu_upgrade)
         run: tests/qemu_upgrade/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
+      - name: The firewall's whitelist across a restart (tests/qemu_whitelist)
+        run: tests/qemu_whitelist/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
       - name: The whole V4 firmware starts (tests/qemu_firmware)
         run: tests/qemu_firmware/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
       - name: The cryptography against Reticulum's vectors, on the board's libraries

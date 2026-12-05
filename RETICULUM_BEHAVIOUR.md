@@ -722,3 +722,31 @@ frames back and when it stops, with how many it held, and a `[LoRa] TX HELD`
 line for each (verbose). Telemetry has `rgnode_lora_transit_held_total` and the
 state bit `rgnode_lora_transit_limited` (TELEMETRY.md); the last hour's airtime
 it is measured against is `rgnode_lora_airtime_ratio`.
+
+## 12. The firewall's whitelist after a restart
+
+*Code: `Transport::read_path_table()` in `Transport.cpp`. Tests:
+`tests/host/test_whitelist_restart.cpp` and `tests/qemu_whitelist` (the
+same, on an emulated ESP32-S3 with its files on LittleFS, across a power
+cycle).*
+
+The firewall lets a packet from the backbone through only when one of its
+addresses is on one of two lists: the local devices, whose announces the node
+heard on LoRa or its local TCP server, and the addresses those devices'
+packets named ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)). Both are kept
+in memory, so a restart empties them; the node puts back only the addresses
+its own settings name (its updaters and telemetry requesters). From then on
+the backbone could not reach a LoRa device until it announced again: on one
+gateway, a radio that announces every two hours was out of reach for nearly
+two hours after the gateway restarted. A probe the node used to send at
+start, a path request for its own transport identity, did not bring devices
+back: nodes answer a path request with the announce asked for, and do not
+announce themselves for it. It is no longer sent.
+
+Now the routes the node restores at start (§10: the 12 least stale) put back
+the destinations they were learned for on LoRa or the local TCP server, as
+their announces did before the restart, so those devices are reached at once.
+A destination whose route was not among those saved still waits for its next
+announce. In the log: `WL#1 from the restored path table: N local
+destinations`.
+

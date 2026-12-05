@@ -1439,25 +1439,6 @@ void setup() {
         Serial.write("[R8] no octal PSRAM: not an R8, or its PSRAM did not start; V4 pins\r\n");
       }
 #endif
-
-      // ── Startup LAN probe ──────────────────────────────────────────────
-      // Send a path request for our own transport identity on LoRa to trigger
-      // local devices to announce themselves. This seeds the path table and
-      // Whitelist 1 so the firewall knows about local devices immediately,
-      // rather than waiting for them to transmit on their own schedule.
-      {
-        RNS::Identity transport_id = RNS::Transport::identity();
-        if (transport_id) {
-          HEAD("Sending startup path request on LAN interfaces to discover local devices...", RNS::LOG_NOTICE);
-          // Send on the LoRa interface only (not backbone)
-          RNS::Interface lora_iface = RNS::Transport::find_interface_from_hash(
-              RNS::Identity::full_hash({"Interface[LoRaInterface]"}));
-          if (lora_iface) {
-            RNS::Transport::request_path(transport_id.hash(), lora_iface);
-            HEAD("Startup LAN probe sent on LoRaInterface", RNS::LOG_NOTICE);
-          }
-        }
-      }
 #endif
 
       // CBA load/create local destination for admin node

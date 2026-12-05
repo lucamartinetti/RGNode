@@ -4527,6 +4527,30 @@ TRACEF("Transport::start: buffer size %d bytes", Persistence::_buffer.size());
 						cull_path_table();
 					}
 
+#ifdef FIREWALL_MODE
+					// The firewall's whitelist of local devices is kept in memory
+					// only (RETICULUM_BEHAVIOUR.md §12). A route restored here
+					// that was learned on LoRa or the local TCP server came from
+					// a local device's announce, which put its destination on
+					// that list before the restart; it goes back on now. Without
+					// it the backbone could not reach those devices until each
+					// announced again, up to hours later.
+					{
+						unsigned seeded = 0;
+						for (const auto& [destination_hash, deque] : _destination_table) {
+							for (const auto& entry : deque) {
+								Interface iface = find_interface_from_hash(entry.receiving_interface);
+								if (iface && is_trusted_local_interface(iface)) {
+									wl1_push(destination_hash);
+									++seeded;
+									break;
+								}
+							}
+						}
+						NOTICEF("WL#1 from the restored path table: %u local destinations", seeded);
+					}
+#endif
+
 					// Memory diagnostic after path table load
 					size_t total_entries = 0;
 					for (const auto& [hash, deque] : _destination_table) {
