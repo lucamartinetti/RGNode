@@ -5,9 +5,10 @@
 // (Transport::sending_far()) is not sent on LoRa while the node's own airtime
 // over the last hour is at the limit or above. The node's own frames, and
 // those to or from its LoRa neighbours and its Bluetooth, LAN or backbone
-// clients, are never held back by it: in the 869.4–869.65 MHz sub-band a
-// node may transmit 10% of the time, and the limit, 9% unless set, leaves the
-// rest of that for them.
+// clients, are never held back by it. In the 869.4–869.65 MHz sub-band a
+// node may transmit 10% of the time, and the limit is that, 10%, unless set:
+// those frames may take a node a little past it; a lower limit keeps room
+// for them.
 //
 // Arduino-free; tests/native/test_transit_cap.cpp.
 
@@ -19,10 +20,10 @@ namespace transit_cap {
 
 // The setting, as stored: one byte, the limit in tenths of a percent, as the
 // airtime limits beside it. 0xFF, a byte never written, is the default.
-static const uint8_t DEFAULT_TENTHS = 90;   // 9.0%
+static const uint8_t DEFAULT_TENTHS = 100;  // 10.0%
 static const uint8_t MAX_TENTHS = 250;      // 25.0%, as the other limits
 
-// The limit as a share of the time (0.09 for 9%); 0 is off.
+// The limit as a share of the time (0.10 for 10%); 0 is off.
 inline float limit_from_byte(uint8_t stored) {
     if (stored == 0xFF) stored = DEFAULT_TENTHS;
     if (stored > MAX_TENTHS) stored = MAX_TENTHS;

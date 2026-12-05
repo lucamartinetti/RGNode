@@ -6,18 +6,18 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.2 (not yet released)
 
 ### Added
 
 - A limit on the airtime spent passing traffic on
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §11): a frame passed on
   between two ends that are both more than one hop away is not sent on LoRa
-  while the node's airtime over the last hour is at the limit, 9% unless set
-  in the setup page (0 = off). The node's own frames, and those to or from its
-  LoRa neighbours and its Bluetooth, LAN or backbone clients, never wait for
-  it, so a node in the 869.4–869.65 MHz sub-band stays within its 10% while
-  others' traffic grows. Path requests other transport nodes passed on count
+  while the node's airtime over the last hour is at the limit, 10% unless set
+  in the setup page (0 = off): what a node may transmit in the 869.4–869.65
+  MHz sub-band. The node's own frames, and those to or from its LoRa
+  neighbours and its Bluetooth, LAN or backbone clients, never wait for it;
+  they may take it a little past, and a lower limit keeps room for them. Path requests other transport nodes passed on count
   as far: on a busy network they are most of what a node passes on.
   Telemetry: `rgnode_lora_transit_held_total` and
   `rgnode_lora_transit_limited`.

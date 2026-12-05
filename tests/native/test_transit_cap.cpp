@@ -15,7 +15,7 @@ int main() {
     using namespace transit_cap;
 
     // The setting.
-    check(near(limit_from_byte(0xFF), 0.09f), "a byte never written is the default, 9%");
+    check(near(limit_from_byte(0xFF), 0.10f), "a byte never written is the default, 10%");
     check(near(limit_from_byte(0), 0.0f), "0 is off");
     check(near(limit_from_byte(90), 0.09f), "90 is 9.0%");
     check(near(limit_from_byte(5), 0.005f), "5 is 0.5%");

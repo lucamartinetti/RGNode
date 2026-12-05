@@ -767,8 +767,8 @@ static void config_send_html() {
     html += F("<p class='note'>Frames passed on between two nodes more than one hop away are not sent "
               "while the node's LoRa airtime over the last hour is at this or above. Its own frames, and those "
               "to or from its LoRa neighbours and its Bluetooth, LAN and backbone clients, still are. "
-              "0 = off. The default, 9, leaves 1 of the 10% a node may transmit in the 869.4&ndash;869.65 MHz "
-              "sub-band for those.</p>");
+              "0 = off. The default is 10, what a node may transmit in the 869.4&ndash;869.65 MHz sub-band; "
+              "those other frames may take it a little past, and a lower limit keeps room for them.</p>");
 
     // ── IFAC (Interface Access Code) Section ──
     html += F(

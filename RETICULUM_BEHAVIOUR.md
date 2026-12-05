@@ -686,10 +686,11 @@ frames it sent were path requests it passed on.
 
 **The limit.** A frame the node passes on between two ends that are both more
 than one hop away is sent only while the node's airtime over the last hour is
-below the limit for traffic passing through: 9% unless set otherwise in the
+below the limit for traffic passing through: 10% unless set otherwise in the
 setup page, where 0 turns it off. The node's own frames, and frames to or from
 its LoRa neighbours and its Bluetooth, LAN or backbone clients, are never held
-back by it: the 1% left is theirs. A frame held back is not kept for later; it
+back by it, so they may take the node a little past 10%; a lower limit keeps
+room for them. A frame held back is not kept for later; it
 is dropped, as if lost on the air, and the retries and proofs of whoever sent
 it take over. The airtime limits that stop all sending (the 15-second and the
 1-hour one) are separate, and stay off unless set; relayed announces have their

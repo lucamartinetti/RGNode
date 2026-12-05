@@ -126,7 +126,7 @@
 #define ADDR_CONF_UPD_KEY       0x2A3 // Release keys: 2 Ed25519 public keys of 32 bytes (all 0x00 or all 0xFF = none)
 // The airtime limit for traffic passing through (TransitCap.h,
 // RETICULUM_BEHAVIOUR.md §11), stored as the airtime limits above: percent * 10;
-// 0 = off, 0xFF (never written) = the default, 9.0%.
+// 0 = off, 0xFF (never written) = the default, 10.0%.
 #define ADDR_CONF_TRANSIT_AL    0x2E3
 // Extra backbone slots 1-3 (slot 0 remains in the legacy BTCP/BHOST/BHPORT
 // fields for backward compatibility with existing devices).
