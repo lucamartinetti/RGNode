@@ -219,6 +219,7 @@ def read_values(data):
     return values
 
 PATH_REQUEST_EVERY = 15         # seconds between requests for a node's announce
+ANNOUNCE_AGAIN_EVERY = 60       # seconds between the updater's own announces to a node that does not answer
 ANSWER_WAIT = 15                # seconds to wait for an answer before asking again
 ASK_AGAIN_AFTER = (30, 60, 120, 300, 600, 1800)   # then every 1800
 BACKBONE_GAP = 0.05             # seconds between messages where airtime is no matter
@@ -338,6 +339,7 @@ class Updater:
         self.tickets = {}      # node address -> the ticket in its latest status
         self.sent = 0          # messages sent, of any kind
         self.path_asked = {}   # node address -> when its path was last asked for
+        self.announced_at = 0  # when this updater last announced itself
         self.gap = BACKBONE_GAP
         self.answer_wait = ANSWER_WAIT
         self.ask_again_after = ASK_AGAIN_AFTER
@@ -345,6 +347,7 @@ class Updater:
 
     def announce(self):
         """The nodes learn the updater's key, and the path to it, from its announce."""
+        self.announced_at = time.time()
         self.router.announce(self.address)
 
     def _delivered(self, message):
@@ -399,9 +402,17 @@ class Updater:
             progress("pieces were lost on the way; slower now, one message every %.2f s" % self.gap)
 
     def refresh_path(self, address):
-        if time.time() - self.path_asked.get(address, 0) >= PATH_REQUEST_EVERY:
-            self.path_asked[address] = time.time()
+        """After an answer that did not come: asks for the node's path again, and announces
+        this updater again. A node that restarted may not have the way back to the updater
+        any more, and it does not come back while the updater says nothing: a node on trial
+        after an update, or with new settings, then answered nobody until the next command
+        was run (seen on two boards, 2026-12-05)."""
+        now = time.time()
+        if now - self.path_asked.get(address, 0) >= PATH_REQUEST_EVERY:
+            self.path_asked[address] = now
             self.RNS.Transport.request_path(address)
+        if now - getattr(self, "announced_at", 0) >= ANNOUNCE_AGAIN_EVERY:
+            self.announce()
 
     def message(self, node, data, timestamp=None):
         """An update message as the packet's content: the updater's address, its signature, the list."""

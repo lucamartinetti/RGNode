@@ -23,7 +23,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   own (on or off, the updaters, the release keys): those are changed on the
   page only. `tools/rgnode_update.py` has `settings`, `set`,
   `confirm-settings`, `cancel-settings` and `reboot`. V4 and V4 R8, where
-  firmware updates are on. Not yet run on a board.
+  firmware updates are on. Run on a Heltec V4.2 over LoRa: read, a change
+  confirmed, one left to run out, a restart.
+
+### Fixed
+
+- `tools/rgnode_update.py`: a node that had just restarted (on trial after
+  an update, or with new settings) could go unanswered for as long as the
+  command ran: 13 and 23 minutes on two boards, until another command was
+  run. The node needs the way back to the updater, which the updater's
+  announce brings, and the updater announced once, as it started. It now
+  announces again when a node does not answer, no more than once a minute.
 
 ## 2.0.2 (2026-12-05)
 

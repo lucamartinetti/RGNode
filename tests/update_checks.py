@@ -292,6 +292,39 @@ def transfer_checks(delta):
           "%d pieces sent for %d" % (node.pieces_seen, pieces))
     check("and the updater slows down for each block it had to send again", updater.slowed == 3, "%d times" % updater.slowed)
 
+    # A node that does not answer: its path is asked for again, and the updater announces
+    # itself again, each no more often than its own interval.
+    silent = update.Updater.__new__(update.Updater)
+    silent.path_asked = {}
+    asked, announced = [], []
+
+    class Transport:
+        @staticmethod
+        def request_path(address):
+            asked.append(address)
+
+    class Reticulum:
+        pass
+    Reticulum.Transport = Transport
+    silent.RNS = Reticulum
+
+    class Router:
+        @staticmethod
+        def announce(address):
+            announced.append(address)
+    silent.router = Router
+    silent.address = b"u" * 16
+    silent.announce()
+    for _ in range(3):
+        update.Updater.refresh_path(silent, b"n" * 16)
+    check("a node that does not answer has its path asked for again, once in a while", len(asked) == 1, "%d times" % len(asked))
+    check("and the updater does not announce again at once", len(announced) == 1, "%d announces" % len(announced))
+    silent.announced_at -= update.ANNOUNCE_AGAIN_EVERY
+    silent.path_asked[b"n" * 16] -= update.PATH_REQUEST_EVERY
+    update.Updater.refresh_path(silent, b"n" * 16)
+    check("after a minute of silence it does, so that a node that restarted hears it", len(announced) == 2 and len(asked) == 2,
+          "%d announces, %d path requests" % (len(announced), len(asked)))
+
     plain = update.Updater.__new__(update.Updater)
     plain.gap = update.BACKBONE_GAP
     said = []

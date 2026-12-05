@@ -21,7 +21,7 @@ on:
 | The updater that sends a bundle to a node | `tools/rgnode_update.py` | against the node's code on a host |
 | The board: flash, boot slots, the bootloader's way back, saved values | `FwEsp32Board.h` | on an emulated ESP32-S3 with the real bootloader; on a Heltec V4.2, all but the way back |
 | Settings, the setup page, start and main loop | `FirmwareUpdate.h`, `FirewallMode.h`, `FirewallConfig.h` | on a Heltec V4.2 |
-| The node's settings read and changed by the updater, and a restart ("Settings and a restart") | `NodeSettings.h`, `NodeSettingsBoard.h` | on a host, and against Python LXMF; not yet on a board |
+| The node's settings read and changed by the updater, and a restart ("Settings and a restart") | `NodeSettings.h`, `NodeSettingsBoard.h` | on a host, and against Python LXMF; on a Heltec V4.2 over LoRa (below) |
 
 "Tests" at the end says what each of these runs, and "On a board for the
 first time" what only a board can show. Why it is made as it is, what other
@@ -582,6 +582,28 @@ sent again restarts nothing. The updater sends it once and does not send it
 again with a new ticket when the answer is lost, because the node that
 restarted has a new ticket and would restart a second time.
 
+### On a board
+
+Run on a Heltec V4.2 with LoRa only, through a gateway node, on 2026-12-05
+(the build itself sent to it as an update, 105 KB in 97 minutes):
+
+- all 51 settings read, in 5 seconds;
+- a change confirmed: stored, the restart, on trial and the confirmation
+  in 30 seconds, and the new value read back;
+- a change nobody confirmed, on a 5 minute trial: the node put the old
+  value back by itself and restarted, and its status said so;
+- a restart on command;
+- the first value set again and confirmed.
+
+**After a restart the node's first answer to the updater can take
+minutes**, there and after an update: 20 seconds once, 3½ to 4 minutes
+four times, and 23 minutes without the updater announcing again. Later
+answers come in a second or two. The node needs the way back to the
+updater, which it gets from the updater's announce, and over LoRa that
+announce comes through the gateway's limit on announces. So a trial is
+better not set shorter than about ten minutes over LoRa. What exactly the
+node waits for has not been read off a board's log yet.
+
 ## Taking the messages
 
 *Code: `FirmwareUpdateResponder.h`; `LxmfEndpoint.h` for the node's LXMF
@@ -673,6 +695,14 @@ restarts a node six times in five minutes; `announce_rate_target` and
 - The updater asks for the node's path again whenever a message goes
   unanswered. A path request is answered with an announce that the rate does
   not apply to.
+- The updater also announces itself again when a node does not answer, no
+  more than once a minute. A node needs the way back to the updater to
+  answer it, and after a restart it may not have it: seen on two Heltec
+  V4.2s, a gateway and a LoRa-only node, each on trial after an update and
+  answering nobody for 13 and 23 minutes, until the next command was run
+  and announced. With the updater announcing again, the first answer after
+  a restart came in 3½ to 4 minutes over LoRa. Why the node's own request
+  for the updater's path is not answered sooner is not established yet.
 - More than five restarts within the hour, through a Python transport node
   the node is linked to by TCP, can leave it unreachable until its announces
   are an hour apart again. Do not start an image a sixth time in a row; find
