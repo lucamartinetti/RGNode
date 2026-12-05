@@ -6,6 +6,18 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Interface discovery announces say who made the node: implementation
+  `RGNode` and its version, with the stamp costs it asks of announces and
+  path requests (fields 0xFD, 0xFC, 0xFB and 0xFA, as Reticulum 1.6.1 sends
+  them; [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5). Other nodes
+  showed an RGNode as "unknown implementation". Reticulum 1.6.1 connects by
+  itself only to implementations it knows, so it still does not auto-connect
+  to an RGNode unless told to (`autoconnect_unverified_implementations`).
+
 ## 2.0.2 (2026-12-05)
 
 ### Added
