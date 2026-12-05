@@ -6,7 +6,8 @@
 //  signed manifest, the payload in pieces, and commands (FIRMWARE_UPDATE.md;
 //  the formats are FwBundle.h's). This file establishes that a message is the
 //  updater's, hands it to the receiver (FwReceiver.h), and sends back the
-//  node's status when one is due.
+//  node's status when one is due. The same updater's messages about the
+//  node's settings, and its command to restart, go to NodeSettings.h.
 //
 //  Nobody else gets an answer, and the node sends nothing for an update that
 //  it was not asked for. A message waits in a short queue for its signature
@@ -36,6 +37,7 @@
 #include "LxmfEndpoint.h"
 #include "FwBundle.h"
 #include "FwReceiver.h"
+#include "NodeSettings.h"
 
 namespace fw_update {
 
@@ -82,6 +84,8 @@ enum class Step : uint8_t {
 
 struct State {
     FwUpdate::Receiver receiver;
+    NodeSettings::Manager* settings = nullptr;   // none: the node answers no message about settings
+    NodeSettings::Store*   settings_store = nullptr;
     Updater  updaters[UPDATERS];
     uint8_t  updater_count = 0;
     Waiting  queue[QUEUE];
@@ -96,6 +100,9 @@ struct State {
     bool     prove = false;
     bool     reply_status = false;
     bool     reply_info = false;
+    bool     reply_settings = false;
+    uint8_t  settings_values[FwBundle::CUSTOM_DATA_MAX - 1];   // the values asked for
+    size_t   settings_length = 0;
     double   timestamp = 0;              // the updater's clock, in the message
     RNS::Bytes reply;
 
@@ -125,6 +132,8 @@ static void done() {
     state->prove = false;
     state->reply_status = false;
     state->reply_info = false;
+    state->reply_settings = false;
+    state->settings_length = 0;
     state->current = Waiting();
     state->reply.clear();
 }
@@ -167,6 +176,43 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
     slot.updater = (uint8_t)found;
     slot.received_at = RNS::Utilities::OS::time();
     state->queue_count++;
+    return true;
+}
+
+// ─── Settings and a restart ─────────────────────────────────────────────────
+// A message about the node's settings, or the command to restart, from an
+// updater whose signature was checked. Returns whether a status is to be
+// sent in answer; a request is answered with the values.
+static bool on_settings(const FwBundle::SettingsCommand& command) {
+    NodeSettings::Manager& settings = *state->settings;
+    if (command.kind == FwBundle::SETTINGS_REQUEST) {
+        settings.forget_reason();
+        state->settings_length = NodeSettings::read_values(*state->settings_store, command.bytes, command.length,
+                                                           state->settings_values, sizeof(state->settings_values));
+        state->reply_settings = true;
+        return false;
+    }
+    // The rest are commands: each counts with the node's ticket only.
+    settings.forget_reason();
+    if (!state->receiver.take_command_ticket(command.ticket)) { return true; }
+    // An old ticket's refusal is over with a command that was taken; what
+    // the receiver says of an update stays.
+    if (state->receiver.reason() == FwBundle::Reason::OldTicket) { state->receiver.note(FwBundle::Reason::None); }
+    switch (command.kind) {
+        case FwBundle::SETTINGS_SET:
+            // Not with an image on trial or about to be: the restart would
+            // be that trial's end.
+            if (!state->receiver.at_rest()) { settings.refuse(FwBundle::Reason::Busy); }
+            else { settings.set(command.bytes, command.length, command.trial_minutes); }
+            break;
+        case FwBundle::SETTINGS_CONFIRM: settings.confirm(command.change_id); break;
+        case FwBundle::SETTINGS_CANCEL:  settings.cancel(command.change_id); break;
+        case FwBundle::REBOOT:
+            if (!state->receiver.at_rest()) { settings.refuse(FwBundle::Reason::Busy); }
+            else { settings.reboot(); }
+            break;
+        default: break;
+    }
     return true;
 }
 
@@ -217,21 +263,34 @@ static void verify() {
 
     bool answer = false;
     const uint8_t kind = FwBundle::kind_of(data, length);
-    if (kind == FwBundle::OFFER) {
+    // With a change of settings on trial, or a restart ahead, the node takes
+    // no update and starts none: the status says it is busy.
+    const bool settings_busy = state->settings != nullptr && state->settings->busy();
+    if (state->settings != nullptr && FwBundle::is_settings(data[0])) {
+        FwBundle::SettingsCommand command;
+        if (!FwBundle::read_settings_command(data, length, command)) { drop("not a settings command"); done(); return; }
+        answer = on_settings(command);
+        state->prove = true;
+    }
+    else if (kind == FwBundle::OFFER) {
         FwBundle::Offer offer;
         if (!FwBundle::read_offer(data, length, offer)) { drop("an offer that is not well formed"); done(); return; }
-        answer = state->receiver.on_offer(offer);
+        if (settings_busy) { state->settings->refuse(FwBundle::Reason::Busy); answer = true; }
+        else { answer = state->receiver.on_offer(offer); }
         state->prove = true;
     }
     else if (kind == FwBundle::DATA) {
         FwBundle::Data piece;
         if (!FwBundle::read_data(data, length, piece)) { drop("a data piece that is not well formed"); done(); return; }
-        answer = state->receiver.on_data(piece);
+        if (settings_busy) { state->settings->refuse(FwBundle::Reason::Busy); answer = piece.report; }
+        else { answer = state->receiver.on_data(piece); }
     }
     else {
         FwBundle::Command command;
         if (!FwBundle::read_command(data, length, command)) { drop("not a command"); done(); return; }
-        answer = state->receiver.on_command(command);
+        if (state->settings != nullptr) { state->settings->forget_reason(); }
+        if (settings_busy && command.kind == FwBundle::ACTIVATE) { state->settings->refuse(FwBundle::Reason::Busy); answer = true; }
+        else { answer = state->receiver.on_command(command); }
         state->prove = true;
         if (command.kind == FwBundle::INFO_REQUEST) { state->reply_info = true; }
     }
@@ -239,7 +298,7 @@ static void verify() {
 
     // Which commands count is the tickets' business (FwReceiver.h); the
     // message's time plays no part. What answers cost is held down here.
-    if (state->reply_status || state->reply_info) {
+    if (state->reply_status || state->reply_info || state->reply_settings) {
         const double now = RNS::Utilities::OS::time();
         updater.replies_left += (now - updater.replies_counted_at) * REPLIES_PER_SECOND;
         if (updater.replies_left > REPLY_BURST) { updater.replies_left = REPLY_BURST; }
@@ -247,18 +306,20 @@ static void verify() {
         if (updater.replies_left < 1) {
             state->reply_status = false;
             state->reply_info = false;
+            state->reply_settings = false;
             state->held_back++;
         } else {
             updater.replies_left -= 1;
         }
     }
-    state->step = state->prove ? Step::Prove : (state->reply_status || state->reply_info) ? Step::Reply : Step::Idle;
+    const bool reply_due = state->reply_status || state->reply_info || state->reply_settings;
+    state->step = state->prove ? Step::Prove : reply_due ? Step::Reply : Step::Idle;
     if (state->step == Step::Idle) { done(); }
 }
 
 static void prove() {
     state->current.packet.prove();
-    if (state->reply_status || state->reply_info) { state->step = Step::Reply; }
+    if (state->reply_status || state->reply_info || state->reply_settings) { state->step = Step::Reply; }
     else { done(); }
 }
 
@@ -280,15 +341,18 @@ static void reply() {
     }
     state->waiting = false;
 
-    uint8_t data[FwBundle::INFO_MAX];
+    uint8_t data[FwBundle::CUSTOM_DATA_MAX];
     size_t length;
-    if (state->reply_info) {
+    if (state->reply_settings) {
+        length = FwBundle::write_settings(data, sizeof(data), state->settings_values, state->settings_length);
+    } else if (state->reply_info) {
         FwBundle::Info info;
         state->receiver.info(info);
         length = FwBundle::write_info(info, data);
     } else {
         FwBundle::Status status;
         state->receiver.status(status);
+        if (state->settings != nullptr) { state->settings->overlay(status); }
         FwBundle::write_status(status, data);
         length = FwBundle::STATUS_LENGTH;
     }
@@ -316,7 +380,10 @@ static void send() {
 // is no identity yet, or when no updater or no release key is listed: with
 // nobody to take an update from, nothing is started. On a node whose image
 // is on trial it starts whatever is listed, because the trial has to end.
-inline bool begin(const Settings& settings, FwUpdate::Platform& platform) {
+// Given the node's settings (NodeSettings.h), the updaters may also read and
+// change them, and restart the node.
+inline bool begin(const Settings& settings, FwUpdate::Platform& platform,
+                  NodeSettings::Manager* node_settings = nullptr, NodeSettings::Store* node_settings_store = nullptr) {
     if (started()) { return true; }
     if (!RNS::Transport::identity()) { return false; }
 
@@ -336,6 +403,10 @@ inline bool begin(const Settings& settings, FwUpdate::Platform& platform) {
     if (!lxmf_endpoint::begin(settings.name, settings.announce_interval_s)) { return false; }
 
     state = new State();
+    if (node_settings != nullptr && node_settings_store != nullptr) {
+        state->settings = node_settings;
+        state->settings_store = node_settings_store;
+    }
     for (uint8_t i = 0; i < settings.updater_count && i < UPDATERS; i++) {
         if (memcmp(settings.updaters[i], UNSET, LxmfLite::HASH_LENGTH) == 0) { continue; }
         state->updaters[state->updater_count].peer.address = RNS::Bytes(settings.updaters[i], LxmfLite::HASH_LENGTH);

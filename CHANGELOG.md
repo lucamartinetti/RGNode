@@ -6,6 +6,25 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 2.0.3 (not yet released)
+
+### Added
+
+- Settings and a restart from the updater
+  ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Settings and a restart"): an
+  address listed as an updater may read the node's settings, change them,
+  and restart the node, with messages of the same kind as an update's, each
+  command with the node's ticket. A change runs on trial: the node keeps the
+  old values, restarts with the new ones, and puts the old ones back by
+  itself unless the updater confirms the change (after 60 minutes unless
+  the change says otherwise, at any restart during the trial, or on a
+  cancel). So a change that cuts a node off undoes itself. Every setting of
+  the setup page can be read and changed this way but the firmware updates'
+  own (on or off, the updaters, the release keys): those are changed on the
+  page only. `tools/rgnode_update.py` has `settings`, `set`,
+  `confirm-settings`, `cancel-settings` and `reboot`. V4 and V4 R8, where
+  firmware updates are on. Not yet run on a board.
+
 ## 2.0.2 (2026-12-05)
 
 ### Added
