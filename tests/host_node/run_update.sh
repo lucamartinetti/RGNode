@@ -16,7 +16,7 @@ nodes=$(mktemp -d)
 trap 'rm -rf "$nodes"' EXIT
 
 # A trial may be a minute long, not five, so that one can run out here.
-"$here/build.sh" "$nodes/quick" -DFWUPDATE_TRIAL_MINUTES_MIN=1
+"$here/build.sh" "$nodes/quick" -DFWUPDATE_TRIAL_MINUTES_MIN=1 -DNODE_SETTINGS_TRIAL_MINUTES_MIN=1
 
 python=python3
 for argument in "$@"; do

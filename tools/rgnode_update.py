@@ -9,6 +9,14 @@
     rgnode_update.py confirm BUNDLE NODE         confirm an image that is on trial
     rgnode_update.py cancel BUNDLE NODE          drop the update; on trial: go back to the old image now
 
+    rgnode_update.py settings NODE [NAME ...]    the node's settings, all or the ones named
+    rgnode_update.py set NODE NAME=VALUE ...     change settings: the node restarts with them on trial, and
+                                                 they are confirmed once it answers; if it does not, the
+                                                 node puts the old ones back by itself
+    rgnode_update.py confirm-settings NODE       keep the settings that are on trial
+    rgnode_update.py cancel-settings NODE        on trial: go back to the old settings now
+    rgnode_update.py reboot NODE                 restart the node
+
 NODE is the node's LXMF address (its telemetry address, on its setup page).
 BUNDLE is a file made by rgnode_bundle.py. A node takes updates only from the
 LXMF addresses listed in its setup page ("Firmware updates"), so the first
@@ -31,6 +39,8 @@ FIRMWARE_UPDATE.md in the RGNode repository describes all of it.
 """
 
 import argparse
+import getpass
+import hashlib
 import math
 import os
 import struct
@@ -46,15 +56,18 @@ FIELD_CUSTOM_TYPE = 0xFB
 FIELD_CUSTOM_DATA = 0xFC
 CUSTOM_TYPE = b"rgfw"
 OFFER, DATA, STATUS_REQUEST, ACTIVATE, CONFIRM, CANCEL, INFO_REQUEST = 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07
-STATUS, INFO = 0x10, 0x11
+SETTINGS_REQUEST, SETTINGS_SET, SETTINGS_CONFIRM, SETTINGS_CANCEL, REBOOT = 0x08, 0x09, 0x0A, 0x0B, 0x0C
+STATUS, INFO, SETTINGS = 0x10, 0x11, 0x12
 REPORT = 0x80
+CUSTOM_DATA_MAX = 275
 PIECE_SIZE = rgnode_bundle.PIECE_SIZE
 BLOCK_SIZE = rgnode_bundle.BLOCK_SIZE
 PIECES_PER_BLOCK = BLOCK_SIZE // PIECE_SIZE
 NO_BLOCK = 0xFFFF
 
-IDLE, OFFERED, CHECKING, RECEIVING, BUILDING, READY, RESTARTING, TRIAL, FAILED = range(9)
-STATES = ["idle", "offered", "checking", "receiving", "building", "ready", "restarting", "on trial", "failed"]
+IDLE, OFFERED, CHECKING, RECEIVING, BUILDING, READY, RESTARTING, TRIAL, FAILED, SETTINGS_RESTARTING, SETTINGS_TRIAL = range(11)
+STATES = ["idle", "offered", "checking", "receiving", "building", "ready", "restarting", "on trial", "failed",
+          "new settings stored, restarting", "new settings on trial"]
 REASONS = [
     "", "not a manifest", "signed by a key the node was not given", "bad signature", "a format the node does not know",
     "for another board", "sequence number not higher than the node's", "not the base image the node runs",
@@ -62,9 +75,148 @@ REASONS = [
     "battery low", "not ready to be started", "not the update the node has", "the flash did not take a write",
     "busy: restarting or on trial", "out of memory", "the self-test failed",
     "an old ticket: the command was not taken",
+    "a setting the node does not have, or a value it does not take",
 ]
 OLD_TICKET = 18
-FLAG_FELL_BACK, FLAG_SELF_TEST, FLAG_CHARGING = 0x01, 0x02, 0x04
+BAD_SETTING = 19
+FLAG_FELL_BACK, FLAG_SELF_TEST, FLAG_CHARGING, FLAG_SETTINGS_REVERTED = 0x01, 0x02, 0x04, 0x08
+
+# ─── The settings, as NodeSettings.h in the firmware has them ───────────────
+# Number, name, type, lowest, highest (a text's: its longest), and how the
+# value is written here: "" as it is, "percent" for tenths of a percent.
+# tests/native/settings_table.py compares this with the firmware's.
+NOT_HERE = 0xFF
+
+
+def _backbone(slot):
+    base = 0x10 + 3 * slot
+    return [(base, "backbone%d" % slot, "flag", 0, 1, ""),
+            (base + 1, "backbone%d_host" % slot, "text", 0, 63, ""),
+            (base + 2, "backbone%d_port" % slot, "number16", 1, 65535, "")]
+
+
+SETTINGS_TABLE = [
+    (0x01, "name", "text", 0, 32, ""),
+    (0x02, "wifi", "flag", 0, 1, ""),
+    (0x03, "wifi_ssid", "text", 0, 32, ""),
+    (0x04, "wifi_password", "secret", 0, 32, ""),
+    (0x05, "ethernet", "flag", 0, 1, ""),
+    (0x06, "bluetooth", "flag", 0, 1, ""),
+] + _backbone(0) + _backbone(1) + _backbone(2) + _backbone(3) + [
+    (0x20, "tcp_server", "flag", 0, 1, ""),
+    (0x21, "tcp_server_port", "number16", 1, 65535, ""),
+    (0x22, "mdns", "flag", 0, 1, ""),
+    (0x23, "mdns_hostname", "text", 0, 32, ""),
+    (0x24, "probe", "flag", 0, 1, ""),
+    (0x30, "lora_frequency_hz", "number32", 137000000, 1020000000, ""),
+    (0x31, "lora_bandwidth_hz", "number32", 7800, 500000, ""),
+    (0x32, "lora_spreading_factor", "number8", 5, 12, ""),
+    (0x33, "lora_coding_rate", "number8", 5, 8, ""),
+    (0x34, "lora_tx_power_dbm", "number8", 2, 30, ""),
+    (0x35, "airtime_limit_15s_percent", "number8", 0, 250, "percent"),
+    (0x36, "airtime_limit_1h_percent", "number8", 0, 250, "percent"),
+    (0x37, "transit_limit_1h_percent", "number8", 0, 250, "percent"),
+    (0x40, "ifac", "flag", 0, 1, ""),
+    (0x41, "ifac_name", "text", 0, 32, ""),
+    (0x42, "ifac_passphrase", "secret", 0, 32, ""),
+    (0x50, "advert", "flag", 0, 1, ""),
+    (0x51, "advert_latitude", "degrees", 0, 90000000, ""),
+    (0x52, "advert_longitude", "degrees", 0, 180000000, ""),
+    (0x53, "advert_jitter", "flag", 0, 1, ""),
+    (0x54, "advert_ifac", "flag", 0, 1, ""),
+    (0x60, "telemetry", "flag", 0, 1, ""),
+    (0x61, "telemetry_announce_hours", "number8", 0, 24, ""),
+    (0x62, "telemetry_requester0", "address", 0, 0, ""),
+    (0x63, "telemetry_requester1", "address", 0, 0, ""),
+    (0x64, "telemetry_requester2", "address", 0, 0, ""),
+    (0x65, "telemetry_requester3", "address", 0, 0, ""),
+    (0x70, "display_blank_minutes", "number8", 0, 255, ""),
+    (0x71, "display_rotation", "number8", 0, 3, ""),
+    (0x78, "battery_guard", "flag", 0, 1, ""),
+    (0x79, "battery_guard_sleep_mv", "number16", 2500, 4500, ""),
+    (0x7A, "battery_guard_wake_mv", "number16", 2500, 4500, ""),
+    (0x7B, "battery_guard_check_minutes", "number16", 1, 999, ""),
+]
+SETTING_BY_NAME = {row[1]: row for row in SETTINGS_TABLE}
+SETTING_BY_NUMBER = {row[0]: row for row in SETTINGS_TABLE}
+NUMBER_WIDTH = {"number8": 1, "number16": 2, "number32": 4}
+FLAG_WORDS = {"on": 1, "yes": 1, "true": 1, "1": 1, "off": 0, "no": 0, "false": 0, "0": 0}
+
+
+def setting_named(name):
+    if name not in SETTING_BY_NAME:
+        raise UpdateError("no setting is called %r; `settings NODE` lists them" % name)
+    return SETTING_BY_NAME[name]
+
+
+def encode_setting(name, text):
+    """A setting's value as the node takes it, from how it is written on the command line."""
+    number, _, kind, low, high, unit = setting_named(name)
+    try:
+        if kind == "flag":
+            if text.strip().lower() not in FLAG_WORDS:
+                raise ValueError("on or off")
+            value = bytes([FLAG_WORDS[text.strip().lower()]])
+        elif kind in NUMBER_WIDTH:
+            n = int(round(float(text) * 10)) if unit == "percent" else int(text, 0)
+            if not low <= n <= high:
+                raise ValueError("from %s to %s" % ((low / 10, high / 10) if unit == "percent" else (low, high)))
+            value = n.to_bytes(NUMBER_WIDTH[kind], "big")
+        elif kind in ("text", "secret"):
+            value = text.encode("utf-8")
+            if len(value) > high or any(c < 0x20 or c == 0x7F for c in value):
+                raise ValueError("up to %d bytes, no control characters" % high)
+        elif kind == "address":
+            value = b"" if text.strip().lower() in ("", "none") else read_address(text)
+        elif kind == "degrees":
+            n = int(round(float(text) * 1e6))
+            if not -high <= n <= high:
+                raise ValueError("within %g degrees" % (high / 1e6))
+            value = n.to_bytes(4, "big", signed=True)
+        else:
+            raise ValueError("a %s" % kind)
+    except ValueError as error:
+        raise UpdateError("%s does not take %r (%s)" % (name, text, error))
+    return bytes([number, len(value)]) + value
+
+
+def decode_setting(number, value):
+    """A setting's value as the node sent it, for people. None: the node has no such setting."""
+    if value is None:
+        return "not on this node"
+    _, _, kind, _, _, unit = SETTING_BY_NUMBER.get(number, (number, "", "", 0, 0, ""))
+    if kind == "flag":
+        return "on" if value == b"\x01" else "off"
+    if kind == "secret":
+        return "set (not shown)" if value == b"\x01" else "not set"
+    if kind in NUMBER_WIDTH:
+        n = int.from_bytes(value, "big")
+        return "%.1f" % (n / 10) if unit == "percent" else str(n)
+    if kind == "text":
+        return value.decode("utf-8", "replace")
+    if kind == "address":
+        return value.hex() if value else "none"
+    if kind == "degrees":
+        return "%.6f" % (int.from_bytes(value, "big", signed=True) / 1e6)
+    return value.hex()
+
+
+def read_values(data):
+    """The values in a node's answer: a list of (number, bytes, or None where the node has no such setting)."""
+    values, at = [], 0
+    while at < len(data):
+        if at + 2 > len(data):
+            raise UpdateError("an answer with values that is not whole")
+        number, length = data[at], data[at + 1]
+        at += 2
+        if length == NOT_HERE:
+            values.append((number, None))
+            continue
+        if at + length > len(data):
+            raise UpdateError("an answer with values that is not whole")
+        values.append((number, data[at:at + length]))
+        at += length
+    return values
 
 PATH_REQUEST_EVERY = 15         # seconds between requests for a node's announce
 ANSWER_WAIT = 15                # seconds to wait for an answer before asking again
@@ -94,21 +246,36 @@ class Status:
         text = "%s, sequence number %d" % (self.state_name, self.sequence)
         if any(self.update_id):
             text += ", update %s" % self.update_id.hex()
-        if self.state == OFFERED:
+        if self.state in (SETTINGS_RESTARTING, SETTINGS_TRIAL):
+            text = "%s, change %s" % (self.state_name, self.update_id.hex())
+            if self.state == SETTINGS_TRIAL:
+                text += ", %d minutes left before the old ones come back" % self.progress
+        elif self.state == OFFERED:
             text += ", %d bytes of the manifest" % self.progress
         elif self.state == RECEIVING:
             text += ", %d blocks stored" % self.progress
         elif self.state == BUILDING:
             text += ", %d KB of the image written" % (self.progress * 4)
-        if self.reason:
+        if self.reason == BAD_SETTING:
+            name = SETTING_BY_NUMBER[self.progress][1] if self.progress in SETTING_BY_NUMBER else "number 0x%02x" % self.progress
+            text += " (%s: %s)" % (self.reason_text, name)
+        elif self.reason:
             text += " (%s)" % self.reason_text
         if self.flags & FLAG_FELL_BACK:
             text += "; its last update fell back to the old image"
+        if self.flags & FLAG_SETTINGS_REVERTED:
+            text += "; its last change of settings was undone"
         if self.state == TRIAL:
             text += "; self-test %s" % ("passed" if self.flags & FLAG_SELF_TEST else "NOT passed")
         if self.flags & FLAG_CHARGING:
             text += "; charging"
         return text
+
+
+class Values:
+    """A node's answer to a request for settings."""
+    def __init__(self, data):
+        self.values = read_values(data[1:])
 
 
 class Info:
@@ -192,6 +359,11 @@ class Updater:
             answer = Status(data)
         elif data[:1] == bytes([INFO]) and len(data) >= 20 and len(data) == 20 + data[19]:
             answer = Info(data)
+        elif data[:1] == bytes([SETTINGS]):
+            try:
+                answer = Values(data)
+            except UpdateError:
+                return
         else:
             return
         with self.arrived:
@@ -430,8 +602,80 @@ class Updater:
     def cancel(self, address, bundle):
         return self.command(address, bytes([CANCEL]) + bundle.update_id, lambda s: s.update_id != bundle.update_id)
 
+    # ── Settings and a restart ──────────────────────────────────────────────
+
+    def settings(self, address, numbers, patience=None):
+        """The node's values of the settings with these numbers: {number: bytes, or None where
+        the node has no such setting}. A secret comes as b"\\x01" (set) or b"\\x00"."""
+        wanted, got = list(numbers), {}
+        while wanted:
+            answer = self.ask(address, bytes([SETTINGS_REQUEST]) + bytes(wanted), kind=Values, patience=patience)
+            came = [number for number, _ in answer.values if number in wanted]
+            if not came:
+                raise UpdateError("the node's answer holds none of the settings asked for")
+            for number, value in answer.values:
+                got[number] = value
+            wanted = [number for number in wanted if number not in came]
+        return got
+
+    def set_settings(self, address, values, trial_minutes=0):
+        """Has the node store new values and restart with them, on trial. `values` are
+        encode_setting()'s, joined. Returns the change's id and the node's status."""
+        if 1 + 2 + len(values) + 4 > CUSTOM_DATA_MAX:
+            raise UpdateError("these values are %d bytes, too many for one message: change fewer settings at once" % len(values))
+        change_id = hashlib.sha256(values).digest()[:4]
+        status = self.command(address, bytes([SETTINGS_SET]) + struct.pack(">H", trial_minutes) + values,
+                              lambda s: s.state in (SETTINGS_RESTARTING, SETTINGS_TRIAL) and s.update_id == change_id)
+        if status.state not in (SETTINGS_RESTARTING, SETTINGS_TRIAL) or status.update_id != change_id:
+            raise UpdateError("the node does not take the change: %s" % status)
+        return change_id, status
+
+    def await_settings_trial(self, address, change_id, patience=None, progress=None):
+        """Waits for the node to answer with the new settings. Returns its status: on trial."""
+        progress = progress or (lambda text: None)
+        deadline = time.time() + (self.patience if patience is None else patience)
+        while True:
+            status = self.status(address, patience=max(1, deadline - time.time()))
+            if status.state == SETTINGS_TRIAL and status.update_id == change_id:
+                return status
+            if status.state != SETTINGS_RESTARTING:
+                raise UpdateError("the node is not on trial with this change: %s" % status)
+            progress("the node is restarting")
+            time.sleep(max(2.0, self.gap))
+
+    def confirm_settings(self, address, change_id):
+        """Has the node keep the settings that are on trial."""
+        status = self.command(address, bytes([SETTINGS_CONFIRM]) + change_id, lambda s: s.state != SETTINGS_TRIAL)
+        if status.state == SETTINGS_TRIAL or status.flags & FLAG_SETTINGS_REVERTED:
+            raise UpdateError("the node does not keep the change: %s" % status)
+        return status
+
+    def cancel_settings(self, address, change_id):
+        """On trial: has the node go back to the old settings now."""
+        return self.command(address, bytes([SETTINGS_CANCEL]) + change_id, lambda s: s.state != SETTINGS_TRIAL)
+
+    def reboot(self, address):
+        """Has the node restart. Sent once with a fresh ticket: a node that restarted draws a
+        new ticket, so the command sent again would be answered as an old one, and sending it
+        with the new ticket would restart the node a second time."""
+        self.status(address)
+        status = self.ask(address, bytes([REBOOT]) + struct.pack(">I", self.tickets[address]))
+        if status.state == RESTARTING:
+            return "restarting"
+        if status.reason == OLD_TICKET:
+            return "the node answers with a new ticket: it has restarted"
+        raise UpdateError("the node does not restart: %s" % status)
+
 
 # ─── The command line ───────────────────────────────────────────────────────
+def _value_starts(values):
+    """Where each value starts in a list of them."""
+    at = 0
+    while at < len(values):
+        yield at
+        at += 2 + values[at + 1]
+
+
 def read_address(text):
     cleaned = "".join(c for c in text if c not in " :<>")
     try:
@@ -445,8 +689,9 @@ def read_address(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("address", "info", "status", "send", "activate", "confirm", "cancel"))
-    parser.add_argument("arguments", nargs="*", metavar="[BUNDLE] NODE")
+    parser.add_argument("command", choices=("address", "info", "status", "send", "activate", "confirm", "cancel",
+                                            "settings", "set", "confirm-settings", "cancel-settings", "reboot"))
+    parser.add_argument("arguments", nargs="*", metavar="[BUNDLE] NODE [NAME[=VALUE] ...]")
     parser.add_argument("--storage", default=os.path.expanduser("~/.rgnode-update"), help="where the updater keeps its identity")
     parser.add_argument("--rns-config", default=None, help="Reticulum's configuration directory (default: Reticulum's own default)")
     parser.add_argument("--gap", type=float, default=None, help="seconds between two messages (default %.2f, or what --airtime works out to)" % BACKBONE_GAP)
@@ -455,8 +700,9 @@ def main(argv=None):
     parser.add_argument("--sf", type=int, default=None, help="over LoRa: the spreading factor")
     parser.add_argument("--bw", type=float, default=None, metavar="KHZ", help="over LoRa: the bandwidth in kHz")
     parser.add_argument("--cr", type=int, default=5, help="over LoRa: the coding rate, 5 to 8 (default 5)")
-    parser.add_argument("--trial", type=int, default=0, metavar="MINUTES", help="activate: the trial's length (default: the node's, 6 hours)")
-    parser.add_argument("--no-confirm", action="store_true", help="activate: start the image and leave it on trial")
+    parser.add_argument("--trial", type=int, default=0, metavar="MINUTES",
+                        help="activate, set: the trial's length (default: the node's, 6 hours for an image, 1 hour for settings)")
+    parser.add_argument("--no-confirm", action="store_true", help="activate, set: start the trial and leave it unconfirmed")
     parser.add_argument("--patience", type=float, default=6 * 3600, metavar="SECONDS",
                         help="how long to keep asking a node that does not answer (default 6 hours)")
     args = parser.parse_args(argv)
@@ -475,10 +721,30 @@ def main(argv=None):
             log("a full message is %.0f ms on air; one every %.1f s keeps to %.1f %%" % (piece * 1000, gap, args.airtime))
 
         wants_bundle = args.command in ("send", "activate", "confirm", "cancel")
+        wants_names = args.command in ("settings", "set")
         expected = (2 if wants_bundle else 0 if args.command == "address" else 1)
-        if len(args.arguments) != expected:
-            raise UpdateError("%s takes %s" % (args.command, "BUNDLE NODE" if wants_bundle else "NODE" if expected else "nothing"))
+        if (len(args.arguments) < 1 or (args.command == "set" and len(args.arguments) < 2)) if wants_names else len(args.arguments) != expected:
+            raise UpdateError("%s takes %s" % (args.command, "NODE NAME=VALUE ..." if args.command == "set" else "NODE [NAME ...]" if wants_names
+                                               else "BUNDLE NODE" if wants_bundle else "NODE" if expected else "nothing"))
         bundle = rgnode_bundle.Bundle.from_bytes(open(args.arguments[0], "rb").read()) if wants_bundle else None
+
+        # What is to be read or changed, checked before anything is sent.
+        numbers, values = [], b""
+        if args.command == "settings":
+            numbers = [setting_named(name)[0] for name in args.arguments[1:]] or [row[0] for row in SETTINGS_TABLE]
+        elif args.command == "set":
+            for word in args.arguments[1:]:
+                name, equals, text = word.partition("=")
+                if not equals:
+                    # A secret given by name alone is asked for, so that it is in no command line.
+                    if setting_named(name)[2] != "secret":
+                        raise UpdateError("%r: a change is written NAME=VALUE" % word)
+                    text = getpass.getpass("%s: " % name)
+                elif text.startswith("@") and setting_named(name)[2] == "secret":
+                    text = open(text[1:], encoding="utf-8").read().rstrip("\r\n")
+                values += encode_setting(name, text)
+            if len(set(values[i] for i in _value_starts(values))) != len(args.arguments) - 1:
+                raise UpdateError("a setting is named twice")
 
         updater = Updater(args.storage, args.rns_config, log=log)
         updater.patience = args.patience
@@ -488,7 +754,7 @@ def main(argv=None):
         if args.command == "address":
             print(updater.address.hex())
             return 0
-        address = read_address(args.arguments[-1])
+        address = read_address(args.arguments[0] if wants_names else args.arguments[-1])
         time.sleep(1.0)        # the interfaces coming up
         updater.announce()
 
@@ -515,6 +781,28 @@ def main(argv=None):
             print(updater.confirm(address, bundle))
         elif args.command == "cancel":
             print(updater.cancel(address, bundle))
+        elif args.command == "settings":
+            got = updater.settings(address, numbers)
+            width = max(len(SETTING_BY_NUMBER[number][1]) for number in numbers)
+            for number in numbers:
+                print("%-*s  %s" % (width, SETTING_BY_NUMBER[number][1], decode_setting(number, got.get(number))))
+        elif args.command == "set":
+            change_id, status = updater.set_settings(address, values, args.trial)
+            log("%s" % status)
+            status = updater.await_settings_trial(address, change_id, progress=log)
+            log("%s" % status)
+            if args.no_confirm:
+                print(status)
+            else:
+                print(updater.confirm_settings(address, change_id))
+        elif args.command in ("confirm-settings", "cancel-settings"):
+            status = updater.status(address)
+            if status.state != SETTINGS_TRIAL:
+                raise UpdateError("the node has no change of settings on trial: %s" % status)
+            print(updater.confirm_settings(address, status.update_id) if args.command == "confirm-settings"
+                  else updater.cancel_settings(address, status.update_id))
+        elif args.command == "reboot":
+            print(updater.reboot(address))
     except (UpdateError, rgnode_bundle.BundleError, OSError) as error:
         print("rgnode_update.py: %s" % error, file=sys.stderr)
         return 1

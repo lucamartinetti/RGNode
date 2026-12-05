@@ -141,7 +141,30 @@ def message_checks():
     info = update.Info(bytes([0x11, 1, 1]) + struct.pack(">I", 1612464) + bytes(range(8)) + struct.pack(">I", 7) + bytes([9]) + b"heltec_v4")
     check("an info read from its bytes", (info.hash_known, info.slot, info.image_size, info.image_hash, info.sequence, info.board)
           == (True, 1, 1612464, bytes(range(8)), 7, "heltec_v4"))
-    check("every state and reason the firmware has is named", len(update.STATES) == 9 and len(update.REASONS) == 19)
+    check("every state and reason the firmware has is named", len(update.STATES) == 11 and len(update.REASONS) == 20)
+
+    # Settings (NodeSettings.h): values as the command line writes them, and as a node answers.
+    values = (update.encode_setting("bluetooth", "on") + update.encode_setting("transit_limit_1h_percent", "9.5")
+              + update.encode_setting("advert_latitude", "-45.5") + update.encode_setting("telemetry_requester0", "none")
+              + update.encode_setting("name", "terrace") + update.encode_setting("backbone1_port", "4242"))
+    check("settings' values as a node takes them",
+          values == bytes.fromhex("060101" "37015f" "5104fd49b9a0" "6200" "010774657272616365" "15021092"), values.hex())
+    read = {update.SETTING_BY_NUMBER[number][1]: update.decode_setting(number, value) for number, value in update.read_values(values)}
+    check("and read back", read == {"bluetooth": "on", "transit_limit_1h_percent": "9.5", "advert_latitude": "-45.500000",
+                                    "telemetry_requester0": "none", "name": "terrace", "backbone1_port": "4242"}, str(read))
+    answer = update.Values(bytes([0x12, 0x04, 1, 1, 0x05, 0xFF, 0x42, 1, 0]))
+    check("a node's answer: a secret as set or not, and a setting it does not have",
+          [(number, update.decode_setting(number, value)) for number, value in answer.values]
+          == [(0x04, "set (not shown)"), (0x05, "not on this node"), (0x42, "not set")])
+    for name, text in (("lora_spreading_factor", "13"), ("bluetooth", "maybe"), ("no_such_setting", "1"), ("mdns_hostname", "x" * 33),
+                       ("transit_limit_1h_percent", "26"), ("advert_longitude", "181"), ("telemetry_requester1", "0011"), ("name", "a\nb")):
+        check("%s does not take %r" % (name, text[:8]), refused(lambda: update.encode_setting(name, text)) is not None)
+    check("an answer that is cut short is not read", refused(lambda: update.read_values(bytes([0x01, 5, 0x61]))) is not None)
+    trial = update.Status(bytes([0x10, update.SETTINGS_TRIAL, 0, 0]) + struct.pack(">I4sHHI", 3, b"\xaa\xbb\xcc\xdd", 57, 0, 1))
+    check("a change of settings on trial, in words", "on trial" in str(trial) and "aabbccdd" in str(trial) and "57 minutes" in str(trial), str(trial))
+    refusal = update.Status(bytes([0x10, 0, update.BAD_SETTING, update.FLAG_SETTINGS_REVERTED]) + struct.pack(">I4sHHI", 3, bytes(4), 0x32, 0, 1))
+    check("a refused value names its setting; a change undone is said",
+          "lora_spreading_factor" in str(refusal) and "was undone" in str(refusal), str(refusal))
 
     address = bytes(range(16))
     for written in (address.hex(), "<%s>" % address.hex(), address.hex(":"), address.hex().upper()):

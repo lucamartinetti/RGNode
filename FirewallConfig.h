@@ -67,6 +67,7 @@ struct ResetReport {
 
 extern ResetReport reset_report;
 bool reset_report_available();
+void node_settings_operator_saved();   // FirmwareUpdate.h
 const char* reset_cause_label(uint8_t cause);
 const char* heap_stage_label(uint8_t stage);
 const char* reset_reason_label(uint8_t reason);
@@ -1169,6 +1170,9 @@ static void config_handle_save() {
 
     // Save firewall config to EEPROM
     firewall_save_config();
+    // What the operator saves here stands: a change of settings an updater
+    // has on trial is not undone over it (NodeSettings.h).
+    node_settings_operator_saved();
 
     // ── LoRa radio settings ──
     // Parse frequency as integer Hz from a MHz decimal string (e.g. "869.4625"
