@@ -32,6 +32,8 @@
 #include <Log.h>
 #include <math.h>
 #include <string.h>
+
+#include "DiscoveryPack.h"
 #include <stdint.h>
 
 #include "FirewallMode.h"
@@ -54,24 +56,8 @@ extern int      lora_cr;
 extern uint32_t rtc_node_hash_magic;
 extern char     rtc_node_hash_hex[33];
 
-// ─── Protocol constants (the wire format; every node reads these) ───────────
-#define ADV_FIELD_INTERFACE_TYPE  0x00
-#define ADV_FIELD_TRANSPORT       0x01
-#define ADV_FIELD_REACHABLE_ON    0x02
-#define ADV_FIELD_LATITUDE        0x03
-#define ADV_FIELD_LONGITUDE       0x04
-#define ADV_FIELD_HEIGHT          0x05
-#define ADV_FIELD_PORT            0x06
-#define ADV_FIELD_IFAC_NETNAME    0x07
-#define ADV_FIELD_IFAC_NETKEY     0x08
-#define ADV_FIELD_FREQUENCY       0x09
-#define ADV_FIELD_BANDWIDTH       0x0A
-#define ADV_FIELD_SPREADINGFACTOR 0x0B
-#define ADV_FIELD_CODINGRATE      0x0C
-#define ADV_FIELD_MODULATION      0x0D
-#define ADV_FIELD_CHANNEL         0x0E
-#define ADV_FIELD_TRANSPORT_ID    0xFE
-#define ADV_FIELD_NAME            0xFF
+// The wire format (field numbers) and the MessagePack encoder are in
+// DiscoveryPack.h, which also builds on a host.
 
 #define ADV_FLAG_SIGNED    0x01
 #define ADV_FLAG_ENCRYPTED 0x02
@@ -145,116 +131,6 @@ static void advertise_save_stamp() {
     RNS::verbose("[Advertise] Saved stamp to NVS");
 }
 #endif
-
-// ─── MessagePack encoder ────────────────────────────────────────────────────
-// Minimal encoder covering the types required by the discovery info dict:
-// fixmap/map16, fixstr/str8/str16, bin8/16, bool, float64, uint8/16/32, fixint.
-// Output is appended to a RNS::Bytes buffer.
-
-static inline void adv_mp_byte(RNS::Bytes& out, uint8_t b) { out.append(b); }
-
-static inline void adv_mp_bytes(RNS::Bytes& out, const uint8_t* p, size_t n) {
-    out.append(p, n);
-}
-
-static inline void adv_mp_be16(RNS::Bytes& out, uint16_t v) {
-    adv_mp_byte(out, (v >> 8) & 0xFF);
-    adv_mp_byte(out, v & 0xFF);
-}
-
-static inline void adv_mp_be32(RNS::Bytes& out, uint32_t v) {
-    adv_mp_byte(out, (v >> 24) & 0xFF);
-    adv_mp_byte(out, (v >> 16) & 0xFF);
-    adv_mp_byte(out, (v >> 8)  & 0xFF);
-    adv_mp_byte(out, v & 0xFF);
-}
-
-static inline void adv_mp_map_header(RNS::Bytes& out, uint32_t n) {
-    if (n <= 15) {
-        adv_mp_byte(out, 0x80 | (uint8_t)n);
-    } else if (n <= 0xFFFF) {
-        adv_mp_byte(out, 0xde);
-        adv_mp_be16(out, (uint16_t)n);
-    } else {
-        adv_mp_byte(out, 0xdf);
-        adv_mp_be32(out, n);
-    }
-}
-
-static inline void adv_mp_uint(RNS::Bytes& out, uint64_t v) {
-    if (v <= 0x7F) {
-        adv_mp_byte(out, (uint8_t)v);
-    } else if (v <= 0xFF) {
-        adv_mp_byte(out, 0xcc);
-        adv_mp_byte(out, (uint8_t)v);
-    } else if (v <= 0xFFFF) {
-        adv_mp_byte(out, 0xcd);
-        adv_mp_be16(out, (uint16_t)v);
-    } else if (v <= 0xFFFFFFFFULL) {
-        adv_mp_byte(out, 0xce);
-        adv_mp_be32(out, (uint32_t)v);
-    } else {
-        adv_mp_byte(out, 0xcf);
-        for (int i = 7; i >= 0; --i) adv_mp_byte(out, (uint8_t)(v >> (i * 8)));
-    }
-}
-
-static inline void adv_mp_bool(RNS::Bytes& out, bool v) {
-    adv_mp_byte(out, v ? 0xc3 : 0xc2);
-}
-
-static inline void adv_mp_str(RNS::Bytes& out, const char* s) {
-    size_t len = (s == nullptr) ? 0 : strlen(s);
-    if (len <= 31) {
-        adv_mp_byte(out, 0xa0 | (uint8_t)len);
-    } else if (len <= 0xFF) {
-        adv_mp_byte(out, 0xd9);
-        adv_mp_byte(out, (uint8_t)len);
-    } else if (len <= 0xFFFF) {
-        adv_mp_byte(out, 0xda);
-        adv_mp_be16(out, (uint16_t)len);
-    } else {
-        adv_mp_byte(out, 0xdb);
-        adv_mp_be32(out, (uint32_t)len);
-    }
-    if (len > 0) adv_mp_bytes(out, (const uint8_t*)s, len);
-}
-
-static inline void adv_mp_bin(RNS::Bytes& out, const uint8_t* p, size_t len) {
-    if (len <= 0xFF) {
-        adv_mp_byte(out, 0xc4);
-        adv_mp_byte(out, (uint8_t)len);
-    } else if (len <= 0xFFFF) {
-        adv_mp_byte(out, 0xc5);
-        adv_mp_be16(out, (uint16_t)len);
-    } else {
-        adv_mp_byte(out, 0xc6);
-        adv_mp_be32(out, (uint32_t)len);
-    }
-    if (len > 0) adv_mp_bytes(out, p, len);
-}
-
-// IEEE-754 binary64, big-endian (msgpack float64, prefix 0xcb).
-static inline void adv_mp_float64(RNS::Bytes& out, double v) {
-    static_assert(sizeof(double) == 8, "msgpack float64 requires IEEE-754 binary64");
-    uint8_t buf[8];
-    memcpy(buf, &v, 8);
-    // Detect host endianness — virtually always little-endian on ESP32.
-    const uint16_t endian_test = 1;
-    bool host_little = (*reinterpret_cast<const uint8_t*>(&endian_test)) == 1;
-    adv_mp_byte(out, 0xcb);
-    if (host_little) {
-        for (int i = 7; i >= 0; --i) adv_mp_byte(out, buf[i]);
-    } else {
-        adv_mp_bytes(out, buf, 8);
-    }
-}
-
-// Pack a small integer key (the field IDs are all <= 0xFF). Values <=127 fit
-// as a positive fixint; 0xFE and 0xFF need a uint8 prefix.
-static inline void adv_mp_key(RNS::Bytes& out, uint8_t key) {
-    adv_mp_uint(out, (uint64_t)key);
-}
 
 // ─── Privacy jitter (deterministic per-device) ───────────────────────────────
 // Compute a stable lat/lon offset of up to ADV_JITTER_RADIUS_METERS using the
@@ -370,8 +246,9 @@ static RNS::Bytes advertise_build_info() {
     // Required keys: INTERFACE_TYPE, TRANSPORT, TRANSPORT_ID, NAME,
     //                LATITUDE, LONGITUDE, HEIGHT,
     //                FREQUENCY, BANDWIDTH, SPREADINGFACTOR, CODINGRATE
+    //                TRANSPORT_IMPL, TRANSPORT_VERS, DST_COST, PR_COST
     // Optional keys: IFAC_NETNAME, IFAC_NETKEY (publish_ifac)
-    uint32_t map_entries = 11;
+    uint32_t map_entries = 15;
     if (include_ifac) map_entries += 2;
 
     adv_mp_map_header(packed, map_entries);
@@ -390,6 +267,10 @@ static RNS::Bytes advertise_build_info() {
         adv_mp_key(packed, ADV_FIELD_TRANSPORT_ID);
         adv_mp_bin(packed, tid_hash.data(), tid_hash.size());
     }
+
+    // Who made the node, and the stamp costs it asks (Reticulum 1.6.1).
+    adv_mp_implementation(packed, FW_RELEASE_TAG,
+                          RNS::Transport::announce_cost(), RNS::Transport::path_request_cost());
 
     // NAME (str) — discovery_name. Use the user-configured node name when set,
     // otherwise fall back to a prefix of the node hash hex so each node has a

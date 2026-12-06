@@ -27,6 +27,7 @@
 #include "Telemetry.h"
 #include "FwEsp32Board.h"
 #include "FirmwareUpdateResponder.h"
+#include "NodeSettingsBoard.h"
 
 // The board, as a bundle's manifest names it. An image is for one of these
 // and no other: the V4 R8 build is not the V4 build, though a V4 runs it.
@@ -62,6 +63,39 @@ static FwEsp32Board fwupdate_board(FWUPDATE_BOARD, fwupdate_battery_mv, fwupdate
 // could be set up. -1: not looked at yet.
 static int8_t fwupdate_trial_unattended = -1;
 
+// ─── The node's settings, for its updaters (NodeSettings.h) ─────────────────
+static NodeSettingsStore    node_settings_store;
+static NodeSettingsPlatform node_settings_platform;
+static NodeSettings::Manager node_settings;
+static bool node_settings_begun = false;
+
+// Call early in setup(), once the settings are loaded and before anything is
+// started with them. A node that finds a change of settings on trial here
+// restarted during the trial, whatever the cause, the new values among
+// them: the old ones go back and it restarts at once, before the radio or
+// the network is set up with the new ones.
+inline void node_settings_boot() {
+    if (node_settings_begun) { return; }
+    node_settings_begun = true;
+    node_settings.begin(node_settings_store, node_settings_platform, millis() / 1000UL);
+    if (node_settings.phase() == NodeSettings::Phase::Trial) {
+        Serial.printf("[Settings] A change of settings is on trial for %u minutes; the old ones come back unless it is confirmed\r\n",
+                      (unsigned)node_settings.minutes_left());
+    } else if (node_settings.phase() == NodeSettings::Phase::Reverted && node_settings.busy()) {
+        Serial.println("[Settings] Restarted during a trial of new settings: the old ones are back; restarting with them");
+        Serial.flush();
+        delay(100);
+        ESP.restart();
+    }
+}
+
+// The operator saved the setup page: what it says stands, and no trial
+// undoes it.
+void node_settings_operator_saved() {
+    if (node_settings_begun) { node_settings.forget(); }
+    NodeSettingsPlatform::erase();
+}
+
 // Call once after RNS has started and Transport::identity() is available.
 inline void fwupdate_init() {
 #ifdef FWUPDATE_BUILD_NOTE
@@ -88,7 +122,8 @@ inline void fwupdate_init() {
         memcpy(settings.updaters, firewall_state.update_updaters, sizeof(settings.updaters));
         memcpy(settings.keys, firewall_state.update_keys, sizeof(settings.keys));
     }
-    if (!fw_update::begin(settings, fwupdate_board) && on_trial) {
+    node_settings_boot();
+    if (!fw_update::begin(settings, fwupdate_board, &node_settings, &node_settings_store) && on_trial) {
         RNS::warning("[Update] On trial, and the update code did not start: going back when the trial's time is over");
     }
 }
@@ -97,6 +132,9 @@ inline void fwupdate_init() {
 // started or not: an image on trial in which it did not start has nobody to
 // confirm it, and is given up when the default trial is over.
 inline void fwupdate_loop() {
+    // A change of settings on trial ends when its time is over, whether or
+    // not anybody can still reach the node to confirm it.
+    if (node_settings_begun) { node_settings.loop(millis() / 1000UL); }
     if (fw_update::started()) { fw_update::loop(); return; }
     if (fwupdate_trial_unattended < 0) {
         fwupdate_trial_unattended = (fwupdate_board.begin() && fwupdate_board.on_trial()) ? 1 : 0;
@@ -110,6 +148,8 @@ inline void fwupdate_loop() {
 
 inline void fwupdate_init() {}
 inline void fwupdate_loop() {}
+inline void node_settings_boot() {}
+void node_settings_operator_saved() {}
 
 #endif
 #endif // FIRMWARE_UPDATE_H

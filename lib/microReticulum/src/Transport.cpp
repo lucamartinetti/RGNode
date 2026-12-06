@@ -108,7 +108,20 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 /*static*/ std::map<Bytes, Transport::AnnounceEntry> Transport::_held_announces;
 /*static*/ std::set<HAnnounceHandler> Transport::_announce_handlers;
 /*static*/ std::map<Bytes, Transport::TunnelEntry> Transport::_tunnels;
-/*static*/ std::vector<std::pair<Bytes, Transport::RateEntry>> Transport::_announce_rate_table;
+// Announce rate limiting (RETICULUM_BEHAVIOUR.md §13). A target of 0 turns
+// it off.
+#ifndef RNS_ANNOUNCE_RATE_TARGET
+#define RNS_ANNOUNCE_RATE_TARGET 3600
+#endif
+#ifndef RNS_ANNOUNCE_RATE_GRACE
+#define RNS_ANNOUNCE_RATE_GRACE 5
+#endif
+#ifndef RNS_ANNOUNCE_RATE_PENALTY
+#define RNS_ANNOUNCE_RATE_PENALTY 0
+#endif
+/*static*/ Transport::RateTable Transport::_announce_rate_table(RNS_ANNOUNCE_RATE_TARGET, RNS_ANNOUNCE_RATE_GRACE, RNS_ANNOUNCE_RATE_PENALTY, 0);
+/*static*/ uint32_t Transport::_announces_rate_blocked = 0;
+/*static*/ double Transport::_announce_rate_culled = 0;
 /*static*/ std::vector<std::pair<Bytes, double>> Transport::_path_requests;
 
 /*static*/ std::vector<std::pair<Bytes, Transport::PathRequestEntry>> Transport::_discovery_path_requests;
@@ -754,6 +767,12 @@ static uint32_t ingress_dropped = 0;
 			process_announce_queues();
 
 			jobs_t_announces = OS::micros32();
+
+			// Forget announce rate entries nothing needs any more, once a minute.
+			if (OS::time() > _announce_rate_culled + 60) {
+				_announce_rate_culled = OS::time();
+				_announce_rate_table.cull(_announce_rate_culled);
+			}
 
 			// Cull held announces that are older than 60 seconds or if map exceeds cap
 			{
@@ -2674,9 +2693,22 @@ static uint32_t ingress_dropped = 0;
 					if (should_add) {
 						double now = OS::time();
 
+						// Announce rate limiting (RETICULUM_BEHAVIOUR.md §13):
+						// a destination announcing too often still gets its
+						// path updated, but is not passed on. A path response
+						// is for whoever asked and is never limited.
 						bool rate_blocked = false;
-
-// TODO
+						if (RNS_ANNOUNCE_RATE_TARGET > 0 && packet.context() != Type::Packet::PATH_RESPONSE) {
+							if (_announce_rate_table.capacity() != _path_table_maxsize) {
+								_announce_rate_table.capacity(_path_table_maxsize);
+							}
+							rate_blocked = _announce_rate_table.blocked(packet.destination_hash(), now);
+							if (rate_blocked && _announces_rate_blocked++ % 64 == 0) {
+								VERBOSEF("[RATE] %s announces more often than every %us: not passed on (%u so far)",
+								         packet.destination_hash().toHex().substr(0,8).c_str(),
+								         (unsigned)RNS_ANNOUNCE_RATE_TARGET, (unsigned)_announces_rate_blocked);
+							}
+						}
 						uint8_t retries = 0;
 						uint8_t announce_hops = packet.hops();
 						uint8_t local_rebroadcasts = 0;
@@ -4943,7 +4975,7 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	}
 
 	// Clear announce rate table
-	if (!_announce_rate_table.empty()) {
+	if (_announce_rate_table.size() > 0) {
 		size_t before = _announce_rate_table.size();
 		_announce_rate_table.clear();
 		DEBUGF("Transport::clear_caches_in_memory: cleared %d announce rate entries", before);
