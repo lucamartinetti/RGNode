@@ -51,6 +51,8 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **Firmware updates over LXMF (optional, V4)** — a signed update sent to the node in small pieces, also over LoRa, started on trial and given up for the old firmware unless it is confirmed ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md))
 - **Settings and a restart from the updater (V4, with firmware updates on)** — the address that may send a node firmware may also read its settings, change them and restart it; a change runs on trial, and the node puts the old values back by itself unless the change is confirmed, so one that cuts the node off undoes itself ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Settings and a restart")
 - **Airtime limit for traffic passing through** — frames passed on between two nodes more than one hop away wait while the node's LoRa airtime over the last hour is at the limit (10% unless set); its own frames, and those of its neighbours and clients, never do ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §11)
+- **Announce rate limiting** — a destination's announces are passed on as a Reticulum transport node passes them: after six sooner than an hour apart, about one an hour; its path is still updated and path requests are still answered ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §13)
+- **Says what it is** — implementation `RGNode` and its version, in interface discovery announces and to the backbone it connects to, as Reticulum 1.6.1 nodes do ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5 and §14)
 
 ## Hardware
 
@@ -261,6 +263,7 @@ When enabled, the firmware periodically (~every 6 hours, matching the Reticulum 
 - Discovery name (`RGNode-<short-hash>`)
 - Latitude, longitude and height (decimal degrees / metres)
 - Operating LoRa parameters (frequency, bandwidth, spreading factor, coding rate)
+- Implementation (`RGNode`), version, and the stamp costs the node asks of announces and path requests, as Reticulum 1.6.1 sends them
 - IFAC network name and key — only when **Publish Network Access (IFAC)** is set to Yes (default No), as in Reticulum's `publish_ifac`
 
 The payload is sealed with an LXMF proof-of-work stamp (value 16, Reticulum 1.5.2's `DEFAULT_STAMP_VALUE`, which 1.5.2 nodes require), worked in short slices so the node keeps running meanwhile; the stamp is cached so the proof-of-work only re-runs when the advertised parameters change.
@@ -355,7 +358,9 @@ firewall ([CORE_PRINCIPLES.md](CORE_PRINCIPLES.md),
 ### LoRa Interface
 
 Announces are forwarded in both directions, and Transport's own path-probe
-packets are transmitted.
+packets are transmitted. A destination that announces more often than once
+an hour is passed on about once an hour after its first six, on every
+interface ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §13).
 
 ### TCP Backbone Interface
 

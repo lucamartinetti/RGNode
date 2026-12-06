@@ -6,7 +6,7 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## 2.0.3 (not yet released)
+## 2.0.3 (2026-12-06)
 
 ### Added
 
@@ -25,7 +25,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   `confirm-settings`, `cancel-settings` and `reboot`. V4 and V4 R8, where
   firmware updates are on. Run on a Heltec V4.2 over LoRa: read, a change
   confirmed, one left to run out, a restart.
-
 - Interface discovery announces say who made the node: implementation
   `RGNode` and its version, with the stamp costs it asks of announces and
   path requests (fields 0xFD, 0xFC, 0xFB and 0xFA, as Reticulum 1.6.1 sends
@@ -57,7 +56,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   run. The node needs the way back to the updater, which the updater's
   announce brings, and the updater announced once, as it started. It now
   announces again when a node does not answer, no more than once a minute.
-
 - Announce rate limiting did nothing: the check was a stub, so the node
   passed on every fresh announce of every destination, however often it
   came. A device announcing every minute on LoRa, Bluetooth or the local TCP
@@ -69,6 +67,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   path is still updated and path requests are still answered; path
   responses are never limited. Build flags `RNS_ANNOUNCE_RATE_TARGET`
   (0 = off), `RNS_ANNOUNCE_RATE_GRACE`, `RNS_ANNOUNCE_RATE_PENALTY`.
+  The limit counts an updater's announces like any other's: behind a
+  gateway that runs it, a node gets the updater's key by asking for its
+  path ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "A node that restarts is
+  found again by its announce").
 
 ## 2.0.2 (2026-12-05)
 
