@@ -26,6 +26,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   firmware updates are on. Run on a Heltec V4.2 over LoRa: read, a change
   confirmed, one left to run out, a restart.
 
+- Interface discovery announces say who made the node: implementation
+  `RGNode` and its version, with the stamp costs it asks of announces and
+  path requests (fields 0xFD, 0xFC, 0xFB and 0xFA, as Reticulum 1.6.1 sends
+  them; [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5). Other nodes
+  showed an RGNode as "unknown implementation". Reticulum 1.6.1 connects by
+  itself only to implementations it knows, so it still does not auto-connect
+  to an RGNode unless told to (`autoconnect_unverified_implementations`).
+
 ### Fixed
 
 - `tools/rgnode_update.py`: a node that had just restarted (on trial after

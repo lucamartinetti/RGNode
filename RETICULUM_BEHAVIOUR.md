@@ -146,7 +146,7 @@ into a connection that no longer exists.
 
 ## 5. Interface discovery announces
 
-*Code: `Advertise.h`.*
+*Code: `Advertise.h`, `DiscoveryPack.h`.*
 
 The announce format follows the description in the Reticulum manual
 (https://reticulum.network/manual/interfaces.html). It is sent on the
@@ -159,6 +159,24 @@ values are what other nodes check:
 | Stamp value | 16. A node on Reticulum 1.5 ignores a value-14 stamp three times in four. |
 | Workblock expansion rounds | 20 |
 | Stamp size | 32 bytes |
+
+From Reticulum 1.6.1 the map also says who made the node and what stamps it
+asks for. Nodes show the first two next to the interface ("unknown
+implementation" without them), and 1.6.1 connects by itself only to
+implementations it knows (Reticulum's own, unless told otherwise), so RGNode
+gives its own name rather than passing for Reticulum:
+
+| Field | Number | Value |
+|---|---|---|
+| Implementation | `0xFD` | `RGNode`, a string |
+| Version | `0xFC` | the release, a string such as `2.0.2` (`FW_RELEASE_TAG`) |
+| Announce stamp cost | `0xFB` | what an announce's stamp must meet (§8), as a float: 23.5 |
+| Path request stamp cost | `0xFA` | what a path request's stamp must meet (§8), as a float: 15.80078125, the 1/256th nearest 15.8 |
+
+The costs are what the node checks when it requires stamps, given whether or
+not it does, as other nodes give theirs. The map's field numbers and encoder
+are in `DiscoveryPack.h`; `tests/native/test_discovery_pack.cpp` checks the
+four fields byte for byte against what Reticulum packs.
 
 These are RGNode's own choices, made to match other nodes:
 
