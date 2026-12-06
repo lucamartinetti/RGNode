@@ -6,10 +6,41 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.3 (not yet released)
 
 ### Added
 
+- Settings and a restart from the updater
+  ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Settings and a restart"): an
+  address listed as an updater may read the node's settings, change them,
+  and restart the node, with messages of the same kind as an update's, each
+  command with the node's ticket. A change runs on trial: the node keeps the
+  old values, restarts with the new ones, and puts the old ones back by
+  itself unless the updater confirms the change (after 60 minutes unless
+  the change says otherwise, at any restart during the trial, or on a
+  cancel). So a change that cuts a node off undoes itself. Every setting of
+  the setup page can be read and changed this way but the firmware updates'
+  own (on or off, the updaters, the release keys): those are changed on the
+  page only. `tools/rgnode_update.py` has `settings`, `set`,
+  `confirm-settings`, `cancel-settings` and `reboot`. V4 and V4 R8, where
+  firmware updates are on. Run on a Heltec V4.2 over LoRa: read, a change
+  confirmed, one left to run out, a restart.
+
+- Interface discovery announces say who made the node: implementation
+  `RGNode` and its version, with the stamp costs it asks of announces and
+  path requests (fields 0xFD, 0xFC, 0xFB and 0xFA, as Reticulum 1.6.1 sends
+  them; [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5). Other nodes
+  showed an RGNode as "unknown implementation". Reticulum 1.6.1 connects by
+  itself only to implementations it knows, so it still does not auto-connect
+  to an RGNode unless told to (`autoconnect_unverified_implementations`).
+- Tunnel synthesis ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §14):
+  when the node connects to a backbone over TCP it first sends one signed
+  packet saying which transport node it is, that it runs RGNode and which
+  version, and the stamp costs it asks, as Reticulum 1.6.1 nodes do. The
+  backbone showed an RGNode as "Unknown implementation, unknown version".
+  The node also reads and checks the one the far end sends, and logs it
+  as a `[TUNNEL]` line. As a TCP server it does not send its own back (it
+  would reach every client). RGNode keeps no tunnels.
 - An announce type filter, as in Reticulum 1.6.1's `[filter]`
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §15): announces of
   ignored destination types are dropped on arrival, before the signature
@@ -17,6 +48,27 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   except from the node's own devices. Off by default. Build flags
   `RNS_ANNOUNCE_TYPES_IGNORED`, `RNS_ANNOUNCE_TYPES_ALLOWED` (lists of full
   names or `<name hashes>`) and `RNS_ANNOUNCE_TYPES_REQUIRED_ONLY`.
+
+### Fixed
+
+- `tools/rgnode_update.py`: a node that had just restarted (on trial after
+  an update, or with new settings) could go unanswered for as long as the
+  command ran: 13 and 23 minutes on two boards, until another command was
+  run. The node needs the way back to the updater, which the updater's
+  announce brings, and the updater announced once, as it started. It now
+  announces again when a node does not answer, no more than once a minute.
+
+- Announce rate limiting did nothing: the check was a stub, so the node
+  passed on every fresh announce of every destination, however often it
+  came. A device announcing every minute on LoRa, Bluetooth or the local TCP
+  server reached the backbone through the node every minute, where a
+  Reticulum transport node passes it on about once an hour. The node now
+  limits each destination as Reticulum does by default
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §13): after six
+  announces sooner than an hour apart, about one an hour is passed on. The
+  path is still updated and path requests are still answered; path
+  responses are never limited. Build flags `RNS_ANNOUNCE_RATE_TARGET`
+  (0 = off), `RNS_ANNOUNCE_RATE_GRACE`, `RNS_ANNOUNCE_RATE_PENALTY`.
 
 ## 2.0.2 (2026-12-05)
 

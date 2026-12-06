@@ -1,5 +1,6 @@
 // Fuzzes Utilities/Pack.h's reader: what Link.cpp reads from a peer (an RTT,
 // a request, a response), on any input.
+#include <string>
 #include <Utilities/Pack.h>
 
 #include <cstddef>
@@ -32,6 +33,29 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
             default: r.bin(bytes); break;
             }
         }
+    }
+    {
+        // A tunnel synthesis extension (RETICULUM_BEHAVIOUR.md §14): a map,
+        // its entries read by kind or passed over, nested values included.
+        RNS::Utilities::Pack::Reader r(in);
+        size_t entries = 0;
+        if (r.map(entries)) {
+            for (size_t i = 0; i < entries && r.ok(); i++) {
+                double key;
+                std::string text;
+                bool flag;
+                if (!r.number(key)) break;
+                switch (r.peek()) {
+                case RNS::Utilities::Pack::Reader::KIND_STRING: r.str(text); break;
+                case RNS::Utilities::Pack::Reader::KIND_FLAG: r.flag(flag); break;
+                default: r.skip(); break;
+                }
+            }
+        }
+    }
+    {
+        RNS::Utilities::Pack::Reader r(in);
+        while (r.ok() && !r.at_end()) r.skip();
     }
     return 0;
 }

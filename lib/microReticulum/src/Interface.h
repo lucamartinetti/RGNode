@@ -111,6 +111,13 @@ namespace RNS {
 		bool _is_local_shared_instance = false;
 		bool _is_backbone = false;
 		bool _is_local_client = false;
+		// Tunnel synthesis (RETICULUM_BEHAVIOUR.md §14): set by a connection
+		// that has just been made; Transport's jobs send and clear it.
+		bool _wants_tunnel = false;
+		// What the far end said in its tunnel synthesis, if it sent one.
+		Bytes _remote_transport;
+		std::string _remote_implementation;
+		std::string _remote_version;
 		//Bytes _hash;
 		HInterface _parent_interface;
 		// Ingress control: this interface's own gate.
@@ -253,6 +260,17 @@ namespace RNS {
 		inline bool is_backbone() const { assert(_impl); return _impl->_is_backbone; }
 		inline void is_backbone(bool val) { assert(_impl); _impl->_is_backbone = val; }
 		inline bool is_local_client() const { assert(_impl); return _impl->_is_local_client; }
+		inline bool wants_tunnel() const { return _impl && _impl->_wants_tunnel; }
+		inline void wants_tunnel(bool val) { assert(_impl); _impl->_wants_tunnel = val; }
+		inline const Bytes& remote_transport() const { assert(_impl); return _impl->_remote_transport; }
+		inline const std::string& remote_implementation() const { assert(_impl); return _impl->_remote_implementation; }
+		inline const std::string& remote_version() const { assert(_impl); return _impl->_remote_version; }
+		inline void remote(const Bytes& transport, const std::string& implementation, const std::string& version) {
+			assert(_impl);
+			_impl->_remote_transport = transport;
+			_impl->_remote_implementation = implementation;
+			_impl->_remote_version = version;
+		}
 		inline void is_local_client(bool val) { assert(_impl); _impl->_is_local_client = val; }
 		inline bool isConnected() const { assert(_impl); return _impl->isConnected(); }
 		// Reticulum packets and their bytes through this interface since it

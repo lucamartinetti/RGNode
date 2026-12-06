@@ -141,7 +141,30 @@ def message_checks():
     info = update.Info(bytes([0x11, 1, 1]) + struct.pack(">I", 1612464) + bytes(range(8)) + struct.pack(">I", 7) + bytes([9]) + b"heltec_v4")
     check("an info read from its bytes", (info.hash_known, info.slot, info.image_size, info.image_hash, info.sequence, info.board)
           == (True, 1, 1612464, bytes(range(8)), 7, "heltec_v4"))
-    check("every state and reason the firmware has is named", len(update.STATES) == 9 and len(update.REASONS) == 19)
+    check("every state and reason the firmware has is named", len(update.STATES) == 11 and len(update.REASONS) == 20)
+
+    # Settings (NodeSettings.h): values as the command line writes them, and as a node answers.
+    values = (update.encode_setting("bluetooth", "on") + update.encode_setting("transit_limit_1h_percent", "9.5")
+              + update.encode_setting("advert_latitude", "-45.5") + update.encode_setting("telemetry_requester0", "none")
+              + update.encode_setting("name", "terrace") + update.encode_setting("backbone1_port", "4242"))
+    check("settings' values as a node takes them",
+          values == bytes.fromhex("060101" "37015f" "5104fd49b9a0" "6200" "010774657272616365" "15021092"), values.hex())
+    read = {update.SETTING_BY_NUMBER[number][1]: update.decode_setting(number, value) for number, value in update.read_values(values)}
+    check("and read back", read == {"bluetooth": "on", "transit_limit_1h_percent": "9.5", "advert_latitude": "-45.500000",
+                                    "telemetry_requester0": "none", "name": "terrace", "backbone1_port": "4242"}, str(read))
+    answer = update.Values(bytes([0x12, 0x04, 1, 1, 0x05, 0xFF, 0x42, 1, 0]))
+    check("a node's answer: a secret as set or not, and a setting it does not have",
+          [(number, update.decode_setting(number, value)) for number, value in answer.values]
+          == [(0x04, "set (not shown)"), (0x05, "not on this node"), (0x42, "not set")])
+    for name, text in (("lora_spreading_factor", "13"), ("bluetooth", "maybe"), ("no_such_setting", "1"), ("mdns_hostname", "x" * 33),
+                       ("transit_limit_1h_percent", "26"), ("advert_longitude", "181"), ("telemetry_requester1", "0011"), ("name", "a\nb")):
+        check("%s does not take %r" % (name, text[:8]), refused(lambda: update.encode_setting(name, text)) is not None)
+    check("an answer that is cut short is not read", refused(lambda: update.read_values(bytes([0x01, 5, 0x61]))) is not None)
+    trial = update.Status(bytes([0x10, update.SETTINGS_TRIAL, 0, 0]) + struct.pack(">I4sHHI", 3, b"\xaa\xbb\xcc\xdd", 57, 0, 1))
+    check("a change of settings on trial, in words", "on trial" in str(trial) and "aabbccdd" in str(trial) and "57 minutes" in str(trial), str(trial))
+    refusal = update.Status(bytes([0x10, 0, update.BAD_SETTING, update.FLAG_SETTINGS_REVERTED]) + struct.pack(">I4sHHI", 3, bytes(4), 0x32, 0, 1))
+    check("a refused value names its setting; a change undone is said",
+          "lora_spreading_factor" in str(refusal) and "was undone" in str(refusal), str(refusal))
 
     address = bytes(range(16))
     for written in (address.hex(), "<%s>" % address.hex(), address.hex(":"), address.hex().upper()):
@@ -268,6 +291,39 @@ def transfer_checks(delta):
     check("pieces lost on the way are sent again, and only those", status.state == update.READY and node.pieces_seen == pieces + len(lost),
           "%d pieces sent for %d" % (node.pieces_seen, pieces))
     check("and the updater slows down for each block it had to send again", updater.slowed == 3, "%d times" % updater.slowed)
+
+    # A node that does not answer: its path is asked for again, and the updater announces
+    # itself again, each no more often than its own interval.
+    silent = update.Updater.__new__(update.Updater)
+    silent.path_asked = {}
+    asked, announced = [], []
+
+    class Transport:
+        @staticmethod
+        def request_path(address):
+            asked.append(address)
+
+    class Reticulum:
+        pass
+    Reticulum.Transport = Transport
+    silent.RNS = Reticulum
+
+    class Router:
+        @staticmethod
+        def announce(address):
+            announced.append(address)
+    silent.router = Router
+    silent.address = b"u" * 16
+    silent.announce()
+    for _ in range(3):
+        update.Updater.refresh_path(silent, b"n" * 16)
+    check("a node that does not answer has its path asked for again, once in a while", len(asked) == 1, "%d times" % len(asked))
+    check("and the updater does not announce again at once", len(announced) == 1, "%d announces" % len(announced))
+    silent.announced_at -= update.ANNOUNCE_AGAIN_EVERY
+    silent.path_asked[b"n" * 16] -= update.PATH_REQUEST_EVERY
+    update.Updater.refresh_path(silent, b"n" * 16)
+    check("after a minute of silence it does, so that a node that restarted hears it", len(announced) == 2 and len(asked) == 2,
+          "%d announces, %d path requests" % (len(announced), len(asked)))
 
     plain = update.Updater.__new__(update.Updater)
     plain.gap = update.BACKBONE_GAP

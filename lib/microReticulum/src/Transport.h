@@ -9,6 +9,7 @@
 #include "Bytes.h"
 #include "Type.h"
 #include "NetStamp.h"
+#include "AnnounceRate.h"
 
 #include <map>
 #include <vector>
@@ -363,19 +364,8 @@ namespace RNS {
 			double _expires = 0;
 		};
 
-		class RateEntry {
-		public:
-			RateEntry(double now) :
-				_last(now)
-			{
-				_timestamps.push_back(now);
-			}
-		public:
-			double _last = 0.0;
-			double _rate_violations = 0.0;
-			double _blocked_until = 0.0;
-			std::vector<double> _timestamps;
-		};
+		// Per-destination announce rate limiting (RETICULUM_BEHAVIOUR.md §13).
+		using RateTable = AnnounceRate<Bytes>;
 
 	public:
 		static void start(const Reticulum& reticulum_instance);
@@ -392,7 +382,14 @@ namespace RNS {
 		//static void inbound(const Bytes& raw, const Interface& interface = {Type::NONE});
 		static void inbound(const Bytes& raw, const Interface& interface);
 		static void inbound(const Bytes& raw);
+		// Tunnel synthesis (RETICULUM_BEHAVIOUR.md §14).
 		static void synthesize_tunnel(const Interface& interface);
+		static Bytes tunnel_synthesis_data(const Interface& interface);
+		// The implementation name and version this node gives in it.
+		inline static void implementation(const std::string& name, const std::string& version) { _implementation_name = name; _implementation_version = version; }
+		inline static const std::string& implementation_name() { return _implementation_name; }
+		inline static const std::string& implementation_version() { return _implementation_version; }
+		inline static uint32_t tunnel_synthesis_rejected() { return _tunnel_synthesis_rejected; }
 		static void tunnel_synthesize_handler(const Bytes& data, const Packet& packet);
 		static void handle_tunnel(const Bytes& tunnel_id, const Interface& interface);
 		static void register_interface(Interface& interface);
@@ -567,7 +564,9 @@ namespace RNS {
 		static inline void identity(Identity& identity) { _identity = identity; }
 
 		inline static const std::map<Bytes, std::deque<PathEntry>>& get_destination_table() { return _destination_table; }
-		inline static const std::vector<std::pair<Bytes, RateEntry>>& get_announce_rate_table() { return _announce_rate_table; }
+		inline static const RateTable& get_announce_rate_table() { return _announce_rate_table; }
+		// Announces the rate limit kept the node from passing on.
+		inline static uint32_t announces_rate_blocked() { return _announces_rate_blocked; }
 		// Announces waiting to be rebroadcast, and ones held back for a path response.
 		inline static size_t announce_table_size() { return _announce_table.size(); }
 		inline static size_t held_announces_size() { return _held_announces.size(); }
@@ -630,7 +629,9 @@ namespace RNS {
 		static std::map<Bytes, AnnounceEntry> _held_announces;           // A table containing temporarily held announce-table entries
 		static std::set<HAnnounceHandler> _announce_handlers;           // A table storing externally registered announce handlers
 		static std::map<Bytes, TunnelEntry> _tunnels;           // A table storing tunnels to other transport instances
-		static std::vector<std::pair<Bytes, RateEntry>> _announce_rate_table;           // Flat vector for announce rate tracking (no tree nodes)
+		static RateTable _announce_rate_table;           // Announce rate limiting, bounded like the path table
+		static uint32_t _announces_rate_blocked;
+		static double _announce_rate_culled;
 		static std::vector<std::pair<Bytes, double>> _path_requests;           // Flat vector for path request timestamps (no tree nodes)
 
 		static std::vector<std::pair<Bytes, PathRequestEntry>> _discovery_path_requests;       // Flat vector for waiting path requests (no tree nodes)
@@ -733,6 +734,10 @@ namespace RNS {
 		static bool _sending_far;
 		static bool _outbound_far;   // the packet outbound() sends is a far path request
 		static uint32_t _far_announces_refused;
+		static std::string _implementation_name;
+		static std::string _implementation_version;
+		static uint32_t _tunnel_synthesis_rejected;
+		static Bytes _tunnel_synthesize_hash;
 		static std::vector<Bytes> _ignored_types;
 		static std::vector<Bytes> _allowed_types;
 		static bool _required_types_only;

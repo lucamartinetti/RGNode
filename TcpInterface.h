@@ -796,6 +796,12 @@ private:
         _clients[0].frames_dropped = 0;
         _num_clients = 1;
         _reconnect.succeeded(millis());
+        // Say who this node is, first thing on a new connection
+        // (RETICULUM_BEHAVIOUR.md §14); Transport::loop() sends it.
+        _wants_tunnel = true;
+        _remote_transport.clear();
+        _remote_implementation.clear();
+        _remote_version.clear();
         ethernet_usb::logf("[TcpIF] Connected to backbone at %s:%d\r\n",
                            _target_host, _target_port);
     }

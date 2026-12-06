@@ -852,6 +852,10 @@ void setup() {
     // Load firewall config so the portal can show current/default values
     firewall_load_config();
 
+    // A change of settings an updater has on trial (NodeSettings.h): its
+    // trial starts here, or ends here if this is a restart during it.
+    node_settings_boot();
+
     // ── Bootloop detection ───────────────────────────────────────────────
     // Track rapid reboots in RTC memory. If the device reboots more than
     // BOOTLOOP_THRESHOLD times within BOOTLOOP_WINDOW_MS, force the config
@@ -1402,6 +1406,9 @@ void setup() {
       identity_keep::NvsCopy identity_copy;
       identity_keep::restore(identity_copy);
 #endif
+      // The name and version this node gives in tunnel synthesis
+      // (RETICULUM_BEHAVIOUR.md §14).
+      RNS::Transport::implementation("RGNode", FW_RELEASE_TAG);
       reticulum.start();
 #ifdef FIREWALL_MODE
       identity_keep::keep(identity_copy);
