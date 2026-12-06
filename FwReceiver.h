@@ -527,6 +527,14 @@ public:
 
     State    state() const { return _state; }
     Reason   reason() const { return _reason; }
+
+    // For the commands that are not about an update (NodeSettings.h): they
+    // count with the same ticket, and the status carries why one was refused.
+    bool take_command_ticket(uint32_t ticket) { return _platform != nullptr && take_ticket(ticket); }
+    void note(Reason reason) { _reason = reason; }
+    // Nothing in hand that a restart or a change of settings would spoil: no
+    // image being built, none about to start, none on trial.
+    bool at_rest() const { return _state != State::Building && _state != State::Restarting && _state != State::Trial; }
     uint32_t sequence() const { return _saved.floor; }
     uint16_t fallbacks() const { return _saved.fallbacks; }
     // The share of the payload stored, in ten-thousandths; 0 without an update.

@@ -40,6 +40,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <list>
+#include <map>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <string>
@@ -396,6 +397,99 @@ private:
     bool        _trial = false;
 };
 
+// The node's settings for its updaters (NodeSettings.h), in the same
+// directory: `settings` holds the values that are stored, `settings_trial`
+// the record of a change on trial. This board has no Ethernet.
+class HostSettings : public NodeSettings::Store, public NodeSettings::Platform {
+public:
+    explicit HostSettings(const std::string& directory) : _directory(directory) {
+        using namespace NodeSettings;
+        for (size_t i = 0; i < SPEC_COUNT; i++) {
+            const Spec& spec = SPECS[i];
+            if (spec.id == ETHERNET_ENABLED) { continue; }
+            std::vector<uint8_t>& value = _values[spec.id];
+            switch (spec.type) {
+                case Type::Flag:     value = { 0 }; break;
+                case Type::Number8:  value = { (uint8_t)spec.low }; break;
+                case Type::Number16: value = { (uint8_t)(spec.low >> 8), (uint8_t)spec.low }; break;
+                case Type::Number32: {
+                    const uint32_t n = spec.id == LORA_BANDWIDTH ? 125000 : spec.low;
+                    value = { (uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n };
+                    break;
+                }
+                case Type::Degrees:  value = { 0, 0, 0, 0 }; break;
+                default: break;
+            }
+        }
+        const char* name = "host node";
+        _values[NODE_NAME].assign(name, name + strlen(name));
+        const char* password = "old password";
+        _values[WIFI_PASSWORD].assign(password, password + strlen(password));
+        // What an earlier start stored.
+        std::vector<uint8_t> stored = read_whole("settings");
+        const uint8_t* at = stored.data();
+        const uint8_t* end = at + stored.size();
+        Value value;
+        while (at < end && next_value(at, end, value)) {
+            if (_values.count(value.id)) { _values[value.id].assign(value.bytes, value.bytes + value.length); }
+        }
+    }
+
+    bool get(uint8_t id, uint8_t out[NodeSettings::VALUE_MAX], uint8_t& length) override {
+        if (!_values.count(id)) { return false; }
+        length = (uint8_t)_values[id].size();
+        if (length > 0) { memcpy(out, _values[id].data(), length); }
+        return true;
+    }
+    bool set(uint8_t id, const uint8_t* value, uint8_t length) override {
+        if (!_values.count(id)) { return false; }
+        _values[id].assign(value, value + length);
+        return true;
+    }
+    bool commit() override {
+        std::vector<uint8_t> out;
+        for (const auto& [id, value] : _values) {
+            out.push_back(id);
+            out.push_back((uint8_t)value.size());
+            out.insert(out.end(), value.begin(), value.end());
+        }
+        return write_whole("settings", out.data(), out.size());
+    }
+
+    size_t load(uint8_t* out, size_t capacity) override {
+        const std::vector<uint8_t> record = read_whole("settings_trial");
+        if (record.size() > capacity) { return 0; }
+        if (!record.empty()) { memcpy(out, record.data(), record.size()); }
+        return record.size();
+    }
+    bool save(const uint8_t* record, size_t length) override { return write_whole("settings_trial", record, length); }
+    void restart() override { printf("HOSTNODE restart\n"); fflush(stdout); exit(0); }
+
+    std::string text(uint8_t id) { return std::string(_values[id].begin(), _values[id].end()); }
+
+private:
+    std::vector<uint8_t> read_whole(const char* name) const {
+        std::vector<uint8_t> out;
+        FILE* file = fopen((_directory + "/" + name).c_str(), "rb");
+        if (!file) { return out; }
+        uint8_t buffer[1024];
+        size_t n;
+        while ((n = fread(buffer, 1, sizeof(buffer), file)) > 0) { out.insert(out.end(), buffer, buffer + n); }
+        fclose(file);
+        return out;
+    }
+    bool write_whole(const char* name, const uint8_t* data, size_t length) const {
+        FILE* file = fopen((_directory + "/" + name).c_str(), "wb");
+        if (!file) { return false; }
+        const bool ok = fwrite(data, 1, length, file) == length;
+        return fclose(file) == 0 && ok;
+    }
+
+    std::string _directory;
+    std::map<uint8_t, std::vector<uint8_t>> _values;
+};
+static NodeSettings::Manager* host_settings_manager = nullptr;
+
 static bool update_settings(const std::string& list, const std::string& key, fw_update::Settings& settings) {
     settings = {};
     settings.name = "Host node";
@@ -513,8 +607,13 @@ int main(int argc, char** argv) {
             return 2;
         }
         static HostBoard board(slots_dir, board_name);
-        fw_update::begin(settings, board);
+        static HostSettings host_settings(slots_dir);
+        static NodeSettings::Manager settings_manager;
+        settings_manager.begin(host_settings, host_settings, (uint32_t)(RNS::Utilities::OS::ltime() / 1000));
+        host_settings_manager = &settings_manager;
+        fw_update::begin(settings, board, &settings_manager, &host_settings);
         printf("HOSTNODE update %s slot %d trial %d\n", lxmf_endpoint::address().toHex().c_str(), board.running_slot(), board.on_trial() ? 1 : 0);
+        printf("HOSTNODE settings phase %d name %s\n", (int)settings_manager.phase(), host_settings.text(NodeSettings::NODE_NAME).c_str());
     }
 #endif
 
@@ -524,6 +623,7 @@ int main(int argc, char** argv) {
         telemetry::loop();
 #endif
 #ifdef HOST_NODE_UPDATE
+        if (host_settings_manager != nullptr) { host_settings_manager->loop((uint32_t)(RNS::Utilities::OS::ltime() / 1000)); }
         fw_update::loop();
 #endif
         usleep(200);
