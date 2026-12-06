@@ -35,6 +35,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   announce brings, and the updater announced once, as it started. It now
   announces again when a node does not answer, no more than once a minute.
 
+- Announce rate limiting did nothing: the check was a stub, so the node
+  passed on every fresh announce of every destination, however often it
+  came. A device announcing every minute on LoRa, Bluetooth or the local TCP
+  server reached the backbone through the node every minute, where a
+  Reticulum transport node passes it on about once an hour. The node now
+  limits each destination as Reticulum does by default
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §13): after six
+  announces sooner than an hour apart, about one an hour is passed on. The
+  path is still updated and path requests are still answered; path
+  responses are never limited. Build flags `RNS_ANNOUNCE_RATE_TARGET`
+  (0 = off), `RNS_ANNOUNCE_RATE_GRACE`, `RNS_ANNOUNCE_RATE_PENALTY`.
+
 ## 2.0.2 (2026-12-05)
 
 ### Added

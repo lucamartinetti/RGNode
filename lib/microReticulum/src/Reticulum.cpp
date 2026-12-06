@@ -333,21 +333,7 @@ const std::map<Bytes, std::deque<Transport::PathEntry>>& Reticulum::get_path_tab
 	return Transport::get_destination_table();
 }
 
-const std::vector<std::pair<Bytes, Transport::RateEntry>>& Reticulum::get_rate_table() const {
-/*
-	rate_table = []
-	for dst_hash in Transport::announce_rate_table:
-		entry = {
-			"hash": dst_hash,
-			"last": Transport::announce_rate_table[dst_hash]["last"],
-			"rate_violations": Transport::announce_rate_table[dst_hash]["rate_violations"],
-			"blocked_until": Transport::announce_rate_table[dst_hash]["blocked_until"],
-			"timestamps": Transport::announce_rate_table[dst_hash]["timestamps"],
-		}
-		rate_table.append(entry)
-
-	return rate_table
-*/
+const Transport::RateTable& Reticulum::get_rate_table() const {
 	return Transport::get_announce_rate_table();
 }
 
