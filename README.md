@@ -49,6 +49,7 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
 - **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rgnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
 - **Firmware updates over LXMF (optional, V4)** — a signed update sent to the node in small pieces, also over LoRa, started on trial and given up for the old firmware unless it is confirmed ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md))
+- **Settings and a restart from the updater (V4, with firmware updates on)** — the address that may send a node firmware may also read its settings, change them and restart it; a change runs on trial, and the node puts the old values back by itself unless the change is confirmed, so one that cuts the node off undoes itself ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Settings and a restart")
 - **Airtime limit for traffic passing through** — frames passed on between two nodes more than one hop away wait while the node's LoRa airtime over the last hour is at the limit (10% unless set); its own frames, and those of its neighbours and clients, never do ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §11)
 
 ## Hardware
@@ -291,6 +292,8 @@ Optional: let an updater send this node a new firmware over the Reticulum networ
 | **Firmware updates** | Enable/Disable. Enabled, with an updater and a key listed, the node takes updates at its LXMF address (the Telemetry Address above) |
 | **Updater 1–2** | The LXMF addresses that may send an update, 32 hex digits each (`tools/rgnode_update.py address` prints an updater's). The node answers nobody else |
 | **Release key 1–2** | The public keys an update's manifest may be signed with, 64 hex digits each (`tools/rgnode_bundle.py pubkey` prints one). The second is for a spare key |
+
+An updater listed here may also read and change the node's other settings, and restart it (`tools/rgnode_update.py settings`, `set`, `reboot`). A change runs on trial: unless the updater confirms it, the old values come back by themselves. The three fields above are not among the settings it can change: they are set on this page only.
 
 After saving, the device reboots with the new configuration applied.
 

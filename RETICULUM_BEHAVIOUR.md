@@ -66,7 +66,7 @@ true:
 - its source is flooding.
 
 Re-announces of known destinations are not held. Announce rate limiting
-handles those.
+(§13) handles those.
 
 **Holding.** For each source, the node holds at most one announce per
 destination. A newer announce for the same destination replaces the held one,
@@ -768,3 +768,64 @@ A destination whose route was not among those saved still waits for its next
 announce. In the log: `WL#1 from the restored path table: N local
 destinations`.
 
+## 13. Announce rate limiting
+
+*Code: `lib/microReticulum/src/AnnounceRate.h`; used in `Transport::inbound()`
+and `Transport::jobs()` in `Transport.cpp`. Tests:
+`tests/native/test_announce_rate.cpp`, `tests/host/test_announce_rate.cpp`.*
+
+A destination that announces much more often than the network needs, such as
+an app announcing every minute, would have every one of its announces passed
+on by every transport node on the way. Reticulum transport nodes limit this
+for each destination, on every interface, unless configured otherwise. RGNode
+does the same, with the same default numbers. In 2.0.2 and before the check was
+there but never blocked anything, so the node passed on every fresh announce
+it took.
+
+**What is checked.** Every announce the node takes into its path table and
+would pass on, except a path response: that is an answer for whoever asked,
+and is never limited. The node's own announces do not come through here. An
+announce the limit blocks still updates the path table and the cached
+announce, so the path stays fresh and path requests for the destination are
+answered as before; only passing it on is stopped.
+
+**The numbers.** A *target* interval, 3600 seconds; a *grace*, 5; a
+*penalty*, 0 seconds.
+
+**For each destination** the node keeps the time of the last announce it let
+through, a count of *violations*, and the time until which the destination
+is blocked.
+
+- The first announce of a destination is let through, and its time kept.
+- While the destination is blocked, its announces are blocked, and nothing
+  else changes.
+- Otherwise: if the announce came sooner than the target after the last one
+  let through, the violations go up by one; if not, they go down by one, but
+  not below zero. When the violations are then more than the grace, the
+  destination is blocked until the target, plus the penalty, after the last
+  announce let through, and this announce is blocked. If not, it is let
+  through and its time kept.
+
+So a destination announcing every minute has its first six announces passed
+on, and then about one an hour. One announcing once an hour or less often is
+never blocked, and its announces on time also pay back violations from
+earlier.
+
+**Memory.** The node remembers as many destinations as its path table holds
+(512 on a board with PSRAM, 24 without). When a new one finds the table
+full, the entries no longer needed go first (below); then the destination
+longest unheard that is not blocked; when all are blocked, the one longest
+unheard. Once a minute the node forgets every destination that is not blocked
+and has not had an announce let through for an hour, or for the target if
+that is longer. Under heap pressure it forgets them all.
+
+**In the log.** One blocked announce in 64 is logged at verbose level:
+`[RATE] <destination> announces more often than every 3600s: not passed on
+(<n> so far)`. `Transport::announces_rate_blocked()` counts them all; there
+is no telemetry value, as the reply has no room for one.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_ANNOUNCE_RATE_TARGET` | 3600 | seconds; 0 turns the limit off |
+| `RNS_ANNOUNCE_RATE_GRACE` | 5 | violations allowed before a block |
+| `RNS_ANNOUNCE_RATE_PENALTY` | 0 | seconds added to a block |

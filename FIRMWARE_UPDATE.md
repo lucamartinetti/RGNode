@@ -21,6 +21,7 @@ on:
 | The updater that sends a bundle to a node | `tools/rgnode_update.py` | against the node's code on a host |
 | The board: flash, boot slots, the bootloader's way back, saved values | `FwEsp32Board.h` | on an emulated ESP32-S3 with the real bootloader; on a Heltec V4.2, all but the way back |
 | Settings, the setup page, start and main loop | `FirmwareUpdate.h`, `FirewallMode.h`, `FirewallConfig.h` | on a Heltec V4.2 |
+| The node's settings read and changed by the updater, and a restart ("Settings and a restart") | `NodeSettings.h`, `NodeSettingsBoard.h` | on a host, and against Python LXMF; on a Heltec V4.2 over LoRa (below) |
 
 "Tests" at the end says what each of these runs, and "On a board for the
 first time" what only a board can show. Why it is made as it is, what other
@@ -210,6 +211,11 @@ From the updater:
 | `0x05` | confirm | update id (4), ticket (4) |
 | `0x06` | cancel | update id (4), ticket (4) |
 | `0x07` | info request | none |
+| `0x08` | settings request | the numbers of the settings asked for, a byte each |
+| `0x09` | set settings | the trial's length in minutes (2; 0: the node's default), the values, ticket (4) |
+| `0x0A` | confirm settings | change id (4), ticket (4) |
+| `0x0B` | cancel settings | change id (4), ticket (4) |
+| `0x0C` | restart | ticket (4) |
 
 From the node, only ever in answer:
 
@@ -217,6 +223,7 @@ From the node, only ever in answer:
 |---|---|---|
 | `0x10` | status | state (1), reason (1), flags (1), sequence number running (4), update id in hand (4), progress (2), a bit for each piece held of the first block missing (2; receiving), ticket for the next command (4) |
 | `0x11` | info | whether the hash is known yet (1), app slot running (1), size of the image running (4), the start of its SHA-256 (8), sequence number (4), the board's name with its length in front |
+| `0x12` | settings | the values asked for, as many as fit |
 
 A status is 20 bytes, so that the message it travels in is one LoRa frame:
 127 bytes before encryption with the node's address and signature, the most
@@ -226,7 +233,9 @@ A block is 16 pieces of 256 bytes; the last block of a payload may be
 shorter, and so may its last piece.
 
 **Progress** means, by state: the manifest's bytes held (offered), the first
-block missing (receiving), sectors of the image written (building).
+block missing (receiving), sectors of the image written (building), the
+minutes left of the trial (settings on trial). With reason 19 it is the
+number of the setting that was not taken.
 
 | State | | Reason | |
 |---|---|---|---|
@@ -239,8 +248,8 @@ block missing (receiving), sectors of the image written (building).
 | 6 | restarting | 6 | sequence number not higher |
 | 7 | on trial | 7 | not the base image the node runs |
 | 8 | failed | 8 | too large for the node |
-| | | 9 | a block did not match its hash and is wanted again |
-| | | 10 | the image could not be built, or is not the one named |
+| 9 | new settings stored, about to restart with them | 9 | a block did not match its hash and is wanted again |
+| 10 | new settings on trial | 10 | the image could not be built, or is not the one named |
 | | | 11 | battery low |
 | | | 12 | not ready to be started |
 | | | 13 | not the update the node has |
@@ -249,13 +258,16 @@ block missing (receiving), sectors of the image written (building).
 | | | 16 | out of memory |
 | | | 17 | the self-test failed |
 | | | 18 | an old ticket: the command was not taken |
+| | | 19 | a setting the node does not have, or a value it does not take |
 
 The reason is about the last thing asked. The state and the update id are
 about the update the node has in hand, which after a refused offer is the one
-it had before.
+it had before. In states 9 and 10 the update id is the id of the change of
+settings.
 
 Flags: `0x01` the last update started was given up for the old image; `0x02`
-the self-test passed (on trial); `0x04` charging.
+the self-test passed (on trial); `0x04` charging; `0x08` the last change of
+settings was undone.
 
 ## What the node does
 
@@ -419,6 +431,179 @@ is on trial, was confirmed while the record of it was lost, or went back.
   flasher) therefore writes, beside the app in the first slot, the record
   that makes the first slot start; settings are kept.
 
+## Settings and a restart
+
+The updater that may send a node new firmware may also read the node's
+settings, change them, and restart it: with the same kind of message, from
+the same listed address, each command with the node's ticket ("Which
+commands count"). A node on a roof can have its Bluetooth turned on, its
+airtime limit changed or its backbone moved without anybody going up.
+`NodeSettings.h` is the settings, the values and the trial;
+`NodeSettingsBoard.h` is where an ESP32 keeps them.
+
+**What cannot be changed this way:** whether the node takes firmware updates,
+the updaters it takes them from, and the release keys. They have no number
+below and are changed in the setup page only. So an updater cannot make
+another address an updater, or a key of its own a release key: who may
+send the node firmware is decided by who can press its button.
+
+**What this gives an updater's key.** Without a release key, an updater's
+identity alone could send a node nothing it would run. With this it can
+change the node's settings, and a change it confirms stays: it can turn a
+radio off, move a node to another frequency, or point it at another
+backbone. Keep the updater's identity as carefully as the nodes it is
+listed on are hard to reach.
+
+### The settings
+
+Each has a number. A **value** on the wire is the setting's number, a
+length, and that many bytes: a flag is one byte (0 or 1); a number is 1, 2
+or 4 bytes, big-endian; a text is its bytes, none of them a control
+character; an address is 16 bytes, or none for no address; a latitude or
+longitude is 4 bytes, signed, in millionths of a degree; a limit in percent
+is one byte, in tenths. These are the setup page's settings, kept where the
+page keeps them, and a value is checked as the page checks it.
+
+<!-- table: tools/rgnode_update.py's SETTINGS_TABLE -->
+| Name in `rgnode_update.py` | Number | Value | |
+|---|---|---|---|
+| `name` | `0x01` | text, up to 32 bytes | the node's name |
+| `wifi` | `0x02` | on or off | WiFi |
+| `wifi_ssid` | `0x03` | text, up to 32 bytes | the network's name |
+| `wifi_password` | `0x04` | text; read back as set or not set, up to 32 bytes | its password |
+| `ethernet` | `0x05` | on or off | Ethernet through a USB adapter (V4) |
+| `bluetooth` | `0x06` | on or off | Bluetooth peers (V4) |
+| `backbone0` | `0x10` | on or off | backbone 0 |
+| `backbone0_host` | `0x11` | text, up to 63 bytes | its host |
+| `backbone0_port` | `0x12` | 1 to 65535 | its port |
+| `backbone1` | `0x13` | on or off | backbone 1 |
+| `backbone1_host` | `0x14` | text, up to 63 bytes | its host |
+| `backbone1_port` | `0x15` | 1 to 65535 | its port |
+| `backbone2` | `0x16` | on or off | backbone 2 |
+| `backbone2_host` | `0x17` | text, up to 63 bytes | its host |
+| `backbone2_port` | `0x18` | 1 to 65535 | its port |
+| `backbone3` | `0x19` | on or off | backbone 3 |
+| `backbone3_host` | `0x1A` | text, up to 63 bytes | its host |
+| `backbone3_port` | `0x1B` | 1 to 65535 | its port |
+| `tcp_server` | `0x20` | on or off | the local TCP server |
+| `tcp_server_port` | `0x21` | 1 to 65535 | its port |
+| `mdns` | `0x22` | on or off | mDNS |
+| `mdns_hostname` | `0x23` | text, up to 32 bytes | the mDNS host name: a-z, 0-9, hyphens inside; empty for the node's own |
+| `probe` | `0x24` | on or off | answering `rnprobe` |
+| `lora_frequency_hz` | `0x30` | 137000000 to 1020000000 | in Hz |
+| `lora_bandwidth_hz` | `0x31` | 7800 to 500000 | in Hz, one the radio has: 7800, 10400, 15600, 20800, 31250, 41700, 62500, 125000, 250000, 500000 |
+| `lora_spreading_factor` | `0x32` | 5 to 12 |  |
+| `lora_coding_rate` | `0x33` | 5 to 8 | 5 to 8, for 4/5 to 4/8 |
+| `lora_tx_power_dbm` | `0x34` | 2 to 30 |  |
+| `airtime_limit_15s_percent` | `0x35` | 0 to 25, in tenths | 0: no limit |
+| `airtime_limit_1h_percent` | `0x36` | 0 to 25, in tenths | 0: no limit |
+| `transit_limit_1h_percent` | `0x37` | 0 to 25, in tenths | for traffic passing through; 0: no limit |
+| `ifac` | `0x40` | on or off | the interface access code |
+| `ifac_name` | `0x41` | text, up to 32 bytes | its network name |
+| `ifac_passphrase` | `0x42` | text; read back as set or not set, up to 32 bytes | its passphrase |
+| `advert` | `0x50` | on or off | announcing the node for maps |
+| `advert_latitude` | `0x51` | -90 to 90 | degrees, to six decimals |
+| `advert_longitude` | `0x52` | -180 to 180 | degrees, to six decimals |
+| `advert_jitter` | `0x53` | on or off | moving the announced place by about 0.5 km |
+| `advert_ifac` | `0x54` | on or off | the access code in the announce |
+| `telemetry` | `0x60` | on or off | telemetry |
+| `telemetry_announce_hours` | `0x61` | 0 to 24 | hours between announces of the node's LXMF address; 0: the default |
+| `telemetry_requester0` | `0x62` | an LXMF address, or `none` | an address that may ask for telemetry |
+| `telemetry_requester1` | `0x63` | an LXMF address, or `none` | an address that may ask for telemetry |
+| `telemetry_requester2` | `0x64` | an LXMF address, or `none` | an address that may ask for telemetry |
+| `telemetry_requester3` | `0x65` | an LXMF address, or `none` | an address that may ask for telemetry |
+| `display_blank_minutes` | `0x70` | 0 to 255 | 0: the display stays on |
+| `display_rotation` | `0x71` | 0 to 3 |  |
+| `battery_guard` | `0x78` | on or off | the battery guard |
+| `battery_guard_sleep_mv` | `0x79` | 2500 to 4500 | sleep below, in mV |
+| `battery_guard_wake_mv` | `0x7A` | 2500 to 4500 | wake above, in mV |
+| `battery_guard_check_minutes` | `0x7B` | 1 to 999 | minutes between looks while asleep |
+<!-- end of table -->
+
+A node without a part has no such setting: a V3 has no Bluetooth setting, a
+build without the battery guard none of the guard's.
+
+### Reading
+
+A settings request names up to as many settings as fit a message. The node
+answers with their values in the order asked, as many as fit one message;
+the updater sees which came and asks for the rest (all 51 take three or
+four answers). A setting the node does not have is answered with the length
+`0xFF`. A password or passphrase is never sent: its value in an answer is
+one byte, 1 when there is one and 0 when it is empty.
+
+### A change, on trial
+
+A wrong WiFi password or LoRa frequency sent to a node on a roof would cut
+it off for good. So a change runs on trial, as a new image does:
+
+1. **Set.** The node checks every value in the message first: a setting it
+   does not have, or a value the setting does not take, and nothing at all
+   is changed (reason 19, with the setting's number). Then it stores a
+   record of the old values, stores the new ones, answers (state 9), and
+   restarts after five seconds.
+2. **On trial.** After the restart the node runs with the new values (state
+   10) for the trial's length: 60 minutes unless the set says otherwise, at
+   least 5, at most a day.
+3. **Confirm**, and the new values stay. The updater does this as soon as the
+   node answers it with the new values, which shows they did not cut it off.
+4. **Otherwise the old values come back by themselves**, and the node
+   restarts with them: when the trial's time is over; at any restart during
+   the trial, whatever its cause (a crash with the new values among them);
+   or at once on a cancel. The status then carries flag `0x08` until the
+   next change.
+
+The **change id** is the first four bytes of the SHA-256 of the values as
+sent. Confirm and cancel name it, so that neither can end another change's
+trial.
+
+A change is one message: values of 268 bytes at most. A change of more is
+made in two, each with its own trial.
+
+The record of the old values is kept in non-volatile storage of its own
+(`nodeset`), written before the new values are. A node that loses power
+between the two comes up on trial with the old values still in place, and
+the trial ends as any other.
+
+While new settings are stored and the restart is ahead, or on trial, the
+node takes no other change, no restart command, and no update: an offer or
+an activation is answered with reason 15. And with an image on trial, being
+built or about to start, it takes no change of settings and no restart
+command, for the same reason: the restart would end that trial.
+
+Saving the setup page during a trial ends the trial with what the page
+saved: an operator at the node has the last word.
+
+### A restart
+
+The restart command restarts the node five seconds after its answer, and
+nothing else. It counts with the ticket, as every command: a recorded one
+sent again restarts nothing. The updater sends it once and does not send it
+again with a new ticket when the answer is lost, because the node that
+restarted has a new ticket and would restart a second time.
+
+### On a board
+
+Run on a Heltec V4.2 with LoRa only, through a gateway node, on 2026-12-05
+(the build itself sent to it as an update, 105 KB in 97 minutes):
+
+- all 51 settings read, in 5 seconds;
+- a change confirmed: stored, the restart, on trial and the confirmation
+  in 30 seconds, and the new value read back;
+- a change nobody confirmed, on a 5 minute trial: the node put the old
+  value back by itself and restarted, and its status said so;
+- a restart on command;
+- the first value set again and confirmed.
+
+**After a restart the node's first answer to the updater can take
+minutes**, there and after an update: 20 seconds once, 3½ to 4 minutes
+four times, and 23 minutes without the updater announcing again. Later
+answers come in a second or two. The node needs the way back to the
+updater, which it gets from the updater's announce, and over LoRa that
+announce comes through the gateway's limit on announces. So a trial is
+better not set shorter than about ten minutes over LoRa. What exactly the
+node waits for has not been read off a board's log yet.
+
 ## Taking the messages
 
 *Code: `FirmwareUpdateResponder.h`; `LxmfEndpoint.h` for the node's LXMF
@@ -454,6 +639,12 @@ tools/rgnode_update.py send v2.1.0-from-v2.0.0.rgfw <node> --sf 8 --bw 250 --air
 tools/rgnode_update.py activate v2.1.0-from-v2.0.0.rgfw <node>
 ```
 
+```
+tools/rgnode_update.py settings <node>                  # all its settings, or the ones named after it
+tools/rgnode_update.py set <node> bluetooth=on transit_limit_1h_percent=9.5
+tools/rgnode_update.py reboot <node>
+```
+
 `<node>` is the node's LXMF address. The updater keeps its identity in
 `~/.rgnode-update` (`--storage`), and nothing else: the node says how far it
 is, so every command can be interrupted and run again.
@@ -478,6 +669,12 @@ is, so every command can be interrupted and run again.
   answer, checks that its self-test passed, and confirms it. With
   `--no-confirm` it leaves it on trial; `confirm` and `cancel` are the other
   two endings. `--trial` sets the trial's length in minutes.
+- **`set`** sends the new values, waits for the node to answer with them
+  after its restart, and confirms them; `--no-confirm` leaves them on trial,
+  and `confirm-settings` and `cancel-settings` are the two endings. A
+  password is better not written in a command line: `set <node>
+  wifi_password` asks for it, and `wifi_password=@FILE` reads it from a
+  file.
 
 ## A node that restarts is found again by its announce
 
@@ -498,6 +695,14 @@ restarts a node six times in five minutes; `announce_rate_target` and
 - The updater asks for the node's path again whenever a message goes
   unanswered. A path request is answered with an announce that the rate does
   not apply to.
+- The updater also announces itself again when a node does not answer, no
+  more than once a minute. A node needs the way back to the updater to
+  answer it, and after a restart it may not have it: seen on two Heltec
+  V4.2s, a gateway and a LoRa-only node, each on trial after an update and
+  answering nobody for 13 and 23 minutes, until the next command was run
+  and announced. With the updater announcing again, the first answer after
+  a restart came in 3½ to 4 minutes over LoRa. Why the node's own request
+  for the updater's path is not answered sooner is not established yet.
 - More than five restarts within the hour, through a Python transport node
   the node is linked to by TCP, can leave it unreachable until its announces
   are an hour apart again. Do not start an image a sixth time in a row; find
@@ -551,6 +756,14 @@ No board is needed for any of these.
     of thousands of messages, restarts and power cuts in random order, in
     which the node must never start a slot that does not hold the image a
     signed manifest names.
+- `tests/native/test_node_settings.cpp`, with the others: every kind of
+  value taken and refused; a change confirmed, not confirmed in time,
+  cancelled, and ended by a restart during its trial; a change refused whole
+  for one bad value, a setting the board is without, or storage that fails;
+  power lost between the record and the values; the setup page saved during
+  a trial; a record that is not whole. `test_node_settings --table |
+  settings_table.py` checks that the firmware, the updater and the table
+  above have the same settings.
 - `tests/native/fw_real_images.sh OLD.bin NEW.bin ...` runs real app images
   through the same code on a flash the size of a V4's: the difference and
   the whole image, in 256-byte pieces, compared byte for byte with NEW.bin.
@@ -563,7 +776,13 @@ No board is needed for any of these.
   confirmation; a stranger and a forged sender; a recorded activation played
   back, which its used-up ticket makes count for nothing; an image that restarts on trial, and one nobody confirms, each going
   back to the old image; and a node with LoRa only, updated through a node
-  with a backbone. About ten minutes.
+  with a backbone. Then the settings (`--only settings`): read, all of them
+  and a stranger's request unanswered; a change confirmed and read back; no
+  update started during its trial; a bad value and a setting the board is
+  without refused; a restart on command, and its recording played back; a
+  change undone by a restart during its trial, one cancelled, and one whose
+  trial runs out; and an update sent afterwards. About fifteen minutes in
+  all.
 - `tests/qemu_update/run.sh` runs the update code on **an emulated ESP32-S3**
   (Espressif's QEMU) with the real bootloader, the V4's partition table and
   flash mode and 2 MB of PSRAM: a small program with `FwReceiver.h` and

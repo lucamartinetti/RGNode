@@ -1,6 +1,7 @@
 // microReticulum, by Chad Attermann, Apache-2.0 (lib/microReticulum/LICENSE).
-// Changed for RTNode (https://github.com/jrl290/RTNode-HeltecV4); the changes
-// are in RTNode's git history.
+// Changed for RTNode (https://github.com/jrl290/RTNode-HeltecV4), then for
+// RGNode (https://github.com/lucamartinetti/RGNode); the changes are in
+// RGNode's git history, which includes RTNode's.
 
 #pragma once
 
@@ -90,7 +91,7 @@ namespace RNS {
 		//void rpc_loop();
 		//void get_interface_stats() const;
 		const std::map<Bytes, std::deque<Transport::PathEntry>>& get_path_table() const;
-		const std::vector<std::pair<Bytes, Transport::RateEntry>>& get_rate_table() const;
+		const Transport::RateTable& get_rate_table() const;
 		bool drop_path(const Bytes& destination);
 		uint16_t drop_all_via(const Bytes& transport_hash);
 		void drop_announce_queues();

@@ -37,6 +37,10 @@ jobs:
         run: |
           c++ -std=c++17 -O2 -o "$RUNNER_TEMP/test_metrics" tests/native/test_metrics.cpp
           "$RUNNER_TEMP/test_metrics" --table | python tests/native/metrics_table.py
+      - name: Settings tables agree (firmware, updater, FIRMWARE_UPDATE.md)
+        run: |
+          c++ -std=c++17 -O2 -o "$RUNNER_TEMP/test_node_settings" tests/native/test_node_settings.cpp -lsodium
+          "$RUNNER_TEMP/test_node_settings" --table | python tests/native/settings_table.py
       - name: LXMF reads the node's telemetry reply and announce
         run: '"$RUNNER_TEMP/test_metrics" --emit | python tests/native/lxmf_vectors.py check'
       - name: Reticulum accepts the node's network stamps
