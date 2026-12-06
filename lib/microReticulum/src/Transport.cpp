@@ -210,6 +210,88 @@ static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
 // not known, and is taken as near.
 static inline bool far_ends(uint8_t a, uint8_t b) { return a > 1 && b > 1; }
 /*static*/ uint32_t Transport::_far_announces_refused	= 0;
+// Announce type filter (RETICULUM_BEHAVIOUR.md §15). Off unless a build sets
+// these: types are a comma-separated list of full names or <name hashes>.
+#ifndef RNS_ANNOUNCE_TYPES_IGNORED
+#define RNS_ANNOUNCE_TYPES_IGNORED ""
+#endif
+#ifndef RNS_ANNOUNCE_TYPES_ALLOWED
+#define RNS_ANNOUNCE_TYPES_ALLOWED ""
+#endif
+#ifndef RNS_ANNOUNCE_TYPES_REQUIRED_ONLY
+#define RNS_ANNOUNCE_TYPES_REQUIRED_ONLY 0
+#endif
+/*static*/ std::vector<Bytes> Transport::_ignored_types;
+/*static*/ std::vector<Bytes> Transport::_allowed_types;
+/*static*/ bool Transport::_required_types_only = (RNS_ANNOUNCE_TYPES_REQUIRED_ONLY != 0);
+/*static*/ uint32_t Transport::_announces_type_filtered = 0;
+
+// The name hash of a type: a full name, or <20 hex digits>. Empty for
+// neither.
+static Bytes destination_type_hash(const std::string& type) {
+	const size_t length = Type::Identity::NAME_HASH_LENGTH/8;
+	std::string text = type;
+	while (!text.empty() && text.front() == ' ') text.erase(text.begin());
+	while (!text.empty() && text.back() == ' ') text.pop_back();
+	if (text.empty()) return Bytes();
+	if (text.front() == '<') {
+		if (text.size() != 2 * length + 2 || text.back() != '>') return Bytes();
+		Bytes hash;
+		for (size_t i = 1; i + 1 < text.size(); i += 2) {
+			int value = 0;
+			for (size_t j = i; j < i + 2; j++) {
+				char c = text[j];
+				int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+				if (digit < 0) return Bytes();
+				value = value * 16 + digit;
+			}
+			hash.append((uint8_t)value);
+		}
+		return hash;
+	}
+	return Identity::full_hash(Bytes((const uint8_t*)text.data(), text.size())).left(length);
+}
+
+static void add_type(std::vector<Bytes>& list, const Bytes& hash) {
+	if (std::find(list.begin(), list.end(), hash) == list.end()) list.push_back(hash);
+}
+
+/*static*/ bool Transport::ignore_destination_type(const std::string& type) {
+	Bytes hash = destination_type_hash(type);
+	if (!hash) return false;
+	add_type(_ignored_types, hash);
+	return true;
+}
+
+/*static*/ bool Transport::allow_destination_type(const std::string& type) {
+	Bytes hash = destination_type_hash(type);
+	if (!hash) return false;
+	add_type(_allowed_types, hash);
+	return true;
+}
+
+/*static*/ void Transport::required_types_only(bool only) {
+	_required_types_only = only;
+	// The node's telemetry and updates need their requesters' announces.
+	if (only) allow_destination_type("lxmf.delivery");
+}
+
+/*static*/ void Transport::clear_destination_types() {
+	_ignored_types.clear();
+	_allowed_types.clear();
+}
+
+// Each type in a comma-separated list, to add.
+static void each_type(const char* list, bool (*add)(const std::string&)) {
+	std::string all(list), one;
+	for (size_t i = 0; i <= all.size(); i++) {
+		if (i == all.size() || all[i] == ',') {
+			if (!one.empty() && !add(one)) WARNING("Announce type filter: cannot read \"" + one + "\"");
+			one.clear();
+		}
+		else one += all[i];
+	}
+}
 /*static*/ double Transport::_last_saved				= 0.0;
 /*static*/ float Transport::_save_interval				= 3600.0;
 /*static*/ uint32_t Transport::_destination_table_crc	= 0;
@@ -361,6 +443,10 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 /*static*/ size_t Transport::_last_flash = 0;
 
 /*static*/ void Transport::start(const Reticulum& reticulum_instance) {
+	each_type(RNS_ANNOUNCE_TYPES_IGNORED, &Transport::ignore_destination_type);
+	each_type(RNS_ANNOUNCE_TYPES_ALLOWED, &Transport::allow_destination_type);
+	required_types_only(RNS_ANNOUNCE_TYPES_REQUIRED_ONLY != 0);
+
 	INFO("Transport starting...");
 	_jobs_running = true;
 	_owner = reticulum_instance;
@@ -1746,6 +1832,31 @@ static uint32_t ingress_dropped = 0;
 	// whitelist entry, no rebroadcast, and no signature check. A backbone's
 	// announces are let through by the firewall for whitelisted destinations
 	// only, and are not limited.
+	// Announce type filter (RETICULUM_BEHAVIOUR.md §15), before anything is
+	// kept for the announce or its signature is checked.
+	if (packet.packet_type() == Type::Packet::ANNOUNCE && (!_ignored_types.empty() || _required_types_only)) {
+		const size_t key_bytes = Type::Identity::KEYSIZE/8;
+		const size_t name_bytes = Type::Identity::NAME_HASH_LENGTH/8;
+		if (packet.data().size() >= key_bytes + name_bytes) {
+			const Bytes type = packet.data().mid(key_bytes, name_bytes);
+			bool keep = std::find(_ignored_types.begin(), _ignored_types.end(), type) == _ignored_types.end();
+			if (keep && _required_types_only) {
+				// A device directly on one of the node's own (LAN-side)
+				// interfaces is always heard.
+				const bool own_device = packet.hops() == 1 && packet.receiving_interface()
+				    && !is_backbone_interface(packet.receiving_interface());
+				keep = own_device || std::find(_allowed_types.begin(), _allowed_types.end(), type) != _allowed_types.end();
+			}
+			if (!keep) {
+				if (_announces_type_filtered++ % 64 == 0) {
+					NOTICEF("[TYPE] announce of type %s for %s not taken, %u so far", type.toHex().c_str(),
+					        packet.destination_hash().toHex().substr(0,8).c_str(), (unsigned)_announces_type_filtered);
+				}
+				return;
+			}
+		}
+	}
+
 	if (packet.packet_type() == Type::Packet::ANNOUNCE && packet.hops() > _path_table_max_hops
 	    && packet.receiving_interface() && !is_backbone_interface(packet.receiving_interface())
 	    && _destination_table.find(packet.destination_hash()) == _destination_table.end()) {

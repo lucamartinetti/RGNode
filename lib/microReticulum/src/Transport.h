@@ -550,6 +550,19 @@ namespace RNS {
 		inline static uint8_t path_table_max_hops() { return _path_table_max_hops; }
 		inline static void path_table_max_hops(uint8_t hops) { _path_table_max_hops = hops; }
 		inline static uint32_t far_announces_refused() { return _far_announces_refused; }
+		// Announce type filter (RETICULUM_BEHAVIOUR.md §15). A type is a
+		// full name ("lxmf.delivery") or its name hash in hex between angle
+		// brackets ("<6ec60bc318e2c0f0d908>"). They return false for neither.
+		static bool ignore_destination_type(const std::string& type);
+		static bool allow_destination_type(const std::string& type);
+		// Only allowed types, and those of the node's own devices. Turning
+		// it on allows lxmf.delivery, which the node's telemetry and
+		// updates need.
+		static void required_types_only(bool only);
+		inline static bool required_types_only() { return _required_types_only; }
+		static void clear_destination_types();
+		// Announces the filter dropped.
+		inline static uint32_t announces_type_filtered() { return _announces_type_filtered; }
 		// CBA TEST
 		static inline void identity(Identity& identity) { _identity = identity; }
 
@@ -720,6 +733,10 @@ namespace RNS {
 		static bool _sending_far;
 		static bool _outbound_far;   // the packet outbound() sends is a far path request
 		static uint32_t _far_announces_refused;
+		static std::vector<Bytes> _ignored_types;
+		static std::vector<Bytes> _allowed_types;
+		static bool _required_types_only;
+		static uint32_t _announces_type_filtered;
 		static double _last_saved;
 		static float _save_interval;
 		static uint32_t _destination_table_crc;

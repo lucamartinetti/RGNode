@@ -6,6 +6,18 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- An announce type filter, as in Reticulum 1.6.1's `[filter]`
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §15): announces of
+  ignored destination types are dropped on arrival, before the signature
+  check; with "required only" on, so are those of every type not allowed,
+  except from the node's own devices. Off by default. Build flags
+  `RNS_ANNOUNCE_TYPES_IGNORED`, `RNS_ANNOUNCE_TYPES_ALLOWED` (lists of full
+  names or `<name hashes>`) and `RNS_ANNOUNCE_TYPES_REQUIRED_ONLY`.
+
 ## 2.0.2 (2026-12-05)
 
 ### Added
