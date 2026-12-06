@@ -128,6 +128,12 @@ CUSTOM_LABEL = "rgnode"
 OLD_CUSTOM_LABEL = "rtnode"   # RTNode's firmware, and RGNode before 2.0.0
 
 ANNOUNCE_INTERVAL = 2 * 60 * 60
+# serve: how soon after its last announce the collector announces again once
+# a node that had been answering leaves a request unanswered. The node may
+# have lost the way back, and learns a new one from an announce it has not
+# heard before. No sooner than an hour: transport nodes pass a destination's
+# announces on once an hour and count earlier ones against it.
+ANNOUNCE_SOONER_INTERVAL = 60 * 60
 # How often a path is asked for again while a request waits for one. Reticulum
 # passes on a request for the same path once in 20 seconds.
 PATH_REQUEST_EVERY = 30
@@ -350,9 +356,12 @@ class Collector:
         self.router.announce(self.address)
         self.announced_at = time.time()
 
-    def announce_if_due(self):
-        if time.time() - self.announced_at >= ANNOUNCE_INTERVAL:
-            self.announce()
+    def announce_if_due(self, sooner=False):
+        """Announces when the last announce is old enough. True when it did."""
+        if not announce_due(time.time(), self.announced_at, sooner):
+            return False
+        self.announce()
+        return True
 
     def _delivered(self, message):
         # A reply counts only when LXMF validated its signature, it comes
@@ -433,6 +442,12 @@ class Collector:
         return True
 
 
+def announce_due(now, announced_at, sooner=False):
+    """Whether the collector is to announce: every ANNOUNCE_INTERVAL, or, with
+    `sooner`, ANNOUNCE_SOONER_INTERVAL after its last announce."""
+    return now - announced_at >= (ANNOUNCE_SOONER_INTERVAL if sooner else ANNOUNCE_INTERVAL)
+
+
 def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None, clock=time.time, sleep=time.sleep, count=None):
     """Asks every node once an interval, for ever or `count` times.
 
@@ -440,18 +455,34 @@ def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None,
     after each of retry_after's waits in turn, as long as that leaves the
     next round alone: a request lost to a path that was not there yet, or to
     a node that had just started, then costs minutes and not a whole
-    interval. When a node answers, the time is written to state_path."""
+    interval. When a node answers, the time is written to state_path.
+
+    When a node that had been answering leaves every request of a round
+    unanswered, the collector's next announce comes sooner, once
+    (announce_due()): a node that was moved, or whose neighbour is gone, may
+    still get the requests and send its answers along a route that no longer
+    works, and it takes a new route from an announce it has not heard before."""
+    lost = set()    # nodes that stopped answering, with no announce since
+
     def ask(node, request):
+        answering = node.up
         answered = collector.pull(node, timeout)
         collector.log("%s: %s%s" % (node.name, "answered in %.1f s" % node.duration if answered else "no answer",
                                     "" if request == 1 else " (request %d of this round)" % request))
         if answered and state_path:
             save_last_answers(state_path, nodes, collector.log)
+        if answered:
+            lost.discard(node.name)
+        elif answering:
+            lost.add(node.name)
         return answered
 
     done = 0
     while count is None or done < count:
-        collector.announce_if_due()
+        if collector.announce_if_due(sooner=bool(lost)):
+            if lost:
+                collector.log("announced sooner: %s stopped answering" % ", ".join(sorted(lost)))
+            lost.clear()
         started = clock()
         unanswered = [node for node in nodes if not ask(node, 1)]
         for retry, wait in enumerate(retry_after):

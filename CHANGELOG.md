@@ -6,6 +6,39 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- A node that was moved, or whose neighbour was gone, went on answering its
+  telemetry requesters and updaters along the old route for up to a day,
+  while their requests reached it through another neighbour: every request
+  made the routes through the interface it came over count as fresh, the
+  one that no longer worked too, and of its up to three routes the node
+  prefers the one with the fewest hops. Seen on a Heltec V4.2 moved out of
+  direct reach of its collector: requests that arrived through a public
+  gateway were proved, and no reply came back. A reply now asks for an
+  acknowledgement, and while the last one went unacknowledged the node
+  keeps to the route of the requester's newest announce, as Reticulum
+  does, asks its neighbours for a newer one no more than once in 10
+  minutes, and holds the reply up to 10 seconds for it. A route whose
+  replies are acknowledged is left alone, and no route is dropped for want
+  of an acknowledgement alone
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back").
+  Not run on a board yet.
+- A proof without a packet hash was checked against every receipt the node
+  had open, a signature check each. It is now checked against the receipt
+  of the packet it is addressed to. It mattered little while the node asked
+  for few receipts; with one for each reply, every proof passing through a
+  node would have cost it a signature check.
+
+### Changed
+
+- `tools/rgnode_telemetry.py serve` announces sooner, once, when a node
+  that had been answering leaves every request of a round unanswered: no
+  sooner than an hour after its last announce, where it otherwise waits two.
+  A node takes a new way back only from an announce it has not heard before.
+
 ## 2.0.3 (2026-12-06)
 
 ### Added

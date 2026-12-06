@@ -255,9 +255,10 @@ static void verify() {
         done();
         return;
     }
-    // It is the updater's. It came over this interface: the path back
-    // through it works.
-    RNS::Transport::heard_from(updater.peer.address, state->current.packet.receiving_interface());
+    // It is the updater's. It came over this interface, so the paths back
+    // through it count as fresh; unless the last answer went unacknowledged
+    // (LxmfEndpoint.h, "The way back").
+    lxmf_endpoint::heard(updater.peer.address, updater.peer.way, state->current.packet.receiving_interface());
     state->timestamp = message.timestamp;
     state->taken++;
 
@@ -326,6 +327,9 @@ static void prove() {
 static void reply() {
     Updater& updater = state->updaters[state->current.updater];
     const double now = RNS::Utilities::OS::time();
+    // The last answer went unacknowledged and a newer route was asked for:
+    // this one waits a few seconds for it.
+    if (lxmf_endpoint::awaiting_route(updater.peer.address, updater.peer.way)) { return; }
     // Never without a path: a packet with none goes out on every interface.
     if (!RNS::Transport::has_path(updater.peer.address)) {
         if (!state->waiting) {

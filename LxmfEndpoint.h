@@ -22,6 +22,7 @@
 #include <Identity.h>
 #include <Destination.h>
 #include <Packet.h>
+#include <Interface.h>
 #include <Transport.h>
 #include <Log.h>
 #include <Utilities/OS.h>
@@ -44,9 +45,26 @@ static const double   PATH_REQUEST_INTERVAL_S = 30;
 // The addresses the firewall is to let through are mentioned this often
 // (Transport::firewall_mention).
 static const double   MENTION_INTERVAL_S    = 30;
+// While somebody's last answer went unacknowledged: how often the node asks
+// its neighbours for a newer route to them, and how long an answer waits
+// for one (WayBack).
+static const double   ROUTE_ASK_INTERVAL_S  = 10 * 60;
+static const double   ROUTE_WAIT_S          = 10;
 // The first announce waits for the radio and the backbone to come up.
 static const double   FIRST_ANNOUNCE_S      = 30;
 static const uint32_t DEFAULT_ANNOUNCE_INTERVAL_S = 2UL * 60UL * 60UL;
+
+// What the node knows of the way back to somebody it answers: whether the
+// last answer got there, and when it last asked for a newer route.
+struct WayBack {
+    RNS::PacketReceipt receipt = {RNS::Type::NONE};    // of the last answer sent
+    RNS::Bytes         sent_with;        // the newest announce heard when that answer went
+    RNS::Bytes         asked_with;       // and when a newer route was last asked for
+    RNS::Interface     heard_on = {RNS::Type::NONE};   // where the peer's last message came in, while an answer waits
+    double             asked_at = 0;
+    double             wait_until = 0;   // an answer waits until then for a newer route; 0: for none
+    bool               asked = false;
+};
 
 // Somebody the node answers: a telemetry requester, an updater.
 struct Peer {
@@ -55,6 +73,7 @@ struct Peer {
     RNS::Destination delivery = {RNS::Type::NONE};     // where messages to it go
     double           path_requested_at = 0;
     bool             path_requested = false;
+    WayBack          way;
 };
 
 // Is given every LXMF message that arrives at the address, as LxmfLite read
@@ -173,6 +192,83 @@ inline void ask_for(Peer& peer) {
     RNS::Transport::request_path(peer.address);
 }
 
+// ─── The way back ───────────────────────────────────────────────────────────
+// An answer goes along the route the node has to whoever asked. That route
+// came with an announce, perhaps a day ago, and what asks can arrive long
+// after the route has stopped working: the node was moved, or the neighbour
+// the route goes through is gone, and the requests come through another.
+// Nothing in a request says which neighbour passed it on, so the node cannot
+// answer "the way it came".
+//
+// What it can tell is whether its last answer arrived: the peer's LXMF
+// acknowledges the packet. While the last answer went unacknowledged,
+//
+//  - the route of the peer's newest announce is the only one kept, as in
+//    Reticulum, where a newer announce replaces the path even over more
+//    hops. Otherwise the node prefers the route with the fewest hops, which
+//    after a move is the old one;
+//  - if no newer announce has come since that answer, the node asks its
+//    neighbours for the peer's path, no more than once in
+//    ROUTE_ASK_INTERVAL_S, and the answer waits up to ROUTE_WAIT_S for what
+//    they say. A neighbour answers with the newest announce it holds.
+//
+// A route is never dropped for want of an acknowledgement alone: on a link
+// that loses most of what comes down it, the acknowledgement is lost more
+// often than the answer.
+
+// Whether the last answer sent was left unacknowledged.
+inline bool unacknowledged(const WayBack& way) {
+    return way.receipt && way.receipt.status() == RNS::Type::PacketReceipt::FAILED;
+}
+
+// A message that only the peer at `address` can have sent has arrived over
+// `interface`: its signature was checked. Call before answering it.
+inline void heard(const RNS::Bytes& address, WayBack& way, const RNS::Interface& interface) {
+    if (way.wait_until == 0 && unacknowledged(way)) {
+        RNS::Transport::keep_newest_path(address);
+        const double now = RNS::Utilities::OS::time();
+        const RNS::Bytes newest = RNS::Transport::newest_path_announce(address);
+        // With no route left the answer asks for one itself, and waits longer.
+        if (newest && newest == way.sent_with && (!way.asked || now - way.asked_at >= ROUTE_ASK_INTERVAL_S)) {
+            way.asked = true;
+            way.asked_at = now;
+            way.asked_with = newest;
+            way.wait_until = now + ROUTE_WAIT_S;
+            RNS::verbose("[LXMF] The last answer to " + address.toHex().substr(0, 8) + " was not acknowledged: asking for a newer route");
+            RNS::Transport::request_path(address);
+        }
+    }
+    if (way.wait_until != 0) {
+        // The paths back count as fresh when the wait is over, not now:
+        // Transport takes a path heard from since a path request was made
+        // as that request's answer, and does not send it.
+        way.heard_on = interface;
+        return;
+    }
+    // It came over this interface: the paths back through it count as fresh.
+    RNS::Transport::heard_from(address, interface);
+}
+
+// Whether an answer to the peer is to wait a little longer: a newer route
+// was asked for and has not come. When it comes, it is the one kept.
+inline bool awaiting_route(const RNS::Bytes& address, WayBack& way) {
+    if (way.wait_until == 0) { return false; }
+    const bool came = RNS::Transport::newest_path_announce(address) != way.asked_with;
+    if (!came && RNS::Utilities::OS::time() < way.wait_until) { return true; }
+    way.wait_until = 0;
+    if (came) { RNS::Transport::keep_newest_path(address); }
+    RNS::Transport::heard_from(address, way.heard_on);
+    way.heard_on = {RNS::Type::NONE};
+    return false;
+}
+
+// An answer has just been sent in `packet`: its receipt says later whether
+// it was acknowledged.
+inline void sent(const RNS::Bytes& address, WayBack& way, const RNS::Packet& packet) {
+    way.receipt = packet.receipt();
+    way.sent_with = RNS::Transport::newest_path_announce(address);
+}
+
 enum class Known : uint8_t {
     Yes,
     NotYet,     // its announce has not been heard; it was asked for
@@ -224,14 +320,17 @@ inline RNS::Bytes sign_for(const Peer& peer, const uint8_t* list, size_t list_le
     return message;
 }
 
-// Sends what sign_for() made, in one packet, without a receipt: whether it
-// arrived is for the peer to notice. One key agreement. Never call it
-// without a path to the peer: a packet with none goes out on every interface.
+// Sends what sign_for() made, in one packet. Its receipt says whether the
+// peer acknowledged it (WayBack); the message is not sent again. One key
+// agreement. Never call it without a path to the peer: a packet with none
+// goes out on every interface.
 inline bool send_to(Peer& peer, const RNS::Bytes& message) {
     RNS::Packet packet(peer.delivery, message, RNS::Type::Packet::DATA, RNS::Type::Packet::CONTEXT_NONE,
-                       RNS::Type::Transport::BROADCAST, RNS::Type::Packet::HEADER_1, {RNS::Bytes::NONE}, false);
+                       RNS::Type::Transport::BROADCAST, RNS::Type::Packet::HEADER_1, {RNS::Bytes::NONE}, true);
     packet.send();
-    return packet.sent();
+    if (!packet.sent()) { return false; }
+    sent(peer.address, peer.way, packet);
+    return true;
 }
 
 } // namespace lxmf_endpoint

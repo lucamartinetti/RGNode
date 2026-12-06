@@ -3228,6 +3228,15 @@ static uint32_t ingress_dropped = 0;
 							receipt_validated = receipt.validate_proof_packet(packet);
 						}
 					}
+					else if (packet.destination_type() != Type::Destination::LINK
+					         && receipt.truncated_hash() != packet.destination_hash()) {
+						// An implicit proof names no packet, but it is
+						// addressed to the start of the hash of the one it
+						// proves (a link's packet's, to the link). Only the
+						// receipt of that packet can match: the others are
+						// spared a signature check each, for every proof
+						// that passes through while a receipt is open.
+					}
 					else {
 						// TODO: This looks like it should actually
 						// be rewritten when implicit proofs are added.
@@ -4001,6 +4010,32 @@ Deregisters an announce handler.
 		}
 	}
 	return found;
+}
+
+/*static*/ Bytes Transport::newest_path_announce(const Bytes& destination_hash) {
+	auto iter = _destination_table.find(destination_hash);
+	if (iter == _destination_table.end()) return Bytes();
+	const double now = OS::time();
+	for (const auto& entry : iter->second) {
+		if (!entry.is_expired(now)) return entry.packet_hash;
+	}
+	return Bytes();
+}
+
+/*static*/ bool Transport::keep_newest_path(const Bytes& destination_hash) {
+	auto iter = _destination_table.find(destination_hash);
+	if (iter == _destination_table.end()) return false;
+
+	auto& deque = iter->second;
+	const double now = OS::time();
+	auto newest = std::find_if(deque.begin(), deque.end(),
+		[now](const PathEntry& e) { return !e.is_expired(now); });
+	if (newest == deque.end() || deque.size() == 1) return false;
+
+	const PathEntry kept = *newest;
+	deque.clear();
+	deque.push_back(kept);
+	return true;
 }
 
 /*static*/ bool Transport::mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface /*= {}*/) {

@@ -434,6 +434,15 @@ namespace RNS {
 		// now: outbound() then sends a packet back on the best of them,
 		// once, without asking for the path again. False without such a path.
 		static bool heard_from(const Bytes& destination_hash, const Interface& interface);
+		// The announce the newest path to a destination came from (its
+		// packet's hash); empty with no path. A destination's paths are in
+		// the order their announces were taken, newest first.
+		static Bytes newest_path_announce(const Bytes& destination_hash);
+		// Drops every path to a destination but the one from the newest
+		// announce taken, which is the one path Reticulum itself would
+		// have: there a newer announce replaces the path, also when it came
+		// over more hops. True when a path went.
+		static bool keep_newest_path(const Bytes& destination_hash);
 		static bool mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface = {});
 		//static void request_path(const Bytes& destination_hash, const Interface& on_interface = {Type::NONE}, const Bytes& tag = {}, bool recursive = false);
 		// far: a request passed on for someone beyond another transport node

@@ -53,26 +53,39 @@ class Clock:
 
 
 class FakeCollector:
-    """Stands in for Collector: a node answers the requests of a round that `answers` lists for it."""
+    """Stands in for Collector: a node answers the requests of a round that `answers` lists for it.
 
-    def __init__(self, clock, answers):
+    `answers` is one {node: requests answered} for every round, or a list of them, one a round
+    (the last one for the rounds after it). Its announces are the real collector's rule, on the
+    test's clock."""
+
+    def __init__(self, clock, answers, interval=1800):
         self.clock = clock
         self.answers = answers
+        self.interval = interval
         self.asked = []          # (seconds since the start, node)
+        self.announced = []      # seconds since the start
+        self.announced_at = float("-inf")
         self.in_round = {}
         self.lines = []
 
-    def announce_if_due(self):
-        self.in_round = {}
+    def announce_if_due(self, sooner=False):
+        if not collector.announce_due(self.clock.now, self.announced_at, sooner):
+            return False
+        self.announced_at = self.clock.now
+        self.announced.append(round(self.clock.now - 1000))
+        return True
 
     def log(self, text):
         self.lines.append(text)
 
     def pull(self, node, timeout):
         node.requests += 1
-        self.in_round[node.name] = self.in_round.get(node.name, 0) + 1
+        this_round = int((self.clock.now - 1000) // self.interval)
+        answers = self.answers[min(this_round, len(self.answers) - 1)] if isinstance(self.answers, list) else self.answers
+        self.in_round[this_round, node.name] = request = self.in_round.get((this_round, node.name), 0) + 1
         self.asked.append((round(self.clock.now - 1000), node.name))
-        if self.in_round[node.name] in self.answers.get(node.name, ()):
+        if request in answers.get(node.name, ()):
             self.clock.now += 2
             node.up, node.duration, node.last_reply = True, 2.0, self.clock.now
             node.answers += 1
@@ -185,6 +198,40 @@ def retry_checks(work):
     fake, nodes, clock = run({"a": {1}, "b": {1}}, count=2)
     check("the second round begins one interval after the first",
           fake.asked == [(0, "a"), (2, "b"), (1800, "a"), (1802, "b")], fake.asked)
+
+    # The collector's announces: every two hours, and sooner, once, after a
+    # node that had been answering was silent for a whole round.
+    both = {"a": {1}, "b": {1}}
+    fake, nodes, clock = run(both, count=9)
+    check("every node answers: the collector announces at the start and every two hours",
+          fake.announced == [0, 7200, 14400], fake.announced)
+
+    fake, nodes, clock = run([both, {"a": {1}, "b": {2}}, both], count=9)
+    check("a node that missed one request and answered the next of the round: no announce sooner",
+          fake.announced == [0, 7200, 14400], fake.announced)
+
+    fake, nodes, clock = run([both, {"a": {1}}], count=9)
+    check("a node that stops answering: the next announce comes an hour after the last, then every two hours again",
+          fake.announced == [0, 3600, 10800], fake.announced)
+    check("and the log says why",
+          fake.lines.count("announced sooner: b stopped answering") == 1
+          and fake.lines.index("announced sooner: b stopped answering") > fake.lines.index("b: no answer"), fake.lines)
+
+    fake, nodes, clock = run([both, both, both, both, {"a": {1}}], count=9)
+    check("a node that stops answering just after an announce: the next one waits until an hour after it",
+          fake.announced == [0, 7200, 10800], fake.announced)
+
+    fake, nodes, clock = run([both, both, both, both, {"a": {1}}, both], count=9)
+    check("and does not come sooner when the node answers again before then",
+          fake.announced == [0, 7200, 14400], fake.announced)
+
+    fake, nodes, clock = run({"a": {1}}, count=9)
+    check("a node that has not answered since the collector started brings no announce sooner",
+          fake.announced == [0, 7200, 14400], fake.announced)
+
+    check("the rule itself: two hours, or one when sooner",
+          not collector.announce_due(7199, 0) and collector.announce_due(7200, 0)
+          and not collector.announce_due(3599, 0, sooner=True) and collector.announce_due(3600, 0, sooner=True))
 
 
 def decode_checks():
