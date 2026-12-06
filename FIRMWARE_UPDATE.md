@@ -703,6 +703,14 @@ restarts a node six times in five minutes; `announce_rate_target` and
   and announced. With the updater announcing again, the first answer after
   a restart came in 3½ to 4 minutes over LoRa. Why the node's own request
   for the updater's path is not answered sooner is not established yet.
+- From 2.0.3 an RGNode transport node keeps the same rate
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §13), and it counts the
+  updater's announces like any other's: behind such a gateway the repeat
+  announces are passed on while the allowance lasts (six, then about one an
+  hour), and past that the node gets the updater's key and path by asking,
+  which the rate does not apply to. The two have not run together on boards
+  yet: the 3½ to 4 minutes above were measured through a gateway on 2.0.2,
+  which kept no such rate.
 - More than five restarts within the hour, through a Python transport node
   the node is linked to by TCP, can leave it unreachable until its announces
   are an hour apart again. Do not start an image a sixth time in a row; find
