@@ -1,6 +1,7 @@
 #pragma once
 
-// The little MessagePack a link speaks (Link.cpp): its RTT, and a request
+// The little MessagePack a link speaks (Link.cpp), and a tunnel synthesis
+// extension (a map; Transport.cpp): a link's RTT, and a request
 // ([time, path hash, data]) or a response ([request id, data]), written the
 // way Reticulum's umsgpack writes them (floats as float64, bytes as bin) and
 // read whatever way a peer wrote them. Every read checks what is left; a
@@ -12,6 +13,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <string>
 
 namespace RNS { namespace Utilities { namespace Pack {
 
@@ -38,6 +40,32 @@ namespace RNS { namespace Utilities { namespace Pack {
 			else if (size <= 0xffff) { _out << (uint8_t)0xc5; big_endian(size, 2); }
 			else { _out << (uint8_t)0xc6; big_endian(size, 4); }
 			if (size) _out << data;
+		}
+
+		void map(size_t count) {
+			if (count < 16) { _out << (uint8_t)(0x80 | count); }
+			else if (count <= 0xffff) { _out << (uint8_t)0xde; big_endian(count, 2); }
+			else { _out << (uint8_t)0xdf; big_endian(count, 4); }
+		}
+
+		// A whole number, at least 0, in the smallest form (as umsgpack).
+		void whole(uint64_t value) {
+			if (value <= 0x7f) { _out << (uint8_t)value; }
+			else if (value <= 0xff) { _out << (uint8_t)0xcc; big_endian(value, 1); }
+			else if (value <= 0xffff) { _out << (uint8_t)0xcd; big_endian(value, 2); }
+			else if (value <= 0xffffffffULL) { _out << (uint8_t)0xce; big_endian(value, 4); }
+			else { _out << (uint8_t)0xcf; big_endian(value, 8); }
+		}
+
+		void flag(bool value) { _out << (uint8_t)(value ? 0xc3 : 0xc2); }
+
+		void str(const std::string& text) {
+			const size_t size = text.size();
+			if (size < 32) { _out << (uint8_t)(0xa0 | size); }
+			else if (size <= 0xff) { _out << (uint8_t)0xd9; big_endian(size, 1); }
+			else if (size <= 0xffff) { _out << (uint8_t)0xda; big_endian(size, 2); }
+			else { _out << (uint8_t)0xdb; big_endian(size, 4); }
+			if (size) _out << Bytes((const uint8_t*)text.data(), size);
 		}
 
 		// bin, or nil for an absent value (as umsgpack writes None).
@@ -70,6 +98,72 @@ namespace RNS { namespace Utilities { namespace Pack {
 			if (head == 0xdc) return length(2, count);
 			if (head == 0xdd) return length(4, count);
 			return fail();
+		}
+
+		bool map(size_t& count) {
+			uint8_t head;
+			if (!byte(head)) return false;
+			if ((head & 0xf0) == 0x80) { count = head & 0x0f; return true; }
+			if (head == 0xde) return length(2, count);
+			if (head == 0xdf) return length(4, count);
+			return fail();
+		}
+
+		// What kind the next value is, without reading it.
+		enum Kind { KIND_NONE, KIND_NIL, KIND_FLAG, KIND_INTEGER, KIND_FLOAT, KIND_STRING, KIND_BINARY, KIND_ARRAY, KIND_MAP, KIND_OTHER };
+		Kind peek() const {
+			if (!_ok || _at >= _size) return KIND_NONE;
+			const uint8_t head = _data[_at];
+			if (head <= 0x7f || head >= 0xe0 || (head >= 0xcc && head <= 0xd3)) return KIND_INTEGER;
+			if ((head & 0xf0) == 0x80 || head == 0xde || head == 0xdf) return KIND_MAP;
+			if ((head & 0xf0) == 0x90 || head == 0xdc || head == 0xdd) return KIND_ARRAY;
+			if ((head & 0xe0) == 0xa0 || (head >= 0xd9 && head <= 0xdb)) return KIND_STRING;
+			if (head >= 0xc4 && head <= 0xc6) return KIND_BINARY;
+			if (head == 0xca || head == 0xcb) return KIND_FLOAT;
+			if (head == 0xc2 || head == 0xc3) return KIND_FLAG;
+			if (head == 0xc0) return KIND_NIL;
+			return KIND_OTHER;
+		}
+
+		bool flag(bool& value) {
+			uint8_t head;
+			if (!byte(head)) return false;
+			if (head == 0xc2 || head == 0xc3) { value = head == 0xc3; return true; }
+			return fail();
+		}
+
+		// A str (not bin), as text.
+		bool str(std::string& out) {
+			if (peek() != KIND_STRING) return fail();
+			Bytes raw;
+			if (!bin(raw)) return false;
+			out.assign((const char*)raw.data(), raw.size());
+			return true;
+		}
+
+		// Passes over the next value, whatever it is, nested ones included
+		// (up to a depth, so a crafted input cannot run the stack out).
+		bool skip(int depth = 0) {
+			if (depth > 8) return fail();
+			size_t count = 0;
+			Bytes ignored;
+			double number_ignored;
+			bool flag_ignored;
+			switch (peek()) {
+			case KIND_NIL: { uint8_t b; return byte(b); }
+			case KIND_FLAG: return flag(flag_ignored);
+			case KIND_INTEGER: case KIND_FLOAT: return number(number_ignored);
+			case KIND_STRING: case KIND_BINARY: return bin(ignored);
+			case KIND_ARRAY:
+				if (!array(count)) return false;
+				for (size_t i = 0; i < count; i++) if (!skip(depth + 1)) return false;
+				return true;
+			case KIND_MAP:
+				if (!map(count)) return false;
+				for (size_t i = 0; i < 2 * count; i++) if (!skip(depth + 1)) return false;
+				return true;
+			default: return fail();
+			}
 		}
 
 		// A number of any MessagePack kind (float, or a whole number), as a double.

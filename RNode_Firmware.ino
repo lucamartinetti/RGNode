@@ -1406,6 +1406,9 @@ void setup() {
       identity_keep::NvsCopy identity_copy;
       identity_keep::restore(identity_copy);
 #endif
+      // The name and version this node gives in tunnel synthesis
+      // (RETICULUM_BEHAVIOUR.md §14).
+      RNS::Transport::implementation("RGNode", FW_RELEASE_TAG);
       reticulum.start();
 #ifdef FIREWALL_MODE
       identity_keep::keep(identity_copy);

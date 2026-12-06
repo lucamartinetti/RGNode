@@ -4,6 +4,7 @@
 // RGNode's git history, which includes RTNode's.
 
 #include "Transport.h"
+#include "Utilities/Pack.h"
 #include "Link.h"
 
 #include "Reticulum.h"
@@ -223,6 +224,10 @@ static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
 // not known, and is taken as near.
 static inline bool far_ends(uint8_t a, uint8_t b) { return a > 1 && b > 1; }
 /*static*/ uint32_t Transport::_far_announces_refused	= 0;
+/*static*/ std::string Transport::_implementation_name = "RGNode";
+/*static*/ std::string Transport::_implementation_version = "0";
+/*static*/ uint32_t Transport::_tunnel_synthesis_rejected = 0;
+/*static*/ Bytes Transport::_tunnel_synthesize_hash;
 /*static*/ double Transport::_last_saved				= 0.0;
 /*static*/ float Transport::_save_interval				= 3600.0;
 /*static*/ uint32_t Transport::_destination_table_crc	= 0;
@@ -448,6 +453,7 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 	_control_destinations.insert(tunnel_synthesize_destination);
 	// CBA ACCUMULATES
 	_control_hashes.insert(tunnel_synthesize_destination.hash());
+	_tunnel_synthesize_hash = tunnel_synthesize_destination.hash();
 	DEBUG("Created transport-specific tunnel synthesize destination " + tunnel_synthesize_destination.hash().toHex());
 
 	_jobs_running = false;
@@ -496,6 +502,15 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 	}
 	release_held_announces();
 	work_on_stamps();
+	// A connection just made sends its tunnel synthesis (RETICULUM_BEHAVIOUR.md
+	// §14). Outside jobs(): outbound() waits while _jobs_running is set.
+	for (auto it = _interfaces.begin(); it != _interfaces.end(); ++it) {
+		Interface& interface = it->second;
+		if (interface.wants_tunnel()) {
+			interface.wants_tunnel(false);
+			synthesize_tunnel(interface);
+		}
+	}
 }
 
 // Set while a held announce is let back in through inbound(), which then
@@ -1927,7 +1942,13 @@ static uint32_t ingress_dropped = 0;
 				// Otherwise only allowed if at least one address in the
 				// packet is already whitelisted (WL#1 or WL#2) or is an
 				// active link. No other gates.
-				if (!any_known && !answers_us) {
+				// A tunnel synthesis is for this node itself and goes no
+				// further: one is let in on each connection until one has
+				// been taken (RETICULUM_BEHAVIOUR.md §14).
+				const bool synthesis_for_us = packet.destination_hash() == _tunnel_synthesize_hash
+				    && packet.packet_type() == Type::Packet::DATA
+				    && !packet.receiving_interface().remote_transport();
+				if (!any_known && !answers_us && !synthesis_for_us) {
 					++_firewall_blocked;
 					WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - WL-BLOCK hops=" + std::to_string(packet.hops()) + " sz=" + std::to_string(packet.raw().size()));
 					return;
@@ -3133,14 +3154,106 @@ static uint32_t ingress_dropped = 0;
 	// }
 }
 
-/*static*/ void Transport::synthesize_tunnel(const Interface& interface) {
-// TODO
+// ── Tunnel synthesis (RETICULUM_BEHAVIOUR.md §14) ─────────────────────────
 
+// The extension's keys: those of an interface discovery announce (§5).
+static const uint8_t TUNNEL_EXT_TRANSPORT = 0x01;
+static const uint8_t TUNNEL_EXT_PR_COST   = 0xFA;
+static const uint8_t TUNNEL_EXT_DST_COST  = 0xFB;
+static const uint8_t TUNNEL_EXT_VERSION   = 0xFC;
+static const uint8_t TUNNEL_EXT_IMPL      = 0xFD;
+static const size_t TUNNEL_KEY_BYTES  = Type::Identity::KEYSIZE/8;            // 64
+static const size_t TUNNEL_IF_BYTES   = Type::Identity::HASHLENGTH/8;         // 32
+static const size_t TUNNEL_RAND_BYTES = Type::Identity::TRUNCATED_HASHLENGTH/8; // 16
+static const size_t TUNNEL_SIG_BYTES  = Type::Identity::SIGLENGTH/8;          // 64
+static const size_t TUNNEL_FIXED_BYTES = TUNNEL_KEY_BYTES + TUNNEL_IF_BYTES + TUNNEL_RAND_BYTES + TUNNEL_SIG_BYTES;
+
+/*static*/ Bytes Transport::tunnel_synthesis_data(const Interface& interface) {
+	Utilities::Pack::Writer ext;
+	ext.map(5);
+	ext.whole(TUNNEL_EXT_IMPL);      ext.str(_implementation_name);
+	ext.whole(TUNNEL_EXT_VERSION);   ext.str(_implementation_version);
+	ext.whole(TUNNEL_EXT_TRANSPORT); ext.flag(Reticulum::transport_enabled());
+	ext.whole(TUNNEL_EXT_DST_COST);  ext.float64(_announce_cost / 256.0);
+	ext.whole(TUNNEL_EXT_PR_COST);   ext.float64(_path_request_cost / 256.0);
+
+	Bytes named;  // public key, interface hash, random bytes
+	named << _identity.get_public_key() << interface.get_hash() << Identity::get_random_hash();
+	Bytes signed_part = named + ext.bytes();
+	Bytes data = named + _identity.sign(signed_part) + ext.bytes();
+	return data;
+}
+
+/*static*/ void Transport::synthesize_tunnel(const Interface& interface) {
+	if (!_identity || !interface) return;
+	Destination synthesize({Type::NONE}, Type::Destination::OUT, Type::Destination::PLAIN, APP_NAME, "tunnel.synthesize");
+	Packet packet(synthesize, interface, tunnel_synthesis_data(interface), Type::Packet::DATA, Type::Packet::CONTEXT_NONE,
+	              Type::Transport::BROADCAST, Type::Packet::HEADER_1);
+	packet.send();
+	DEBUG("[TUNNEL] synthesis sent on " + interface.toString());
+}
+
+// Whether a name or version is something a node would show as it is:
+// printable ASCII, not empty, not long.
+static bool tunnel_text_ok(const std::string& text) {
+	if (text.empty() || text.size() > 64) return false;
+	for (char c : text) if (c < 0x20 || c > 0x7e) return false;
+	return true;
 }
 
 /*static*/ void Transport::tunnel_synthesize_handler(const Bytes& data, const Packet& packet) {
-// TODO
+	if (!packet.receiving_interface()) return;
+	auto tunnel_reject = [](const char* why, const Packet& packet) {
+		uint32_t n = ++_tunnel_synthesis_rejected;
+		if (n % 16 == 1) {
+			NOTICE(std::string("[TUNNEL] synthesis on ") + packet.receiving_interface().toString() + " rejected: " + why
+			       + " (" + std::to_string(n) + " so far)");
+		}
+	};
+	if (data.size() < TUNNEL_FIXED_BYTES) { tunnel_reject("too short", packet); return; }
+	if (data.size() > Type::Reticulum::MDU) { tunnel_reject("too long", packet); return; }
 
+	const Bytes public_key = data.left(TUNNEL_KEY_BYTES);
+	const size_t signature_at = TUNNEL_KEY_BYTES + TUNNEL_IF_BYTES + TUNNEL_RAND_BYTES;
+	const Bytes signature = data.mid(signature_at, TUNNEL_SIG_BYTES);
+	const Bytes extension = data.size() > TUNNEL_FIXED_BYTES ? data.mid(TUNNEL_FIXED_BYTES) : Bytes();
+	const Bytes signed_part = data.left(signature_at) + extension;
+
+	Identity remote(false);
+	remote.load_public_key(public_key);
+	if (!remote.pub() || !remote.validate(signature, signed_part)) { tunnel_reject("bad signature", packet); return; }
+
+	std::string implementation, version;
+	bool is_transport = false;
+	double dst_cost = 0, pr_cost = 0;
+	if (extension) {
+		Utilities::Pack::Reader reader(extension);
+		size_t entries = 0;
+		if (!reader.map(entries)) { tunnel_reject("extension not a map", packet); return; }
+		uint8_t seen = 0;  // one bit per required key
+		for (size_t i = 0; i < entries; i++) {
+			if (reader.peek() != Utilities::Pack::Reader::KIND_INTEGER) { tunnel_reject("extension key not a number", packet); return; }
+			double key_number = 0;
+			reader.number(key_number);
+			const int key = (int)key_number;
+			bool ok = true;
+			if (key == TUNNEL_EXT_IMPL) { ok = reader.str(implementation) && tunnel_text_ok(implementation); seen |= 1; }
+			else if (key == TUNNEL_EXT_VERSION) { ok = reader.str(version) && tunnel_text_ok(version) && version[0] >= '0' && version[0] <= '9'; seen |= 2; }
+			else if (key == TUNNEL_EXT_TRANSPORT) { ok = reader.flag(is_transport); seen |= 4; }
+			else if (key == TUNNEL_EXT_DST_COST) { ok = reader.peek() == Utilities::Pack::Reader::KIND_FLOAT && reader.number(dst_cost); seen |= 8; }
+			else if (key == TUNNEL_EXT_PR_COST) { ok = reader.peek() == Utilities::Pack::Reader::KIND_FLOAT && reader.number(pr_cost); seen |= 16; }
+			else { ok = reader.skip(); }
+			if (!ok) { tunnel_reject("extension entry of the wrong kind", packet); return; }
+		}
+		if (seen != 31) { tunnel_reject("extension misses an entry", packet); return; }
+	}
+
+	const_cast<Interface&>(packet.receiving_interface()).remote(remote.hash(), implementation, version);
+	char costs[48];
+	snprintf(costs, sizeof(costs), "costs %.2f/%.2f", dst_cost, pr_cost);
+	NOTICE("[TUNNEL] " + packet.receiving_interface().toString() + " is " + remote.hash().toHex()
+	       + (extension ? " (" + implementation + " " + version + ", transport " + (is_transport ? "on, " : "off, ") + costs + ")"
+	                    : std::string(" (no implementation info)")));
 }
 
 /*static*/ void Transport::handle_tunnel(const Bytes& tunnel_id, const Interface& interface) {

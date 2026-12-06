@@ -33,6 +33,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   showed an RGNode as "unknown implementation". Reticulum 1.6.1 connects by
   itself only to implementations it knows, so it still does not auto-connect
   to an RGNode unless told to (`autoconnect_unverified_implementations`).
+- Tunnel synthesis ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §14):
+  when the node connects to a backbone over TCP it first sends one signed
+  packet saying which transport node it is, that it runs RGNode and which
+  version, and the stamp costs it asks, as Reticulum 1.6.1 nodes do. The
+  backbone showed an RGNode as "Unknown implementation, unknown version".
+  The node also reads and checks the one the far end sends, and logs it
+  as a `[TUNNEL]` line. As a TCP server it does not send its own back (it
+  would reach every client). RGNode keeps no tunnels.
 
 ### Fixed
 

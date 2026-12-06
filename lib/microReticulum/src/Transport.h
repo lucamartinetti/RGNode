@@ -382,7 +382,14 @@ namespace RNS {
 		//static void inbound(const Bytes& raw, const Interface& interface = {Type::NONE});
 		static void inbound(const Bytes& raw, const Interface& interface);
 		static void inbound(const Bytes& raw);
+		// Tunnel synthesis (RETICULUM_BEHAVIOUR.md §14).
 		static void synthesize_tunnel(const Interface& interface);
+		static Bytes tunnel_synthesis_data(const Interface& interface);
+		// The implementation name and version this node gives in it.
+		inline static void implementation(const std::string& name, const std::string& version) { _implementation_name = name; _implementation_version = version; }
+		inline static const std::string& implementation_name() { return _implementation_name; }
+		inline static const std::string& implementation_version() { return _implementation_version; }
+		inline static uint32_t tunnel_synthesis_rejected() { return _tunnel_synthesis_rejected; }
 		static void tunnel_synthesize_handler(const Bytes& data, const Packet& packet);
 		static void handle_tunnel(const Bytes& tunnel_id, const Interface& interface);
 		static void register_interface(Interface& interface);
@@ -714,6 +721,10 @@ namespace RNS {
 		static bool _sending_far;
 		static bool _outbound_far;   // the packet outbound() sends is a far path request
 		static uint32_t _far_announces_refused;
+		static std::string _implementation_name;
+		static std::string _implementation_version;
+		static uint32_t _tunnel_synthesis_rejected;
+		static Bytes _tunnel_synthesize_hash;
 		static double _last_saved;
 		static float _save_interval;
 		static uint32_t _destination_table_crc;
