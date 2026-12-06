@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.3",
+    "name": "v2.0.3 \u2014 settings and a restart from the updater, announce rate limiting, and the node says it is RGNode",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-06T10:50:32Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v2.0.2",
     "name": "v2.0.2 \u2014 an airtime limit for traffic passing through, and the backbone keeps reaching LoRa devices after a restart",
     "stability": "beta",
