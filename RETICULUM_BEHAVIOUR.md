@@ -900,3 +900,46 @@ taken on that connection; a TCP client connection forgets the far end's
 when it is made again. A bad one is counted and logged (one in 16)
 and otherwise ignored: Reticulum drops the connection on a bad signature,
 RGNode leaves that to the far end, whose packet it was.
+
+## 15. Announce type filter
+
+*Code: the type filter at the top of `Transport::inbound()`, and
+`ignore_destination_type()`, `allow_destination_type()` and
+`required_types_only()` in `Transport.cpp`. Test:
+`tests/host/test_announce_type_filter.cpp`.*
+
+Reticulum 1.6.1 lets a node drop the announces of destination types it does
+not want, as early as it can: an announce carries the *name hash* of its
+type (the first 10 bytes of the SHA-256 of the full name, such as
+`lxmf.delivery`) right after the public key, so the type is known before the
+signature is checked. RGNode can do the same. It is off unless a build turns
+it on; with nothing set, every type is taken, as before.
+
+A type is given by its full name, or by its name hash as 20 hex digits
+between angle brackets (`<…>`), for a type whose name is not known.
+
+**Ignored types.** An announce of an ignored type is dropped on arrival, on
+every interface, whoever sent it.
+
+**Required only.** With this on, an announce is taken only when its type is
+allowed, or when it comes straight from a device on one of the node's own
+interfaces (LoRa, Bluetooth, the local TCP server: one hop, as it arrives).
+A neighbour on the backbone is not one of the node's own devices. Turning it
+on also allows `lxmf.delivery`: the node's telemetry and updates need the
+announces of the addresses they answer.
+
+An announce that is dropped is dropped before ingress control (§1), the
+distance limit (§10) and the firewall, and nothing is kept for it: no path,
+no identity, no rebroadcast. That holds for path responses too, so the node
+cannot find a path to a type it does not take. One dropped in 64 is logged:
+`[TYPE] announce of type <name hash> for <destination> not taken, <n> so
+far`; `Transport::announces_type_filtered()` counts them all.
+
+| Build flag | Default | |
+|---|---|---|
+| `RNS_ANNOUNCE_TYPES_IGNORED` | `""` | a comma-separated list of types always dropped |
+| `RNS_ANNOUNCE_TYPES_ALLOWED` | `""` | a comma-separated list of types taken when required only is on |
+| `RNS_ANNOUNCE_TYPES_REQUIRED_ONLY` | 0 | 1: only allowed types, and the node's own devices |
+
+PlatformIO passes build flags through a shell: a `<name hash>` in them
+needs quoting, or the shell takes `<` for a redirection.

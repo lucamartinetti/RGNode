@@ -41,6 +41,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   The node also reads and checks the one the far end sends, and logs it
   as a `[TUNNEL]` line. As a TCP server it does not send its own back (it
   would reach every client). RGNode keeps no tunnels.
+- An announce type filter, as in Reticulum 1.6.1's `[filter]`
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §15): announces of
+  ignored destination types are dropped on arrival, before the signature
+  check; with "required only" on, so are those of every type not allowed,
+  except from the node's own devices. Off by default. Build flags
+  `RNS_ANNOUNCE_TYPES_IGNORED`, `RNS_ANNOUNCE_TYPES_ALLOWED` (lists of full
+  names or `<name hashes>`) and `RNS_ANNOUNCE_TYPES_REQUIRED_ONLY`.
 
 ### Fixed
 
