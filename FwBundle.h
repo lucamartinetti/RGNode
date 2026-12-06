@@ -308,9 +308,16 @@ enum Message : uint8_t {
     CONFIRM        = 0x05,   // keep the image that is on trial
     CANCEL         = 0x06,   // drop the update; on trial: go back now
     INFO_REQUEST   = 0x07,
+    // Settings and a restart, from the updater (NodeSettings.h).
+    SETTINGS_REQUEST = 0x08, // the numbers of the settings asked for
+    SETTINGS_SET     = 0x09, // new values, to run on trial after a restart
+    SETTINGS_CONFIRM = 0x0A, // keep the values that are on trial
+    SETTINGS_CANCEL  = 0x0B, // on trial: back to the old values now
+    REBOOT           = 0x0C, // restart the node
     // From the node.
     STATUS         = 0x10,
     INFO           = 0x11,
+    SETTINGS       = 0x12,   // the values asked for
 };
 static const uint8_t KIND_MASK = 0x7F;
 static const uint8_t REPORT    = 0x80;   // on a data message: answer with a status
@@ -365,6 +372,10 @@ enum class State : uint8_t {
     Restarting = 6,
     Trial      = 7,   // running the new image, not yet confirmed
     Failed     = 8,
+    // Of a change of settings (NodeSettings.h); the status then carries the
+    // change's id where an update's goes.
+    SettingsRestarting = 9,   // new values are stored and the node is about to restart with them
+    SettingsTrial      = 10,  // running with the new values, not yet confirmed
 };
 
 enum class Reason : uint8_t {
@@ -387,11 +398,14 @@ enum class Reason : uint8_t {
     Memory        = 16,
     SelfTest      = 17,
     OldTicket     = 18,   // a command with a ticket that is not the node's now: not taken
+    BadSetting    = 19,   // a setting the node does not have, or a value it does not take; the status's
+                          // progress is the setting's number
 };
 
 static const uint8_t FLAG_FELL_BACK   = 0x01;   // the last update started was given up for the old image
 static const uint8_t FLAG_SELF_TEST   = 0x02;   // the update code's self-test passed (on trial)
 static const uint8_t FLAG_CHARGING    = 0x04;
+static const uint8_t FLAG_SETTINGS_REVERTED = 0x08;   // the last change of settings was undone
 
 struct Status {
     State    state;
@@ -484,6 +498,66 @@ inline bool read_command(const uint8_t* data, size_t length, Command& out) {
         default:
             return false;
     }
+}
+
+// ─── Settings and a restart ─────────────────────────────────────────────────
+// What these carry is NodeSettings.h's: a setting is a number, and a value is
+// a number, a length and the bytes.
+static const size_t CHANGE_ID_LENGTH = 4;
+// A set is its kind, the trial's minutes, the values, and the ticket last, as
+// in every command.
+static const size_t SETTINGS_SET_HEADER = 1 + 2;
+
+struct SettingsCommand {
+    uint8_t        kind;
+    uint32_t       ticket;                       // not in a request
+    uint16_t       trial_minutes;                // SETTINGS_SET only; 0: the node's default
+    uint8_t        change_id[CHANGE_ID_LENGTH];  // SETTINGS_CONFIRM and SETTINGS_CANCEL
+    const uint8_t* bytes;                        // a request's numbers, or a set's values
+    size_t         length;
+};
+
+inline bool is_settings(uint8_t kind) { return kind >= SETTINGS_REQUEST && kind <= REBOOT; }
+
+inline bool read_settings_command(const uint8_t* data, size_t length, SettingsCommand& out) {
+    if (data == nullptr || length < 1) { return false; }
+    memset(&out, 0, sizeof(out));
+    out.kind = data[0];
+    switch (data[0]) {
+        case SETTINGS_REQUEST:
+            if (length < 2) { return false; }
+            out.bytes = data + 1;
+            out.length = length - 1;
+            return true;
+        case SETTINGS_SET:
+            if (length <= SETTINGS_SET_HEADER + TICKET_LENGTH) { return false; }
+            out.trial_minutes = detail::get16(data + 1);
+            out.bytes = data + SETTINGS_SET_HEADER;
+            out.length = length - SETTINGS_SET_HEADER - TICKET_LENGTH;
+            out.ticket = detail::get32(data + length - TICKET_LENGTH);
+            return true;
+        case SETTINGS_CONFIRM:
+        case SETTINGS_CANCEL:
+            if (length != 1 + CHANGE_ID_LENGTH + TICKET_LENGTH) { return false; }
+            memcpy(out.change_id, data + 1, CHANGE_ID_LENGTH);
+            out.ticket = detail::get32(data + 5);
+            return true;
+        case REBOOT:
+            if (length != 1 + TICKET_LENGTH) { return false; }
+            out.ticket = detail::get32(data + 1);
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The answer to a request: the values, as NodeSettings.h wrote them. Returns
+// its length, or 0 when it does not fit.
+inline size_t write_settings(uint8_t* out, size_t capacity, const uint8_t* values, size_t length) {
+    if (capacity < 1 + length || 1 + length > CUSTOM_DATA_MAX) { return 0; }
+    out[0] = SETTINGS;
+    if (length > 0) { memcpy(out + 1, values, length); }
+    return 1 + length;
 }
 
 // A status, STATUS_LENGTH bytes.

@@ -21,10 +21,11 @@ plain Python instances (stamp_agent.py).
 Each line of the output is one thing the node should or should not have
 done. run_update.sh builds the node and calls this.
 
-    update_interop.py --node HOST_NODE [--python PY] [--only gateway,lora-only]
+    update_interop.py --node HOST_NODE [--python PY] [--only gateway,lora-only,settings]
 
-HOST_NODE must be built with -DFWUPDATE_TRIAL_MINUTES_MIN=1, so that a trial
-can run out within the test. --python needs rns 1.6.1 and lxmf 1.3.1, or
+HOST_NODE must be built with -DFWUPDATE_TRIAL_MINUTES_MIN=1 and
+-DNODE_SETTINGS_TRIAL_MINUTES_MIN=1, so that a trial can run out within the
+test. --python needs rns 1.6.1 and lxmf 1.3.1, or
 later, with `cryptography` and `detools`.
 """
 import argparse
@@ -46,14 +47,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("rgnode_bundle", os.path.join(HERE, "..", "..", "tools", "rgnode_bundle.py"))
 bundle_tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bundle_tool)
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+import rgnode_update  # noqa: E402  (the settings' names; it starts no Reticulum by itself)
 
 SLOT = 256 * 1024              # host_node's app slots (HostBoard in host_node.cpp)
 STAGING = 64 * 1024
 BOARD = "host_node"
-IDLE, OFFERED, CHECKING, RECEIVING, BUILDING, READY, RESTARTING, TRIAL, FAILED = range(9)
-FLAG_FELL_BACK, FLAG_SELF_TEST = 0x01, 0x02
+IDLE, OFFERED, CHECKING, RECEIVING, BUILDING, READY, RESTARTING, TRIAL, FAILED, SETTINGS_RESTARTING, SETTINGS_TRIAL = range(11)
+FLAG_FELL_BACK, FLAG_SELF_TEST, FLAG_SETTINGS_REVERTED = 0x01, 0x02, 0x08
 ACTIVATE = 0x04
-OLD_TICKET = 18
+BUSY, OLD_TICKET, BAD_SETTING = 15, 18, 19
 
 
 def often(interfaces):
@@ -402,9 +405,143 @@ def lora_only(binary, python, work, port, report):
             agent.stop()
 
 
+def settings(binary, python, work, port, report):
+    """A node's settings read and changed by its updater, and a restart (NodeSettings.h)."""
+    lan_port, wan_port, far_port = port, port + 1, port + 2
+    images = [generate(1, 60000)]
+    images.append(changed(images[0], 10))
+    public_key, bundles, _ = make_bundles(work, images)
+    agents = []
+    node = None
+    try:
+        server = Agent(python, "server", config(True, often(tcp_server("backbone", wan_port, "gateway") + tcp_server("far", far_port)), True), work)
+        agents.append(server)
+        phone = Agent(python, "phone", config(False, tcp_server("lan", lan_port)), work)
+        agents.append(phone)
+        if not server.wait("ready", 30) or not phone.wait("ready", 30):
+            raise RuntimeError("the server or the phone did not start")
+        updater = Updater(python, "updater", config(False, tcp_client("far", far_port)), work, os.path.join(work, "updater-storage"))
+        agents.append(updater)
+        stranger = Updater(python, "stranger", config(False, tcp_client("far", far_port)), work, os.path.join(work, "stranger-storage"))
+        agents.append(stranger)
+        updater_ready = updater.wait("ready", 60)
+        stranger_ready = stranger.wait("ready", 60)
+        if not updater_ready or not stranger_ready:
+            raise RuntimeError("an updater did not start")
+
+        node = Node(binary, work, "node", lan_port, wan_port, [updater_ready["address"]], public_key, images[0])
+        address = node.address()
+
+        def name_running():
+            return node.said("HOSTNODE settings ").split(" name ", 1)[1]
+
+        # Reading.
+        names = ["name", "bluetooth", "wifi_password", "ifac_passphrase", "ethernet", "lora_bandwidth_hz", "transit_limit_1h_percent",
+                 "telemetry_requester0", "advert_latitude"]
+        got = updater.call("settings", 300, address=address, names=names)
+        report.check("read", got["ok"] and got["values"] == {
+            "name": "host node", "bluetooth": "off", "wifi_password": "set (not shown)", "ifac_passphrase": "not set",
+            "ethernet": "not on this node", "lora_bandwidth_hz": "125000", "transit_limit_1h_percent": "0.0",
+            "telemetry_requester0": "none", "advert_latitude": "0.000000"}, json.dumps(got.get("values", got.get("error"))))
+        everything = [row[1] for row in rgnode_update.SETTINGS_TABLE]
+        got = updater.call("settings", 120, address=address, names=everything)
+        report.check("read-all", got["ok"] and len(got["values"]) == len(everything),
+                     "%s settings in several answers" % len(got.get("values", [])) if got["ok"] else got.get("error"))
+        answer = stranger.call("raw", address=address, data="0801")
+        report.check("only-the-listed", answer["ok"] and not answer["replied"], "a stranger's request for a setting: answered %s" % answer.get("replied"))
+
+        # A change, confirmed.
+        change = [["name", "terrace"], ["bluetooth", "on"], ["transit_limit_1h_percent", "9.5"], ["wifi_password", "a new password"],
+                  ["telemetry_requester0", "ab" * 16], ["advert_latitude", "-45.123456"]]
+        status = updater.call("set", address=address, values=change)
+        report.check("change-taken", status["ok"] and status["state"] == SETTINGS_RESTARTING, status.get("text", status.get("error")))
+        change_id = status.get("change_id", "00000000")
+        restarted(node, report, "restarted-with-it")
+        report.check("runs-with-it", name_running() == "terrace" and " phase 2 " in node.said("HOSTNODE settings "), node.said("HOSTNODE settings "))
+        status = updater.call("await_settings", 120, address=address, change_id=change_id)
+        report.check("on-trial", status["ok"] and status["state"] == SETTINGS_TRIAL and status["update_id"] == change_id and status["progress"] == 60,
+                     status.get("text", status.get("error")))
+        offer = updater.call("raw", address=address, data="04" + "00000000" + "0000", ticket=True)
+        report.check("no-update-meanwhile", offer["ok"] and offer.get("status", {}).get("reason") == BUSY and offer["status"]["state"] == SETTINGS_TRIAL,
+                     "an activation during the trial: %s" % offer.get("status", {}).get("text"))
+        status = updater.call("confirm_settings", address=address, change_id=change_id)
+        report.check("confirmed", status["ok"] and status["state"] == IDLE and not status["flags"] & FLAG_SETTINGS_REVERTED,
+                     status.get("text", status.get("error")))
+        got = updater.call("settings", address=address, names=[name for name, _ in change])
+        report.check("read-back", got["ok"] and got["values"] == {
+            "name": "terrace", "bluetooth": "on", "transit_limit_1h_percent": "9.5", "wifi_password": "set (not shown)",
+            "telemetry_requester0": "ab" * 16, "advert_latitude": "-45.123456"}, json.dumps(got.get("values", got.get("error"))))
+        node.restart()
+        report.check("stays", name_running() == "terrace" and " phase 0 " in node.said("HOSTNODE settings "), node.said("HOSTNODE settings "))
+
+        # What is not taken. (A status first: the node drew a new ticket as it started.)
+        updater.call("status", 120, address=address)
+        status = updater.call("raw", address=address, data="09" + "0000" + "3201" + "63", ticket=True)
+        report.check("bad-value", status["ok"] and status.get("status", {}).get("reason") == BAD_SETTING and status["status"]["progress"] == 0x32
+                     and not node.ended(1), status.get("status", {}).get("text"))
+        status = updater.call("raw", address=address, data="09" + "0000" + "0501" + "01", ticket=True)
+        report.check("not-on-this-board", status["ok"] and status.get("status", {}).get("reason") == BAD_SETTING and status["status"]["progress"] == 0x05,
+                     status.get("status", {}).get("text"))
+        updater.call("status", address=address)
+        taken = updater.call("raw", address=address, data="0c", ticket=True, kind="new")
+        report.check("reboot", taken["ok"] and taken.get("status", {}).get("state") == RESTARTING, taken.get("status", {}).get("text"))
+        restarted(node, report, "reboot-restarts")
+        updater.call("status", 120, address=address)
+        again = updater.call("raw", address=address, kind="again")
+        report.check("played-back", again["ok"] and again.get("status", {}).get("reason") == OLD_TICKET and not node.ended(8),
+                     "the recorded restart command, sent again: %s" % again.get("status", {}).get("text"))
+        report.check("nothing-changed", name_running() == "terrace", node.said("HOSTNODE settings "))
+
+        # A change that is not confirmed: the node restarts during its trial.
+        status = updater.call("set", address=address, values=[["name", "cut off"], ["lora_spreading_factor", "11"]])
+        report.check("second-change", status["ok"] and status["state"] == SETTINGS_RESTARTING, status.get("text", status.get("error")))
+        change_id = status.get("change_id", "00000000")
+        restarted(node, report, "second-restarted")
+        report.check("second-runs", name_running() == "cut off", node.said("HOSTNODE settings "))
+        node.said("HOSTNODE update ")
+        node.restart()              # the power goes, or it crashes with the new values
+        restarted(node, report, "restart-during-trial", 15)
+        report.check("old-values-back", name_running() == "terrace" and " phase 3 " in node.said("HOSTNODE settings "), node.said("HOSTNODE settings "))
+        status = updater.call("status", 120, address=address)
+        report.check("says-it-was-undone", status["ok"] and status["state"] == IDLE and status["flags"] & FLAG_SETTINGS_REVERTED,
+                     status.get("text", status.get("error")))
+
+        # Cancelled.
+        status = updater.call("set", address=address, values=[["name", "third"]])
+        change_id = status.get("change_id", "00000000")
+        restarted(node, report, "third-restarted")
+        status = updater.call("await_settings", 120, address=address, change_id=change_id)
+        report.check("third-on-trial", status["ok"] and status["state"] == SETTINGS_TRIAL, status.get("text", status.get("error")))
+        status = updater.call("cancel_settings", address=address, change_id=change_id)
+        report.check("cancelled", status["ok"] and status["state"] == RESTARTING and status["flags"] & FLAG_SETTINGS_REVERTED,
+                     status.get("text", status.get("error")))
+        restarted(node, report, "cancel-restarts")
+        report.check("cancel-old-values", name_running() == "terrace", node.said("HOSTNODE settings "))
+
+        # Not confirmed in time: the trial runs out (one minute in this build).
+        status = updater.call("set", address=address, values=[["name", "fourth"]], trial=1)
+        change_id = status.get("change_id", "00000000")
+        restarted(node, report, "fourth-restarted")
+        report.check("fourth-runs", name_running() == "fourth", node.said("HOSTNODE settings "))
+        ended = node.ended(90)
+        report.check("trial-runs-out", ended and node.lines()[-1].startswith("HOSTNODE restart"), "ended by itself: %s" % ended)
+        node.restart()
+        report.check("ran-out-old-values", name_running() == "terrace" and " phase 3 " in node.said("HOSTNODE settings "), node.said("HOSTNODE settings "))
+
+        # An update still goes through afterwards.
+        answer = updater.call("send", 300, address=address, bundle=bundles[0])
+        report.check("update-after", answer["ok"] and answer.get("state") == READY, answer.get("text", answer.get("error")))
+    finally:
+        if node:
+            node.stop()
+        for agent in agents:
+            agent.stop()
+
+
 RUNS = [
     ("gateway", "a node with a backbone, updated from the backbone", gateway),
     ("lora-only", "a node with LoRa only, updated through a node with a backbone", lora_only),
+    ("settings", "a node's settings read and changed by its updater, and a restart", settings),
 ]
 
 
@@ -412,7 +549,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--node", required=True, help="host_node, built with -DFWUPDATE_TRIAL_MINUTES_MIN=1")
     parser.add_argument("--python", default=sys.executable, help="a Python with rns 1.6.1, lxmf 1.3.1, cryptography and detools")
-    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only (default: both)")
+    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, settings (default: all)")
     parser.add_argument("--base-port", type=int, default=4610)
     args = parser.parse_args()
 

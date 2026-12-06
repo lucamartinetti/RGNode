@@ -6,9 +6,34 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.3 (not yet released)
+
+### Added
+
+- Settings and a restart from the updater
+  ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Settings and a restart"): an
+  address listed as an updater may read the node's settings, change them,
+  and restart the node, with messages of the same kind as an update's, each
+  command with the node's ticket. A change runs on trial: the node keeps the
+  old values, restarts with the new ones, and puts the old ones back by
+  itself unless the updater confirms the change (after 60 minutes unless
+  the change says otherwise, at any restart during the trial, or on a
+  cancel). So a change that cuts a node off undoes itself. Every setting of
+  the setup page can be read and changed this way but the firmware updates'
+  own (on or off, the updaters, the release keys): those are changed on the
+  page only. `tools/rgnode_update.py` has `settings`, `set`,
+  `confirm-settings`, `cancel-settings` and `reboot`. V4 and V4 R8, where
+  firmware updates are on. Run on a Heltec V4.2 over LoRa: read, a change
+  confirmed, one left to run out, a restart.
 
 ### Fixed
+
+- `tools/rgnode_update.py`: a node that had just restarted (on trial after
+  an update, or with new settings) could go unanswered for as long as the
+  command ran: 13 and 23 minutes on two boards, until another command was
+  run. The node needs the way back to the updater, which the updater's
+  announce brings, and the updater announced once, as it started. It now
+  announces again when a node does not answer, no more than once a minute.
 
 - Announce rate limiting did nothing: the check was a stub, so the node
   passed on every fresh announce of every destination, however often it

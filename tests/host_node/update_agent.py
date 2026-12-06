@@ -156,6 +156,24 @@ def main():
             return status_fields(updater.status(address))
         if cmd == "raw":
             return raw(command, address)
+        # Settings and a restart.
+        if cmd == "settings":
+            names = command["names"]
+            got = updater.settings(address, [rgnode_update.setting_named(name)[0] for name in names])
+            return dict(values={name: rgnode_update.decode_setting(rgnode_update.setting_named(name)[0],
+                                                                    got.get(rgnode_update.setting_named(name)[0])) for name in names})
+        if cmd == "set":
+            values = b"".join(rgnode_update.encode_setting(name, text) for name, text in command["values"])
+            change_id, status = updater.set_settings(address, values, command.get("trial", 0))
+            return dict(status_fields(status), change_id=change_id.hex())
+        if cmd == "await_settings":
+            return status_fields(updater.await_settings_trial(address, bytes.fromhex(command["change_id"]), patience=command.get("timeout", 60)))
+        if cmd == "confirm_settings":
+            return status_fields(updater.confirm_settings(address, bytes.fromhex(command["change_id"])))
+        if cmd == "cancel_settings":
+            return status_fields(updater.cancel_settings(address, bytes.fromhex(command["change_id"])))
+        if cmd == "reboot":
+            return dict(text=updater.reboot(address))
         bundle = bundle_of(command)
         if cmd == "send":
             updater.lose = command.get("lose", 0.0)
