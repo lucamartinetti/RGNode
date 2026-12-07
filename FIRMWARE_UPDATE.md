@@ -624,6 +624,18 @@ in 400 seconds; with one that announced once, before the node was there,
 the whole update went through (`tests/host_node`, run `quiet`). Not run on
 a board.
 
+The case itself is played through on a host with the node built from
+v2.0.2 (`tests/host_node/run_one_way.sh`; CONTRACT_TESTS.md, "A neighbour
+that is heard and does not hear"): after one announce of the updater the
+node gives no status, for as long as announces go on coming; a day after
+the last one it is updated in one run of an updater that does not
+announce. Two things it needs showed there. A neighbour that hears the
+node must know the updater: one that had never heard it left the node's
+question unanswered, and one announce followed by a quiet day put that
+right. And the node does not take that neighbour's answer while the
+announce in it is among the last 16 it took, of any destination: on a
+channel that others use that is a matter of minutes.
+
 An updater that is a client of a running Reticulum instance is known to
 that instance from the moment it starts, without `--announce`: a client
 registers its address with the instance it is a client of, and that does
