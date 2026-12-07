@@ -6,6 +6,20 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Changed
+
+- The telemetry collector (`tools/rgnode_telemetry.py serve`) keeps a
+  reply that comes after its request was given up. It waited two minutes
+  for each reply and logged a later one as "answers no request: ignored",
+  so a node whose replies took longer over a slow way gave no reading at
+  all. Seen with a node reached over a public gateway: its one reply in a
+  day came by radio, five minutes after the request, and was thrown away.
+  A late reply is now a reading, logged as `answered late`, with the time
+  since the node's last request as its answer time; it brings no sooner
+  announce when the node's next request goes unanswered.
+
 ## 2.0.4 (2026-12-07)
 
 ### Fixed

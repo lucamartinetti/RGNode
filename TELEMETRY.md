@@ -93,7 +93,12 @@ the node's code and the collector are also tested on a host against LXMF
    asked again in the same round, 2, 5 and 10 minutes after each request it
    left unanswered (`--retry-after`), as long as that fits before the next
    round: a request lost to a path that was not there yet, or to a node
-   that had just started, costs minutes and not the interval. When each
+   that had just started, costs minutes and not the interval. A reply
+   that comes after its request was given up (the collector waits
+   `--timeout` seconds, 120 unless told otherwise, and a reply over a slow
+   way can take minutes) is a reading all the same: the log says
+   `answered late`, and its answer time is the time since the node's last
+   request. When each
    node last answered is kept in `--storage` (`last_answers.json`), so a
    restarted collector still gives it out.
 
