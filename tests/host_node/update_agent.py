@@ -198,6 +198,8 @@ def main():
                 return dict(messages=updater.sent - sent_before, lost=updater.lost, stopped=True)
             finally:
                 updater.lose = 0.0
+        if cmd == "update":
+            return status_fields(updater.update(address, bundle, command.get("trial", 0), gates=command.get("gates"), progress=write_log))
         if cmd == "activate":
             return status_fields(updater.activate(address, bundle, command.get("trial", 0)))
         if cmd == "await_trial":
@@ -222,6 +224,12 @@ def main():
             continue
         if cmd == "announces":
             emit(event="announces", id=command.get("id"), ok=True, count=updater.announces)
+            continue
+        if cmd == "hours":
+            # Whether the updater would send at each of these times, with --hours as given.
+            updater.hours = tuple(command["hours"])
+            emit(event="hours", id=command.get("id"), ok=True, sends=[updater.in_hours(at) for at in command["times"]])
+            updater.hours = None
             continue
         try:
             emit(event=cmd, id=command.get("id"), ok=True, **run(command))

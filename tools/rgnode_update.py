@@ -7,6 +7,7 @@
     rgnode_update.py send BUNDLE NODE            send a bundle, or the rest of it, until the node has built the image
     rgnode_update.py activate BUNDLE NODE        start the image on trial, wait for the node to come back, confirm it
     rgnode_update.py confirm BUNDLE NODE         confirm an image that is on trial
+    rgnode_update.py update BUNDLE NODE          all of it in one run: send, activate, confirm (see below)
     rgnode_update.py cancel BUNDLE NODE          drop the update; on trial: go back to the old image now
 
     rgnode_update.py settings NODE [NAME ...]    the node's settings, all or the ones named
@@ -28,6 +29,17 @@ and `send` goes on from there. Over LoRa, give the radio's settings and the
 share of airtime the update may take, for the node's gateway to keep to:
 
     rgnode_update.py send v2.1.0.rgfw <address> --sf 8 --bw 250 --airtime 5
+
+A node far off, reached at some hours only, or one that acknowledges and
+does not answer, is better updated in one run that says little:
+
+    rgnode_update.py update v2.1.0.rgfw <address> --announce once --hours 22-6 --gates <directory> --trial 1440
+
+`update` is send, activate and confirm in one run of the updater, so that it
+announces itself once at most. --hours keeps it to the hours of the day (UTC)
+in which the node is reached. With --gates it waits for a file called ask,
+send and activate in that directory before the first message to the node,
+before the update is offered and before it is started.
 
 Needs the `rns` and `lxmf` Python packages, and a Reticulum that reaches the
 node: a running rnsd is used if there is one, else the interfaces in
@@ -344,6 +356,10 @@ class Updater:
         # When the updater announces by itself: "again" (at the start, and again each minute
         # while a node does not answer), "once" (at the start) or "never". See --announce.
         self.announcing = "again"
+        # The hours of the day, UTC, in which the updater sends: (from, to), or None for
+        # always. Outside them it waits, and that time counts for no patience. See --hours.
+        self.hours = None
+        self.waited_for_hours = 0.0
         self.gap = BACKBONE_GAP
         self.answer_wait = ANSWER_WAIT
         self.ask_again_after = ASK_AGAIN_AFTER
@@ -434,11 +450,30 @@ class Updater:
 
     def send_raw(self, node, content):
         """One packet, sent once. Whether it arrived shows in the node's next status."""
+        self.wait_for_hours()
         self.sent += 1
         return self.RNS.Packet(node, content).send()
 
     def send(self, node, data):
         return self.send_raw(node, self.message(node, data))
+
+    def in_hours(self, now=None):
+        """Whether the updater may send now."""
+        if self.hours is None:
+            return True
+        first, last = self.hours
+        hour = time.gmtime(time.time() if now is None else now).tm_hour
+        return first <= hour < last if first < last else hour >= first or hour < last
+
+    def wait_for_hours(self):
+        if self.in_hours():
+            return
+        started = time.time()
+        self.log("outside the hours %02d to %02d UTC: nothing is sent until then" % self.hours)
+        while not self.in_hours():
+            time.sleep(20)
+        self.waited_for_hours += time.time() - started
+        self.log("inside the hours again")
 
     def wait_answer(self, address, since, seconds, kind=Status):
         """The first answer of `kind` from the node that came after `since`, or None."""
@@ -459,16 +494,20 @@ class Updater:
         answer comes. Raises UpdateError when none came in `patience` seconds."""
         patience = self.patience if patience is None else patience
         started = time.time()
+        waited_before = self.waited_for_hours
         waits = iter(self.ask_again_after)
         wait = self.answer_wait
         while True:
-            node = self._node(address, max(1, started + patience - time.time()))
+            # What was spent outside the hours is not the node's silence.
+            spent = lambda: time.time() - started - (self.waited_for_hours - waited_before)
+            node = self._node(address, max(1, patience - spent()))
+            self.wait_for_hours()
             since = time.time()
             self.send(node, data)
-            answer = self.wait_answer(address, since, min(wait, max(0.1, started + patience - time.time())), kind)
+            answer = self.wait_answer(address, since, min(wait, max(0.1, patience - spent())), kind)
             if answer is not None:
                 return answer
-            if time.time() - started >= patience:
+            if spent() >= patience:
                 raise UpdateError("%s did not answer in %d seconds" % (address.hex(), patience))
             if on_wait:
                 on_wait(wait)
@@ -615,6 +654,45 @@ class Updater:
             raise UpdateError("the node does not run sequence number %d: %s" % (sequence, status))
         return status
 
+    def go(self, gates, name, progress):
+        """Waits for the operator's go for a step: a file called `name` in the directory
+        `gates`. The updater stays as it is meanwhile, and sends nothing."""
+        if not gates:
+            return
+        path = os.path.join(gates, name)
+        told = False
+        while not os.path.exists(path):
+            if not told:
+                progress("waiting for the go to %s (a file %s)" % (name, path))
+                told = True
+            time.sleep(5)
+        progress("go: %s" % name)
+
+    def update(self, address, bundle, trial_minutes=0, gates=None, progress=None):
+        """The whole of an update in one run of the updater, which so announces once at most:
+        asks the node where it is, sends the bundle, starts it on trial and confirms it.
+        With `gates`, waits for the operator's go before the first message to the node
+        (ask), before the update is offered (send) and before it is started (activate).
+        A run that ended can be made again: the node says how far it is. Returns the node's
+        status: idle, on the new sequence number."""
+        progress = progress or (lambda text: None)
+        self.go(gates, "ask", progress)
+        status = self.status(address)
+        progress("the node answers: %s" % status)
+        on_trial = status.state == TRIAL and status.update_id == bundle.update_id
+        if not on_trial:
+            if not (status.state == READY and status.update_id == bundle.update_id):
+                self.go(gates, "send", progress)
+                status = self.send_bundle(address, bundle, progress=progress)
+                progress("%s" % status)
+            self.go(gates, "activate", progress)
+            progress("%s" % self.activate(address, bundle, trial_minutes))
+        status = self.await_trial(address, bundle, progress=progress)
+        progress("%s" % status)
+        if not status.flags & FLAG_SELF_TEST:
+            raise UpdateError("the new image's self-test did not pass: not confirmed; it goes back when its trial ends, or with `cancel`")
+        return self.confirm(address, bundle)
+
     def cancel(self, address, bundle):
         return self.command(address, bytes([CANCEL]) + bundle.update_id, lambda s: s.update_id != bundle.update_id)
 
@@ -705,7 +783,7 @@ def read_address(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("address", "info", "status", "send", "activate", "confirm", "cancel",
+    parser.add_argument("command", choices=("address", "info", "status", "send", "update", "activate", "confirm", "cancel",
                                             "settings", "set", "confirm-settings", "cancel-settings", "reboot"))
     parser.add_argument("arguments", nargs="*", metavar="[BUNDLE] NODE [NAME[=VALUE] ...]")
     parser.add_argument("--storage", default=os.path.expanduser("~/.rgnode-update"), help="where the updater keeps its identity")
@@ -727,6 +805,13 @@ def main(argv=None):
                              "back asks its neighbours instead, and is answered by one that hears it. So for a "
                              "node far off that acknowledges and does not answer: announce as little as can be. "
                              "'never' is for an updater whose neighbours already hold the way to it")
+    parser.add_argument("--hours", default=None, metavar="FROM-TO",
+                        help="send only between these hours of the day, UTC: 22-6 is from 22:00 to 06:00. Outside "
+                             "them the updater waits, and that time counts for no --patience. For a node that "
+                             "is reached at some hours only")
+    parser.add_argument("--gates", default=None, metavar="DIRECTORY",
+                        help="update: wait for a go before each step, a file called ask, send or activate in "
+                             "this directory")
     parser.add_argument("--patience", type=float, default=6 * 3600, metavar="SECONDS",
                         help="how long to keep asking a node that does not answer (default 6 hours)")
     args = parser.parse_args(argv)
@@ -744,13 +829,22 @@ def main(argv=None):
                 gap = piece * 100.0 / args.airtime
             log("a full message is %.0f ms on air; one every %.1f s keeps to %.1f %%" % (piece * 1000, gap, args.airtime))
 
-        wants_bundle = args.command in ("send", "activate", "confirm", "cancel")
+        wants_bundle = args.command in ("send", "activate", "confirm", "cancel", "update")
         wants_names = args.command in ("settings", "set")
         expected = (2 if wants_bundle else 0 if args.command == "address" else 1)
         if (len(args.arguments) < 1 or (args.command == "set" and len(args.arguments) < 2)) if wants_names else len(args.arguments) != expected:
             raise UpdateError("%s takes %s" % (args.command, "NODE NAME=VALUE ..." if args.command == "set" else "NODE [NAME ...]" if wants_names
                                                else "BUNDLE NODE" if wants_bundle else "NODE" if expected else "nothing"))
         bundle = rgnode_bundle.Bundle.from_bytes(open(args.arguments[0], "rb").read()) if wants_bundle else None
+        hours = None
+        if args.hours:
+            try:
+                first, last = (int(part) for part in args.hours.split("-"))
+            except ValueError:
+                raise UpdateError("--hours takes FROM-TO, as in 22-6")
+            if not (0 <= first <= 23 and 0 <= last <= 24 and first != last):
+                raise UpdateError("--hours takes two different hours of the day, as in 22-6")
+            hours = (first, last)
 
         # What is to be read or changed, checked before anything is sent.
         numbers, values = [], b""
@@ -773,6 +867,7 @@ def main(argv=None):
         updater = Updater(args.storage, args.rns_config, log=log)
         updater.patience = args.patience
         updater.announcing = args.announce
+        updater.hours = hours
         if gap is not None:
             updater.gap = gap
             updater.answer_wait = max(ANSWER_WAIT, 3 * gap)
@@ -793,6 +888,9 @@ def main(argv=None):
             started = time.time()
             status = updater.send_bundle(address, bundle, progress=log)
             print("%s (%d messages, %.0f s)" % (status, updater.sent, time.time() - started))
+        elif args.command == "update":
+            log(rgnode_bundle.describe(bundle).replace("\n", "\n         "))
+            print("%s (%d messages)" % (updater.update(address, bundle, args.trial, gates=args.gates, progress=log), updater.sent))
         elif args.command == "activate":
             log("%s" % updater.activate(address, bundle, args.trial))
             status = updater.await_trial(address, bundle, progress=log)

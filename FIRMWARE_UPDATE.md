@@ -624,6 +624,35 @@ in 400 seconds; with one that announced once, before the node was there,
 the whole update went through (`tests/host_node`, run `quiet`). Not run on
 a board.
 
+An updater that is a client of a running Reticulum instance is known to
+that instance from the moment it starts, without `--announce`: a client
+registers its address with the instance it is a client of, and that does
+not travel on. Seen with one such instance: after an ordinary start the
+announce's copies came back from the neighbours within two seconds; with
+`--announce never` none did, and the instance had the client's address.
+
+Three more things are for a node that is reached at some hours only, over
+a way that loses most of what is sent:
+
+- `--hours 22-6` keeps the updater to those hours of the day (UTC).
+  Outside them it waits, and the wait counts for no `--patience`.
+- `rgnode_update.py update BUNDLE NODE` is send, activate and confirm in
+  one run. A run that ended can be made again: the node says how far it
+  is, and one found ready, or on trial with this update, is taken on from
+  there.
+- `--gates DIRECTORY` has `update` wait for the operator before each step:
+  a file called `ask` before its first message to the node, `send` before
+  the update is offered, `activate` before it is started.
+
+`tests/host_node`, run `one-run`: the three waits, the update after them,
+and one announce in all.
+
+What cannot be done is an update without the node's answers. An offer, an
+activation and a confirmation each carry the ticket of a status the node
+sent, and data pieces are not acknowledged; so three answers at the least
+have to arrive, and every block's status that does saves sending its
+pieces again.
+
 ## Taking the messages
 
 *Code: `FirmwareUpdateResponder.h`; `LxmfEndpoint.h` for the node's LXMF
