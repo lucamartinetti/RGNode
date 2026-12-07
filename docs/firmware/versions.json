@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.4",
+    "name": "v2.0.4 \u2014 a moved node finds the way back for its telemetry replies and update answers",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-07T01:18:48Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v2.0.3",
     "name": "v2.0.3 \u2014 settings and a restart from the updater, announce rate limiting, and the node says it is RGNode",
     "stability": "beta",
