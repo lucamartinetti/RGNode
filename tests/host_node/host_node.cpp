@@ -5,6 +5,7 @@
 // "Network stamps, on a host").
 //
 //   host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]
+//             [--announce-interval SECONDS]
 //             [--update ADDRESS[,ADDRESS] --release-key HEX --slots DIR [--board NAME]]
 //
 // --lan connects a LAN-side interface, registered as LoRa and Bluetooth are;
@@ -14,8 +15,10 @@
 // board keeps them in flash; without it every run is a new node. With
 // --telemetry it answers telemetry requests from those LXMF addresses
 // (TelemetryResponder.h; tests/host_node/telemetry_interop.py), with made-up
-// values. With --update it takes firmware updates from those LXMF addresses,
-// signed by that release key (FirmwareUpdateResponder.h;
+// values, and announces that address every --announce-interval seconds
+// where a board does every two hours. With --update it takes firmware
+// updates from those LXMF addresses, signed by that release key
+// (FirmwareUpdateResponder.h;
 // tests/host_node/update_interop.py), on a board whose flash is two files in
 // DIR: a "restart" ends the program, and the next run starts the slot a
 // bootloader would.
@@ -525,11 +528,13 @@ static void stop(int) { stopping = 1; }
 int main(int argc, char** argv) {
     std::string lan_host, wan_host, telemetry_requesters, update_updaters, release_key, slots_dir, board_name = "host_node";
     int lan_port = 0, wan_port = 0;
+    uint32_t telemetry_announce_interval = 0;   // 0: as a board, every two hours
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--lan")) { host_and_port(argv[i + 1], lan_host, lan_port); }
         else if (!strcmp(argv[i], "--wan")) { host_and_port(argv[i + 1], wan_host, wan_port); }
         else if (!strcmp(argv[i], "--keep")) { keep_dir = argv[i + 1]; }
         else if (!strcmp(argv[i], "--telemetry")) { telemetry_requesters = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--announce-interval")) { telemetry_announce_interval = (uint32_t)atoi(argv[i + 1]); }
         else if (!strcmp(argv[i], "--update")) { update_updaters = argv[i + 1]; }
         else if (!strcmp(argv[i], "--release-key")) { release_key = argv[i + 1]; }
         else if (!strcmp(argv[i], "--slots")) { slots_dir = argv[i + 1]; }
@@ -593,6 +598,7 @@ int main(int argc, char** argv) {
             fprintf(stderr, "--telemetry takes up to %d LXMF addresses in hex, with commas between\n", telemetry::REQUESTERS);
             return 2;
         }
+        settings.announce_interval_s = telemetry_announce_interval;
         telemetry_lan = lan;
         telemetry_wan = wan;
         telemetry::begin(settings, collect_telemetry);

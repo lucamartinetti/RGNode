@@ -527,8 +527,14 @@ passes over the sensors it does not know. Those RGNode sends:
 ### What the node does
 
 *Code: `telemetry::on_packet()`, `verify()`, `prove()`, `build()`, `send()`
-and `loop()` in `TelemetryResponder.h`; `Transport::heard_from()` and
-`Transport::firewall_mention()` in `Transport.cpp`; `Telemetry.h`.*
+and `loop()` in `TelemetryResponder.h`; `lxmf_endpoint::heard()`,
+`awaiting_route()` and `sent()` in `LxmfEndpoint.h`;
+`Transport::heard_from()`, `Transport::keep_newest_path()`,
+`Transport::doubt_path()` and `Transport::firewall_mention()` in
+`Transport.cpp`; `Telemetry.h`. Tests: `tests/host/test_reply_route.cpp`
+for the way back, and the run "moved" of
+`tests/host_node/telemetry_interop.py` for the same against Python
+Reticulum and LXMF ([CONTRACT_TESTS.md](CONTRACT_TESTS.md)).*
 
 Off by default. Turned on, with at least one requester listed, the node has
 an LXMF address on its own identity, with the node's name as display name
@@ -571,14 +577,115 @@ pass holds more than one signature or key agreement:
    paths to the requester through that interface count as fresh
    (`Transport::heard_from()`): the reply is then sent once, on the best of
    them, and the node neither asks for the path again nor shortens its
-   life, which it does when it sends on a path older than 72 seconds.
+   life, which it does when it sends on a path older than 72 seconds. While
+   the last reply went unacknowledged the node first looks for another way
+   back (below).
 2. The request's packet is proved.
 3. The reply is written and signed. It is never sent without a path to the
    requester, since a packet with none goes out on every interface: the
    node asks for the path and waits up to 20 seconds, then drops the
    request.
-4. The reply is encrypted and sent, without a receipt. Whether it arrived
-   is for the requester to notice.
+4. The reply is encrypted and sent, with a receipt. The requester's LXMF
+   proves the packet, as it does every message it takes, so this costs no
+   airtime. The reply is not sent again: the receipt only tells the node
+   whether its way back to the requester works.
+
+**The way back.** A reply goes along a route the node has to the requester,
+and each route came with one of the requester's announces. A request can
+arrive long after such a route has stopped working: the node was moved, or
+the neighbour the route goes through is gone, and the requests come in
+through another neighbour. Nothing in a request says which neighbour passed
+it on, so the node cannot answer the way the request came.
+
+The node keeps up to three routes to a destination and sends on the one
+with the fewest hops, where Reticulum keeps one, the route of the newest
+announce it took. After a move the route with the fewest hops is the old
+one. Up to 2.0.3 every request made the old route count as fresh too, and
+the replies went along it until it ran out, a day after its announce.
+
+- Seen on a Heltec V4.2 that was moved out of direct reach of its
+  collector, with 2.0.2: over eight hours 14 of the collector's 70 requests
+  reached it through a public gateway, four to seven hops away, and were
+  proved by it, which it does only for a request it answers. No reply
+  arrived. Which route its replies took was read from the code, not from
+  that board's log.
+
+Now, while the last reply to a requester went unacknowledged (no proof
+within the receipt's time: 6 seconds, 6 more for each hop, and what a full
+packet takes on the first hop):
+
+- the node keeps only the route of the requester's newest announce
+  (`Transport::keep_newest_path()`), and drops the others. If that is
+  another route than the reply took, or a newer announce has come since,
+  the next reply goes by it and nobody is asked;
+- otherwise the route left is the one that failed. The node asks its
+  neighbours for the requester's path, no more than once in 10 minutes, and
+  holds the reply up to 10 seconds for what they say. A neighbour answers
+  with the announce it holds, as a path response, and that is usually an
+  announce the node has heard: the replay check would refuse it, and the
+  node would keep the failed route until the requester's next announce. For
+  two minutes from asking (`Transport::doubt_path()`) such a path response
+  is taken all the same, from any neighbour but the failed route's, and the
+  first one taken is the route from then on. A neighbour whose answer
+  arrives is one that hears the node and that the node hears.
+
+The neighbour of the failed route answers as well, from what it holds, and
+usually first: it does not know that what lies behind it is gone. Its
+answer says nothing new and is left to the replay check, so that the doubt
+stays open for another neighbour's.
+
+A reply that was acknowledged changes nothing: the routes are kept and
+chosen as before. A route is never dropped only because an acknowledgement
+did not come: where most packets are lost the acknowledgement is lost more
+often than the reply, and the route may be the only one there is.
+
+What this does not mend:
+
+- After a restart the node does not know whether its last reply arrived.
+  The first reply goes as before, and the rule holds from the next request
+  on, which a collector sends two minutes later.
+- No neighbour that hears the node holds a route to the requester. Nothing
+  answers, the reply goes by the route the node has, and the node learns a
+  new way back only from the requester's next announce. So
+  `rgnode_telemetry.py` announces sooner when a node stops answering
+  ([TELEMETRY.md](TELEMETRY.md)).
+- A neighbour that answers from a route that is itself out of date. Its
+  answer is taken, the reply fails again, and ten minutes later the node
+  asks again and takes another neighbour's.
+- A way that loses most of what goes over it. The acknowledgements are lost
+  too, so the node asks every ten minutes and moves between the neighbours
+  that answer. Each of them hears the node and holds a route; none of this
+  makes the way lose less.
+
+A path response taken in doubt is an announce the requester signed, checked
+as every announce is, but it may be an old one that somebody in radio range
+recorded and sends again. For those two minutes such a replay can draw the
+next replies to whoever sent it. They stay encrypted to the requester, and
+they were being lost already; Reticulum is open to the same once it has
+dropped a path.
+
+**Beside Reticulum.** What Python Reticulum 1.6.1 and LXMF 1.3.1 do where
+the node does something else (read in `RNS/Transport.py` and
+`LXMF/LXMRouter.py`; the run "moved" of `telemetry_interop.py` has the node
+among Python transport nodes):
+
+| | Reticulum and LXMF | RGNode |
+|---|---|---|
+| Routes to a destination | one, that of the newest announce taken; a newer announce replaces it, also over more hops | up to three, the one with the fewest hops used; while a reply is unacknowledged, only the newest |
+| A request arrives | changes no route | the routes through that interface count as fresh (`heard_from()`), which stops the node sending on every route older than 72 seconds and asking for each |
+| A message nobody acknowledges | LXMF sends it again, up to five times, 10 seconds apart | not sent again: the requester asks again, and airtime is what a node has least of |
+| The route of that message | dropped after the second try, and asked for; whatever answers first is taken | kept until a neighbour other than its own answers; asked for at the next request, not at once |
+| An announce heard before | refused, unless the path was dropped, or was marked unresponsive after a link over it failed | refused, unless it is a path response from another neighbour within two minutes of asking in doubt |
+| The failed route's own neighbour answers first | its answer is the route again | its answer is not taken |
+| No path | the first try goes out on every interface, then the path is asked for | nothing is sent: the node asks, waits up to 20 seconds, then drops the request |
+
+Packets the node passes on for others take the route with the fewest hops
+too, and nothing there watches for acknowledgements: a transport node sees
+no proof of what it forwards unless the proof comes back through it. That
+is as it was.
+
+The firmware updates' answers to an updater go the same way
+([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Taking the messages").
 
 **The reply** is a message whose list is the time, an empty title, an empty
 content, and the one field `0x02`. The node has no clock: the time is the
@@ -602,6 +709,9 @@ itself, every 30 seconds ([FIREWALL_ADDRESSES.md](FIREWALL_ADDRESSES.md)).
 | Requesters (setup page) | none | up to four LXMF addresses; with none listed nothing starts |
 | Announce interval (setup page) | 2 hours | 1, 2, 6, 12 or 24 |
 | `TELEMETRY_REPLY_INTERVAL_S` | 60 | seconds between two replies to one requester |
+| `lxmf_endpoint::ROUTE_ASK_INTERVAL_S` | 600 | seconds between two requests for the way back to one requester or updater |
+| `lxmf_endpoint::ROUTE_WAIT_S` | 10 | seconds a reply waits for the answer to such a request |
+| `lxmf_endpoint::ROUTE_DOUBT_S` | 120 | seconds from such a request in which a neighbour's path response is taken though its announce was heard before |
 
 ## 10. Which destinations a full path table keeps
 

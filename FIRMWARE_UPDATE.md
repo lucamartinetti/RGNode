@@ -624,6 +624,15 @@ listed updaters and its custom type is `rgfw`. Nobody else is answered.
 - If the updater's announce has not been heard, the node asks for it and
   keeps the message for up to 20 seconds. A status is never sent without a
   path to the updater.
+- An answer is sent with a receipt, and is not sent again. While the last
+  answer to an updater went unacknowledged, the node keeps to the route of
+  the updater's newest announce. If that is the route the answer took, it
+  asks its neighbours for the updater's path, no more than once in 10
+  minutes, holds the next answer up to 10 seconds for what they say, and
+  takes the route of a neighbour that answers: a node that was moved, or
+  whose neighbour is gone, otherwise goes on answering along a route that
+  no longer works
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back").
 - **Answers to an updater are limited**: eight at once, then two a second.
   A recorded message sent again and again, which the tickets make harmless,
   gets no more than that; an updater asks for about one status a block.

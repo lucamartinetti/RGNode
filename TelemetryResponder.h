@@ -76,6 +76,7 @@ struct Requester {
     bool             answered = false;
     double           path_requested_at = 0;
     bool             path_requested = false;
+    lxmf_endpoint::WayBack way;              // whether the last reply got there
 };
 
 enum class Step : uint8_t {
@@ -267,8 +268,10 @@ static void verify() {
     requester.answered_id = state->id;
     requester.repeat_proofs = 0;
     requester.answered_at = now;
-    // It came over this interface: the path back through it works.
-    RNS::Transport::heard_from(requester.address, state->packet.receiving_interface());
+    // It came over this interface, so the paths back through it count as
+    // fresh; unless the last reply went unacknowledged (LxmfEndpoint.h,
+    // "The way back").
+    lxmf_endpoint::heard(requester.address, requester.way, state->packet.receiving_interface());
     state->step = Step::Prove;
 }
 
@@ -282,6 +285,9 @@ static void prove() {
 static void build() {
     Requester& requester = state->requesters[state->requester];
     const double now = RNS::Utilities::OS::time();
+    // The last reply went unacknowledged and a newer route was asked for:
+    // this one waits a few seconds for it.
+    if (lxmf_endpoint::awaiting_route(requester.address, requester.way)) { return; }
     // Never without a path: a packet with none goes out on every interface.
     if (!RNS::Transport::has_path(requester.address)) {
         if (!state->waiting) {
@@ -333,9 +339,11 @@ static void build() {
 
 static void send() {
     Requester& requester = state->requesters[state->requester];
-    // No receipt: whether the reply arrived is the requester's to notice.
+    // With a receipt: the requester's LXMF acknowledges the packet, and a
+    // reply left unacknowledged is how the node learns that its route to
+    // the requester may no longer work. The reply is not sent again.
     RNS::Packet reply(requester.delivery, state->reply, RNS::Type::Packet::DATA, RNS::Type::Packet::CONTEXT_NONE,
-                      RNS::Type::Transport::BROADCAST, RNS::Type::Packet::HEADER_1, {RNS::Bytes::NONE}, false);
+                      RNS::Type::Transport::BROADCAST, RNS::Type::Packet::HEADER_1, {RNS::Bytes::NONE}, true);
     const uint64_t began = RNS::Utilities::OS::ltime();
     reply.send();
     const uint32_t send_ms = (uint32_t)(RNS::Utilities::OS::ltime() - began);
@@ -344,6 +352,7 @@ static void send() {
         done();
         return;
     }
+    lxmf_endpoint::sent(requester.address, requester.way, reply);
     state->replies++;
     // The times are what a board's signatures and key agreement cost it,
     // each in a pass of the loop of its own.

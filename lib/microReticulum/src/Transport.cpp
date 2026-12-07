@@ -123,6 +123,7 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 /*static*/ uint32_t Transport::_announces_rate_blocked = 0;
 /*static*/ double Transport::_announce_rate_culled = 0;
 /*static*/ std::vector<std::pair<Bytes, double>> Transport::_path_requests;
+/*static*/ std::vector<std::pair<Bytes, Transport::DoubtedPath>> Transport::_doubted_paths;
 
 /*static*/ std::vector<std::pair<Bytes, Transport::PathRequestEntry>> Transport::_discovery_path_requests;
 /*static*/ std::set<Bytes> Transport::_discovery_pr_tags;
@@ -2773,7 +2774,18 @@ static uint32_t ingress_dropped = 0;
 					// and its replay refreshed an old path as the newest.
 					// As in Reticulum, a blob is remembered only for an
 					// announce that is taken.
-					if (std::find(_global_blobs.begin(), _global_blobs.end(), random_blob) != _global_blobs.end()) {
+					// Step 3: the one exception. The node doubts its route
+					// to this destination and has asked for the path
+					// (doubt_path()): another neighbour's answer is taken
+					// though its announce was heard before.
+					const bool doubt_answered = packet.context() == Type::Packet::PATH_RESPONSE
+						&& answers_doubt(packet.destination_hash(), received_from, packet.receiving_interface().get_hash());
+					if (doubt_answered) {
+						should_add = true;
+						AnnounceHistory& history = _announce_history[packet.destination_hash()];
+						if (!history.has(random_blob)) { history.add(random_blob, announce_emitted(packet)); }
+						VERBOSEF("[PATH?] %s: its route was in doubt, a path response is taken", packet.destination_hash().toHex().substr(0,8).c_str());
+					} else if (std::find(_global_blobs.begin(), _global_blobs.end(), random_blob) != _global_blobs.end()) {
 						should_add = false;
 					} else if (!announce_is_fresh(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops())) {
 						DEBUG("Announce for " + packet.destination_hash().toHex() + " heard before, or older than one heard, with more hops: ignored");
@@ -2861,6 +2873,10 @@ static uint32_t ingress_dropped = 0;
 
 						// Prepend newest entry
 						deque.push_front(new_entry);
+						// A route came: the doubt about this destination's
+						// route is over, and the next heard announce is a
+						// replay again.
+						flatmap_erase(_doubted_paths, packet.destination_hash());
 
 						// Cap at MAX_PATHS_PER_DEST: the route other than
 						// the new one that is farthest and longest unheard
@@ -3227,6 +3243,15 @@ static uint32_t ingress_dropped = 0;
 						if (receipt.hash() == proof_hash) {
 							receipt_validated = receipt.validate_proof_packet(packet);
 						}
+					}
+					else if (packet.destination_type() != Type::Destination::LINK
+					         && receipt.truncated_hash() != packet.destination_hash()) {
+						// An implicit proof names no packet, but it is
+						// addressed to the start of the hash of the one it
+						// proves (a link's packet's, to the link). Only the
+						// receipt of that packet can match: the others are
+						// spared a signature check each, for every proof
+						// that passes through while a receipt is open.
 					}
 					else {
 						// TODO: This looks like it should actually
@@ -4001,6 +4026,67 @@ Deregisters an announce handler.
 		}
 	}
 	return found;
+}
+
+/*static*/ void Transport::doubt_path(const Bytes& destination_hash, double seconds) {
+	const double now = OS::time();
+	_doubted_paths.erase(std::remove_if(_doubted_paths.begin(), _doubted_paths.end(),
+		[&](const std::pair<Bytes, DoubtedPath>& doubted) { return doubted.second.until <= now || doubted.first == destination_hash; }),
+		_doubted_paths.end());
+	// Full of doubts not yet over: the oldest goes.
+	if (_doubted_paths.size() >= MAX_DOUBTED_PATHS) { _doubted_paths.erase(_doubted_paths.begin()); }
+	DoubtedPath doubted;
+	const PathEntry* route = select_path(destination_hash);
+	if (route) {
+		doubted.next_hop = route->next_hop;
+		doubted.interface_hash = route->receiving_interface;
+	}
+	doubted.until = now + seconds;
+	_doubted_paths.push_back({destination_hash, doubted});
+}
+
+/*static*/ bool Transport::path_doubted(const Bytes& destination_hash) {
+	const double now = OS::time();
+	for (const auto& doubted : _doubted_paths) {
+		if (doubted.first == destination_hash) { return now < doubted.second.until; }
+	}
+	return false;
+}
+
+/*static*/ bool Transport::answers_doubt(const Bytes& destination_hash, const Bytes& next_hop, const Bytes& interface_hash) {
+	const double now = OS::time();
+	for (const auto& doubted : _doubted_paths) {
+		if (doubted.first != destination_hash) { continue; }
+		if (now >= doubted.second.until) { return false; }
+		return next_hop != doubted.second.next_hop || interface_hash != doubted.second.interface_hash;
+	}
+	return false;
+}
+
+/*static*/ Bytes Transport::newest_path_announce(const Bytes& destination_hash) {
+	auto iter = _destination_table.find(destination_hash);
+	if (iter == _destination_table.end()) return Bytes();
+	const double now = OS::time();
+	for (const auto& entry : iter->second) {
+		if (!entry.is_expired(now)) return entry.packet_hash;
+	}
+	return Bytes();
+}
+
+/*static*/ bool Transport::keep_newest_path(const Bytes& destination_hash) {
+	auto iter = _destination_table.find(destination_hash);
+	if (iter == _destination_table.end()) return false;
+
+	auto& deque = iter->second;
+	const double now = OS::time();
+	auto newest = std::find_if(deque.begin(), deque.end(),
+		[now](const PathEntry& e) { return !e.is_expired(now); });
+	if (newest == deque.end() || deque.size() == 1) return false;
+
+	const PathEntry kept = *newest;
+	deque.clear();
+	deque.push_back(kept);
+	return true;
 }
 
 /*static*/ bool Transport::mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface /*= {}*/) {

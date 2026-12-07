@@ -9,6 +9,17 @@ and, for a node that has LoRa only:
     host_node B --- air --- host_node A --- server --- collector
               LAN side of both       backbone
 
+and, for a node that has LoRa only and is moved (the run "moved"):
+
+                         near ------------------.
+    host_node --- air --- far --- far-uplink --- core --- collector
+                         new --- new-uplink ----'
+
+There the air is a radio channel (air.py): what one station sends, every
+station in reach hears. The node is in reach of the near neighbour, then of
+the far one instead, then of the new one too while the far one has lost its
+uplink.
+
 host_node is RGNode's transport and its telemetry responder built for the
 host (host_node.cpp, TelemetryResponder.h), answering with made-up values.
 The collector is tools/rgnode_telemetry.py, on Python Reticulum and LXMF
@@ -22,7 +33,7 @@ Each line of the output is one thing the node should or should not have
 done (CONTRACT_TESTS.md, "Telemetry over LXMF, on a host").
 run_telemetry.sh builds the node and calls this.
 
-    telemetry_interop.py --node HOST_NODE [--python PY] [--only gateway,lora-only]
+    telemetry_interop.py --node HOST_NODE [--python PY] [--only gateway,lora-only,moved]
 
 HOST_NODE must be built with -DTELEMETRY_REPLY_INTERVAL_S=8, so that the wait
 between two replies to one requester does not take a minute each time.
@@ -81,16 +92,32 @@ class Collector(Agent):
         return self.call("raw", timeout + 60, address=address, kind=kind, timeout=timeout, **params)
 
 
+class Air(Agent):
+    """An air.py process: a radio channel, with stations in and out of reach."""
+
+    def __init__(self, python, name, work, ports, reach):
+        super().__init__(python, name, "", work, ("--ports", ",".join(map(str, ports)), "--reach", ",".join(map(str, reach))),
+                         script="air.py")
+
+    def reach(self, port, on):
+        self.process.stdin.write(json.dumps(dict(cmd="reach", port=port, on=on)) + "\n")
+        self.process.stdin.flush()
+        if self.wait("reach", 10, port=port, on=on) is None:
+            raise RuntimeError("the air did not answer")
+
+
 class Node:
     """A host_node process."""
 
-    def __init__(self, binary, work, name, lan_port, wan_port=None, requesters=None):
+    def __init__(self, binary, work, name, lan_port, wan_port=None, requesters=None, announce_interval=None):
         self.binary = binary
         self.arguments = ["--lan", "127.0.0.1:%d" % lan_port, "--keep", os.path.join(work, name + "-kept")]
         if wan_port:
             self.arguments += ["--wan", "127.0.0.1:%d" % wan_port]
         if requesters:
             self.arguments += ["--telemetry", ",".join(requesters)]
+        if announce_interval:
+            self.arguments += ["--announce-interval", str(announce_interval)]
         os.makedirs(os.path.join(work, name + "-kept"), exist_ok=True)
         self.log_path = os.path.join(work, name + ".log")
         self.process = None
@@ -305,9 +332,109 @@ def lora_only(binary, python, work, port, report):
             agent.stop()
 
 
+def moved(binary, python, work, port, report):
+    """A node with LoRa only whose way back to the collector stops working."""
+    node_air, near_air, far_air, new_air = port, port + 1, port + 2, port + 3
+    core_port, collector_port, far_up_port, new_up_port = port + 4, port + 5, port + 6, port + 7
+    announce_interval = 30   # the node's, where a board has two hours
+    agents = []
+    node = None
+    try:
+        # A transport node passes on one announce an hour per destination
+        # unless told otherwise, and the node here announces every half
+        # minute.
+        def often(interface):
+            return interface + "    announce_rate_target = 1\n"
+
+        air = Air(python, "air", work, [node_air, near_air, far_air, new_air], [node_air, near_air])
+        agents.append(air)
+        core = Agent(python, "core", config(True, often(tcp_server("core", core_port)) + often(tcp_server("collector", collector_port))), work)
+        agents.append(core)
+        far_uplink = Agent(python, "far-uplink", config(True, often(tcp_client("core", core_port)) + often(tcp_server("down", far_up_port))), work)
+        agents.append(far_uplink)
+        new_uplink = Agent(python, "new-uplink", config(True, often(tcp_client("core", core_port)) + often(tcp_server("down", new_up_port))), work)
+        agents.append(new_uplink)
+        if not all(agent.wait("ready", 30) for agent in (air, core, far_uplink, new_uplink)):
+            raise RuntimeError("the air, the core or an uplink did not start")
+        near = Agent(python, "near", config(True, often(tcp_client("air", near_air)) + often(tcp_client("core", core_port))), work)
+        agents.append(near)
+        far = Agent(python, "far", config(True, often(tcp_client("air", far_air)) + often(tcp_client("up", far_up_port))), work)
+        agents.append(far)
+        new = Agent(python, "new", config(True, often(tcp_client("air", new_air)) + often(tcp_client("up", new_up_port))), work)
+        agents.append(new)
+        if not all(agent.wait("ready", 30) for agent in (near, far, new)):
+            raise RuntimeError("a neighbour did not start")
+        collector = Collector(python, "collector", config(False, tcp_client("core", collector_port)), work, os.path.join(work, "collector-storage"))
+        agents.append(collector)
+        collector_ready = collector.wait("ready", 60)
+        if not collector_ready:
+            raise RuntimeError("the collector did not start")
+        peer = collector_ready["address"][:8]
+
+        node = Node(binary, work, "node", node_air, None, [collector_ready["address"]], announce_interval)
+        address = node.telemetry_address()
+
+        def said(text, since=0):
+            return sum(1 for line in node.lines()[since:] if text in line and peer in line)
+
+        def asked(name, expect_answer, wait, detail):
+            answer = collector.raw(address, "new", timeout=wait)
+            ok = answer["proved"] and answer["replied"] == expect_answer
+            report.check(name, ok, "%s: acknowledged %s, answered %s" % (detail, answer["proved"], answer["replied"]))
+            return ok
+
+        # In reach of the near neighbour only: asked and answered through it.
+        first = collector.pull(address, 240)
+        report.check("answered", first["answered"], "%.1f s" % first["seconds"] if first["answered"] else "")
+        if not first["answered"]:
+            return
+        time.sleep(REPLY_INTERVAL + 2)
+        asked("answered-again", True, 12, "through the near neighbour")
+        time.sleep(1)
+        asked("answer-acknowledged", True, 12, "and once more")
+        report.check("sees-acknowledgement", said("was acknowledged") >= 1 and said("was not acknowledged") == 0,
+                     "the node counts %d answers acknowledged by Python LXMF, %d not" % (said("was acknowledged"), said("was not acknowledged")))
+
+        # The node is moved: out of reach of the near neighbour, in reach of
+        # a far one. The collector's next announce comes by the far one,
+        # over more hops; the route through the near one is still there.
+        air.reach(near_air, False)
+        air.reach(far_air, True)
+        collector.call("announce", 20)
+        time.sleep(announce_interval + 12)      # the node's next announce, which brings requests the new way
+        mark = len(node.lines())
+        asked("moved-first-answer-lost", False, 32, "the route with the fewest hops is the old one")
+        asked("moved-next-answer", True, 20, "the next answer")
+        report.check("moved-without-asking", said("the next goes by the route of the newest announce", mark) == 1
+                     and said("asking the neighbours", mark) == 0, "the node took the newer announce's route and asked nobody")
+
+        # The far neighbour loses its uplink and does not know. Another
+        # neighbour comes in reach; it holds the collector's announce, the
+        # same one, and the collector announces nothing.
+        time.sleep(REPLY_INTERVAL + 2)
+        asked("far-answer-acknowledged", True, 12, "through the far neighbour")
+        far_uplink.stop()
+        agents.remove(far_uplink)
+        air.reach(new_air, True)
+        time.sleep(announce_interval + 12)
+        mark = len(node.lines())
+        asked("uplink-gone-first-answer-lost", False, 38, "the one route goes through a neighbour with nothing behind it")
+        asked("uplink-gone-next-answer", True, 30, "the next answer")
+        report.check("uplink-gone-asked", said("asking the neighbours", mark) == 1,
+                     "the node asked its neighbours %d time(s) and took the answer of the one that is not the failed route's" % said("asking the neighbours", mark))
+        time.sleep(REPLY_INTERVAL + 2)
+        asked("new-answer-acknowledged", True, 12, "through the new neighbour")
+    finally:
+        if node:
+            node.stop()
+        for agent in agents:
+            agent.stop()
+
+
 RUNS = [
     ("gateway", "a node with a backbone, asked from the backbone", gateway),
     ("lora-only", "a node with LoRa only, asked through a node with a backbone", lora_only),
+    ("moved", "a node with LoRa only, moved, and then a neighbour that loses its uplink", moved),
 ]
 
 
@@ -315,7 +442,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--node", required=True, help="host_node, built with -DTELEMETRY_REPLY_INTERVAL_S=%d" % REPLY_INTERVAL)
     parser.add_argument("--python", default=sys.executable, help="a Python with rns 1.6.1 and lxmf 1.3.1, or later")
-    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only (default: both)")
+    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, moved (default: all)")
     parser.add_argument("--base-port", type=int, default=4510)
     args = parser.parse_args()
 
