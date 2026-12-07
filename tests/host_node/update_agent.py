@@ -89,6 +89,7 @@ def main():
     parser.add_argument("--config", required=True, help="a Reticulum config file")
     parser.add_argument("--workdir", required=True, help="this instance's Reticulum directory; its log goes there")
     parser.add_argument("--storage", required=True, help="where the updater keeps its identity")
+    parser.add_argument("--announce", choices=("again", "once", "never"), default="again", help="as the updater's --announce")
     args = parser.parse_args()
 
     random.seed(20261129)
@@ -106,8 +107,10 @@ def main():
     updater.gap = 0.02
     updater.answer_wait = 6
     updater.ask_again_after = (6, 6, 10, 10, 20)
+    updater.announcing = args.announce
     time.sleep(1.5)  # the interfaces coming up
-    updater.announce()
+    if updater.announcing != "never":
+        updater.announce()
     emit(event="ready", name=args.name, address=updater.address.hex())
 
     last = {}
@@ -216,6 +219,9 @@ def main():
         if cmd == "announce":
             updater.announce()
             emit(event="announce", id=command.get("id"), ok=True)
+            continue
+        if cmd == "announces":
+            emit(event="announces", id=command.get("id"), ok=True, count=updater.announces)
             continue
         try:
             emit(event=cmd, id=command.get("id"), ok=True, **run(command))

@@ -340,6 +340,10 @@ class Updater:
         self.sent = 0          # messages sent, of any kind
         self.path_asked = {}   # node address -> when its path was last asked for
         self.announced_at = 0  # when this updater last announced itself
+        self.announces = 0     # how often it did
+        # When the updater announces by itself: "again" (at the start, and again each minute
+        # while a node does not answer), "once" (at the start) or "never". See --announce.
+        self.announcing = "again"
         self.gap = BACKBONE_GAP
         self.answer_wait = ANSWER_WAIT
         self.ask_again_after = ASK_AGAIN_AFTER
@@ -348,6 +352,7 @@ class Updater:
     def announce(self):
         """The nodes learn the updater's key, and the path to it, from its announce."""
         self.announced_at = time.time()
+        self.announces += 1
         self.router.announce(self.address)
 
     def _delivered(self, message):
@@ -411,7 +416,7 @@ class Updater:
         if now - self.path_asked.get(address, 0) >= PATH_REQUEST_EVERY:
             self.path_asked[address] = now
             self.RNS.Transport.request_path(address)
-        if now - getattr(self, "announced_at", 0) >= ANNOUNCE_AGAIN_EVERY:
+        if self.announcing == "again" and now - getattr(self, "announced_at", 0) >= ANNOUNCE_AGAIN_EVERY:
             self.announce()
 
     def message(self, node, data, timestamp=None):
@@ -714,6 +719,14 @@ def main(argv=None):
     parser.add_argument("--trial", type=int, default=0, metavar="MINUTES",
                         help="activate, set: the trial's length (default: the node's, 6 hours for an image, 1 hour for settings)")
     parser.add_argument("--no-confirm", action="store_true", help="activate, set: start the trial and leave it unconfirmed")
+    parser.add_argument("--announce", choices=("again", "once", "never"), default="again",
+                        help="when the updater announces itself: at the start and again each minute while a node "
+                             "does not answer (the default); once, at the start; or never. An announce reaches a "
+                             "node by every neighbour the node hears, and the node answers along the shortest of "
+                             "those ways, whether or not that neighbour hears the node. A node that holds no way "
+                             "back asks its neighbours instead, and is answered by one that hears it. So for a "
+                             "node far off that acknowledges and does not answer: announce as little as can be. "
+                             "'never' is for an updater whose neighbours already hold the way to it")
     parser.add_argument("--patience", type=float, default=6 * 3600, metavar="SECONDS",
                         help="how long to keep asking a node that does not answer (default 6 hours)")
     args = parser.parse_args(argv)
@@ -759,6 +772,7 @@ def main(argv=None):
 
         updater = Updater(args.storage, args.rns_config, log=log)
         updater.patience = args.patience
+        updater.announcing = args.announce
         if gap is not None:
             updater.gap = gap
             updater.answer_wait = max(ANSWER_WAIT, 3 * gap)
@@ -767,7 +781,8 @@ def main(argv=None):
             return 0
         address = read_address(args.arguments[0] if wants_names else args.arguments[-1])
         time.sleep(1.0)        # the interfaces coming up
-        updater.announce()
+        if updater.announcing != "never":
+            updater.announce()
 
         if args.command == "info":
             print(updater.info(address))

@@ -604,6 +604,26 @@ announce comes through the gateway's limit on announces. So a trial is
 better not set shorter than about ten minutes over LoRa. What exactly the
 node waits for has not been read off a board's log yet.
 
+**A node that acknowledges and does not answer** takes the updater's
+messages and sends its answers along a way that does not work. The way back
+comes from the updater's announces, which reach a node by every neighbour
+it hears, whether or not that neighbour hears the node. Up to 2.0.3 a node
+answers along the shortest of those ways for a day after the announce;
+from 2.0.4 it notices the unacknowledged answer and asks its neighbours. A
+node that holds no way back asks too, and takes the way of a neighbour that
+answers, which is one that heard its question.
+
+So for such a node the updater says as little as it can:
+`rgnode_update.py --announce once` announces at the start only,
+`--announce never` not at all (for an updater whose neighbours already hold
+the way to it). The default, `again`, announces at the start and again each
+minute while a node does not answer. Those on the way must have heard the
+updater before: a node that never did cannot answer for it. With an updater
+that never announced at all, a node behind a transport node did not answer
+in 400 seconds; with one that announced once, before the node was there,
+the whole update went through (`tests/host_node`, run `quiet`). Not run on
+a board.
+
 ## Taking the messages
 
 *Code: `FirmwareUpdateResponder.h`; `LxmfEndpoint.h` for the node's LXMF
