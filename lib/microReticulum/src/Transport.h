@@ -553,6 +553,12 @@ namespace RNS {
 		/// Returns nullptr if no valid path exists.
 		static const PathEntry* select_path(const Bytes& destination_hash);
 
+		/// The path for what came in on `arrived_on`: a packet to pass on, or
+		/// a path request to answer. What came in on the backbone gets the
+		/// best path that is not on the backbone, if there is one; all else,
+		/// and a destination heard on the backbone alone, gets select_path().
+		static const PathEntry* select_path_for(const Bytes& destination_hash, const Interface& arrived_on);
+
 		/// Return all non-expired path entries for a destination, sorted by
 		/// score descending (best first).  Used by outbound hedging to walk
 		/// paths in quality order, stopping at the first fresh one.

@@ -2177,7 +2177,7 @@ static uint32_t ingress_dropped = 0;
 					TRACE("Transport::inbound: We are designated next-hop");
 					if (has_path(packet.destination_hash())) {
 						TRACE("Transport::inbound: Found next-hop path to destination");
-						const PathEntry* entry = select_path(packet.destination_hash());
+						const PathEntry* entry = select_path_for(packet.destination_hash(), packet.receiving_interface());
 						if (!entry) {
 							TRACE("Got packet in transport, but selected path expired. Dropping packet.");
 							return;
@@ -2460,7 +2460,7 @@ static uint32_t ingress_dropped = 0;
 						// FIREWALL MODE REVERSE: Packet came from backbone,
 						// check if destination is a local LoRa device and forward it.
 						if (std::find(_firewall_local_addresses.begin(), _firewall_local_addresses.end(), packet.destination_hash()) != _firewall_local_addresses.end()) {
-							const PathEntry* entry2 = select_path(packet.destination_hash());
+							const PathEntry* entry2 = select_path_for(packet.destination_hash(), packet.receiving_interface());
 							if (entry2) {
 								Bytes next_hop2 = entry2->next_hop;
 								uint8_t remaining_hops2 = entry2->hops;
@@ -3868,6 +3868,37 @@ Deregisters an announce handler.
 	return best;
 }
 
+// What came in on the backbone is not sent back out on it. The backbone's
+// server made this node the next hop, or asked it for a path, for the sake
+// of the node's radio side, so a path heard there is the one meant, however
+// slow it is next to the backbone. select_path() alone picked the backbone
+// path whenever there was one: the packet was dropped as leading back where
+// it came from, and the request went unanswered, the requester being the
+// next hop.
+/*static*/ const Transport::PathEntry* Transport::select_path_for(const Bytes& destination_hash, const Interface& arrived_on) {
+	const PathEntry* best = select_path(destination_hash);
+	if (!best || !arrived_on || !arrived_on.is_backbone()) return best;
+	Interface chosen = find_interface_from_hash(best->receiving_interface);
+	if (!chosen || !chosen.is_backbone()) return best;
+
+	auto iter = _destination_table.find(destination_hash);
+	if (iter == _destination_table.end()) return best;
+	double now = OS::time();
+	const PathEntry* off_backbone = nullptr;
+	double off_backbone_score = -1.0;
+	for (const auto& entry : iter->second) {
+		if (entry.is_expired(now)) continue;
+		Interface iface = find_interface_from_hash(entry.receiving_interface);
+		if (!iface || iface.is_backbone()) continue;
+		double s = entry.score(iface.bitrate());
+		if (s > off_backbone_score) {
+			off_backbone_score = s;
+			off_backbone = &entry;
+		}
+	}
+	return off_backbone ? off_backbone : best;
+}
+
 /*static*/ std::vector<Transport::PathEntry> Transport::select_all_paths(const Bytes& destination_hash) {
 	std::vector<PathEntry> result;
 	auto iter = _destination_table.find(destination_hash);
@@ -4303,7 +4334,7 @@ will announce it.
 	}
 	else if ((true) && has_path(destination_hash)) {
 		TRACE("Transport::path_request_handler: entry found for destination " + destination_hash.toHex());
-		const PathEntry* entry = select_path(destination_hash);
+		const PathEntry* entry = select_path_for(destination_hash, attached_interface);
 		if (!entry) {
 			TRACE("path_request: selected path expired for " + destination_hash.toHex());
 			return;

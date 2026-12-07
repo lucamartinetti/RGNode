@@ -123,6 +123,25 @@ double the airtime of every announce on LoRa.
   believes the destination is in range. If the node's path to that
   destination leads back out of the same interface, the two are in range of
   each other and the node does not relay the packet.
+- **What the backbone hands to the node goes out by radio.** The node ranks
+  its routes to a destination by the speed of the link each was heard on,
+  over the hops, so a route heard on the backbone ranks above any heard by
+  radio. That is right for what the node's radio side sends. A destination
+  can be heard both ways, though: by radio through a relay, and on the
+  backbone because another gateway, out of this node's reach, puts its
+  announces on the wider network. A packet the backbone's server sends
+  through this node, and a path request that comes from there, are meant
+  for the radio side, and both get the best route that is not on the
+  backbone, if there is one. Up to 2.0.4 they got the backbone route: the
+  packet was dropped as leading back where it came from, and the request
+  went unanswered, the requester being the next hop. The radio route was
+  never used. A destination heard on the backbone alone is treated as
+  before.
+
+  Read from the code and reproduced in `tests/host/test_backbone_route.cpp`.
+  On a board, a Heltec V4 gateway with the 2.0.4 code held a route of 3 hops
+  by radio and one of 5 hops on the backbone to the same node, and sent a
+  local client's request for that node to the backbone.
 - **A packet travelling a link back towards its initiator** is relayed only
   when its hop count equals exactly the hop count recorded for that direction
   of the link.
@@ -597,9 +616,10 @@ the neighbour the route goes through is gone, and the requests come in
 through another neighbour. Nothing in a request says which neighbour passed
 it on, so the node cannot answer the way the request came.
 
-The node keeps up to three routes to a destination and sends on the one
-with the fewest hops, where Reticulum keeps one, the route of the newest
-announce it took. After a move the route with the fewest hops is the old
+The node keeps up to three routes to a destination and sends on the best
+by link speed over hops, which among radio routes is the one with the
+fewest hops, where Reticulum keeps one, the route of the newest announce it
+took. After a move the route with the fewest hops is the old
 one. Up to 2.0.3 every request made the old route count as fresh too, and
 the replies went along it until it ran out, a day after its announce.
 
