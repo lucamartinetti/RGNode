@@ -103,8 +103,9 @@ the node's code and the collector are also tested on a host against LXMF
    comes sooner, once, and no sooner than an hour after the last one, which
    is how often transport nodes pass a destination's announces on: a node
    that was moved, or whose neighbour is gone, may still get the requests
-   and answer along a route that no longer works, and it takes a new route
-   only from an announce it has not heard before
+   and answer along a route that no longer works. It then asks its
+   neighbours for the way back, and where none of them has one, only an
+   announce it has not heard before brings it a new route
    ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back").
 
    Before a request the collector makes sure it has a path to the node, and

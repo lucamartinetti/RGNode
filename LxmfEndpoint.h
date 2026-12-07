@@ -46,24 +46,27 @@ static const double   PATH_REQUEST_INTERVAL_S = 30;
 // (Transport::firewall_mention).
 static const double   MENTION_INTERVAL_S    = 30;
 // While somebody's last answer went unacknowledged: how often the node asks
-// its neighbours for a newer route to them, and how long an answer waits
-// for one (WayBack).
+// its neighbours for the route to them, how long an answer waits for what
+// they say, and for how long a late answer of theirs is still taken (WayBack).
 static const double   ROUTE_ASK_INTERVAL_S  = 10 * 60;
 static const double   ROUTE_WAIT_S          = 10;
+static const double   ROUTE_DOUBT_S         = 2 * 60;
 // The first announce waits for the radio and the backbone to come up.
 static const double   FIRST_ANNOUNCE_S      = 30;
 static const uint32_t DEFAULT_ANNOUNCE_INTERVAL_S = 2UL * 60UL * 60UL;
 
 // What the node knows of the way back to somebody it answers: whether the
-// last answer got there, and when it last asked for a newer route.
+// last answer got there, and when it last asked for the route.
 struct WayBack {
     RNS::PacketReceipt receipt = {RNS::Type::NONE};    // of the last answer sent
     RNS::Bytes         sent_with;        // the newest announce heard when that answer went
-    RNS::Bytes         asked_with;       // and when a newer route was last asked for
+    RNS::Bytes         sent_by;          // and the route it took (route_to())
+    RNS::Bytes         asked_with;       // and when the route was last asked for
     RNS::Interface     heard_on = {RNS::Type::NONE};   // where the peer's last message came in, while an answer waits
     double             asked_at = 0;
-    double             wait_until = 0;   // an answer waits until then for a newer route; 0: for none
+    double             wait_until = 0;   // an answer waits until then for a route; 0: for none
     bool               asked = false;
+    bool               told = false;     // the log has said what became of the last answer
 };
 
 // Somebody the node answers: a telemetry requester, an updater.
@@ -193,7 +196,7 @@ inline void ask_for(Peer& peer) {
 }
 
 // ─── The way back ───────────────────────────────────────────────────────────
-// An answer goes along the route the node has to whoever asked. That route
+// An answer goes along a route the node has to whoever asked. That route
 // came with an announce, perhaps a day ago, and what asks can arrive long
 // after the route has stopped working: the node was moved, or the neighbour
 // the route goes through is gone, and the requests come through another.
@@ -203,18 +206,34 @@ inline void ask_for(Peer& peer) {
 // What it can tell is whether its last answer arrived: the peer's LXMF
 // acknowledges the packet. While the last answer went unacknowledged,
 //
-//  - the route of the peer's newest announce is the only one kept, as in
-//    Reticulum, where a newer announce replaces the path even over more
-//    hops. Otherwise the node prefers the route with the fewest hops, which
-//    after a move is the old one;
-//  - if no newer announce has come since that answer, the node asks its
-//    neighbours for the peer's path, no more than once in
-//    ROUTE_ASK_INTERVAL_S, and the answer waits up to ROUTE_WAIT_S for what
-//    they say. A neighbour answers with the newest announce it holds.
+//  - the route of the peer's newest announce is the only one kept. That is
+//    the one route Reticulum has: there a newer announce replaces the path,
+//    also over more hops. The node otherwise prefers the route with the
+//    fewest hops of up to three, which after a move is the old one;
+//  - if that leaves the route the answer took, and no newer announce has
+//    come since, the node asks its neighbours for the peer's path, no more
+//    than once in ROUTE_ASK_INTERVAL_S, and the answer waits up to
+//    ROUTE_WAIT_S for what they say. A neighbour answers with the announce
+//    it holds, which the node has usually heard before: for ROUTE_DOUBT_S
+//    it is taken all the same (Transport::doubt_path()), from any neighbour
+//    but the failed route's own, and is then the route. A neighbour whose
+//    answer arrives is one the node reaches and hears.
 //
-// A route is never dropped for want of an acknowledgement alone: on a link
-// that loses most of what comes down it, the acknowledgement is lost more
+// LXMF on Reticulum does the second for a message of its own that stays
+// unproved: it drops the path, asks for it and takes what answers first.
+// The node keeps the route it has until another neighbour answers, so that
+// a route is never lost for want of an acknowledgement alone: on a link
+// that loses most of what goes over it, the acknowledgement is lost more
 // often than the answer.
+
+// The route a packet to `address` takes now: the neighbour it is handed to
+// and the interface it goes out on.
+inline RNS::Bytes route_to(const RNS::Bytes& address) {
+    RNS::Bytes route = RNS::Transport::next_hop(address);
+    const RNS::Interface interface = RNS::Transport::next_hop_interface(address);
+    if (interface) { route += interface.get_hash(); }
+    return route;
+}
 
 // Whether the last answer sent was left unacknowledged.
 inline bool unacknowledged(const WayBack& way) {
@@ -224,17 +243,33 @@ inline bool unacknowledged(const WayBack& way) {
 // A message that only the peer at `address` can have sent has arrived over
 // `interface`: its signature was checked. Call before answering it.
 inline void heard(const RNS::Bytes& address, WayBack& way, const RNS::Interface& interface) {
+    const std::string peer = address.toHex().substr(0, 8);
+    if (way.receipt && !way.told && way.receipt.status() == RNS::Type::PacketReceipt::DELIVERED) {
+        way.told = true;
+        RNS::verbose("[LXMF] The last answer to " + peer + " was acknowledged");
+    }
     if (way.wait_until == 0 && unacknowledged(way)) {
         RNS::Transport::keep_newest_path(address);
         const double now = RNS::Utilities::OS::time();
         const RNS::Bytes newest = RNS::Transport::newest_path_announce(address);
-        // With no route left the answer asks for one itself, and waits longer.
-        if (newest && newest == way.sent_with && (!way.asked || now - way.asked_at >= ROUTE_ASK_INTERVAL_S)) {
+        // The route left is the one that answer took, and no announce has
+        // come since: that route is in doubt. Another route, or a newer
+        // announce, gets its own try first. (With no route left the answer
+        // asks for one itself, and waits longer.)
+        const bool same = newest && newest == way.sent_with && route_to(address) == way.sent_by;
+        const bool ask = same && (!way.asked || now - way.asked_at >= ROUTE_ASK_INTERVAL_S);
+        if (!way.told) {
+            way.told = true;
+            RNS::notice("[LXMF] The last answer to " + peer + " was not acknowledged"
+                        + (ask ? ": asking the neighbours for the way back"
+                               : same ? "" : ": the next goes by the route of the newest announce"));
+        }
+        if (ask) {
             way.asked = true;
             way.asked_at = now;
             way.asked_with = newest;
             way.wait_until = now + ROUTE_WAIT_S;
-            RNS::verbose("[LXMF] The last answer to " + address.toHex().substr(0, 8) + " was not acknowledged: asking for a newer route");
+            RNS::Transport::doubt_path(address, ROUTE_DOUBT_S);
             RNS::Transport::request_path(address);
         }
     }
@@ -249,14 +284,17 @@ inline void heard(const RNS::Bytes& address, WayBack& way, const RNS::Interface&
     RNS::Transport::heard_from(address, interface);
 }
 
-// Whether an answer to the peer is to wait a little longer: a newer route
-// was asked for and has not come. When it comes, it is the one kept.
+// Whether an answer to the peer is to wait a little longer: the route was
+// asked for and nothing has come. What comes is the one route kept.
 inline bool awaiting_route(const RNS::Bytes& address, WayBack& way) {
     if (way.wait_until == 0) { return false; }
-    const bool came = RNS::Transport::newest_path_announce(address) != way.asked_with;
+    const bool came = !RNS::Transport::path_doubted(address) || RNS::Transport::newest_path_announce(address) != way.asked_with;
     if (!came && RNS::Utilities::OS::time() < way.wait_until) { return true; }
     way.wait_until = 0;
     if (came) { RNS::Transport::keep_newest_path(address); }
+    RNS::notice("[LXMF] Way back to " + address.toHex().substr(0, 8) + ": "
+                + (came ? "a neighbour answered, " + std::to_string((unsigned)RNS::Transport::hops_to(address)) + " hops"
+                        : "nobody answered, the route is kept"));
     RNS::Transport::heard_from(address, way.heard_on);
     way.heard_on = {RNS::Type::NONE};
     return false;
@@ -267,6 +305,8 @@ inline bool awaiting_route(const RNS::Bytes& address, WayBack& way) {
 inline void sent(const RNS::Bytes& address, WayBack& way, const RNS::Packet& packet) {
     way.receipt = packet.receipt();
     way.sent_with = RNS::Transport::newest_path_announce(address);
+    way.sent_by = route_to(address);
+    way.told = false;
 }
 
 enum class Known : uint8_t {

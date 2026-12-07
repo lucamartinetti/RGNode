@@ -443,6 +443,25 @@ namespace RNS {
 		// have: there a newer announce replaces the path, also when it came
 		// over more hops. True when a path went.
 		static bool keep_newest_path(const Bytes& destination_hash);
+		// A packet the node sent along its route to a destination went
+		// unacknowledged, and the node is about to ask for the path. For
+		// `seconds` a path response for the destination from another
+		// neighbour than that route's is taken as a route though its
+		// announce was heard before; the first one taken ends the doubt.
+		// The replay check would refuse it, and the node would keep the
+		// route that failed until a newer announce reached it. The route's
+		// own neighbour answers too, from what it holds, and usually first:
+		// that says nothing new and is left to the replay check. A path
+		// response is not passed on, so nothing spreads. Reticulum does the
+		// like where it has reason to doubt a path: Transport takes a heard
+		// announce for a path marked unresponsive, and LXMF drops the path
+		// to a message that stays unproved, then takes whatever answers its
+		// path request.
+		static void doubt_path(const Bytes& destination_hash, double seconds);
+		static bool path_doubted(const Bytes& destination_hash);
+		// Whether a path response for the destination that came from
+		// `next_hop` over the interface is such an answer.
+		static bool answers_doubt(const Bytes& destination_hash, const Bytes& next_hop, const Bytes& interface_hash);
 		static bool mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface = {});
 		//static void request_path(const Bytes& destination_hash, const Interface& on_interface = {Type::NONE}, const Bytes& tag = {}, bool recursive = false);
 		// far: a request passed on for someone beyond another transport node
@@ -642,6 +661,15 @@ namespace RNS {
 		static uint32_t _announces_rate_blocked;
 		static double _announce_rate_culled;
 		static std::vector<std::pair<Bytes, double>> _path_requests;           // Flat vector for path request timestamps (no tree nodes)
+		// Destinations whose route is in doubt (doubt_path()): the route,
+		// and until when.
+		struct DoubtedPath {
+			Bytes next_hop;
+			Bytes interface_hash;
+			double until = 0;
+		};
+		static const uint8_t MAX_DOUBTED_PATHS = 8;
+		static std::vector<std::pair<Bytes, DoubtedPath>> _doubted_paths;
 
 		static std::vector<std::pair<Bytes, PathRequestEntry>> _discovery_path_requests;       // Flat vector for waiting path requests (no tree nodes)
 		static std::set<Bytes> _discovery_pr_tags;       // A table for keeping track of tagged path requests

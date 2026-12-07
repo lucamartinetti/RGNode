@@ -20,12 +20,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   gateway were proved, and no reply came back. A reply now asks for an
   acknowledgement, and while the last one went unacknowledged the node
   keeps to the route of the requester's newest announce, as Reticulum
-  does, asks its neighbours for a newer one no more than once in 10
-  minutes, and holds the reply up to 10 seconds for it. A route whose
-  replies are acknowledged is left alone, and no route is dropped for want
-  of an acknowledgement alone
-  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back").
-  Not run on a board yet.
+  does. If that is the route the reply took, the node asks its neighbours
+  for the requester's path, no more than once in 10 minutes, holds the
+  reply up to 10 seconds, and takes the route of a neighbour that answers,
+  though the announce that neighbour answers with is one the node has
+  heard: the replay check alone would have kept the failed route until the
+  requester's next announce. The failed route's own neighbour answers too,
+  and usually first; its answer is not taken. A route whose replies are
+  acknowledged is left alone, and no route is dropped for want of an
+  acknowledgement alone
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back",
+  which also lists what Reticulum and LXMF do differently). Checked among
+  Python transport nodes on a host, where 2.0.3 loses every reply after a
+  move and this answers from the second request on
+  ([CONTRACT_TESTS.md](CONTRACT_TESTS.md)).
 - A proof without a packet hash was checked against every receipt the node
   had open, a signature check each. It is now checked against the receipt
   of the packet it is addressed to. It mattered little while the node asked
@@ -37,7 +45,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `tools/rgnode_telemetry.py serve` announces sooner, once, when a node
   that had been answering leaves every request of a round unanswered: no
   sooner than an hour after its last announce, where it otherwise waits two.
-  A node takes a new way back only from an announce it has not heard before.
+  Where no neighbour of a node has a way back to the collector, only an
+  announce the node has not heard before brings it one.
 
 ## 2.0.3 (2026-12-06)
 
