@@ -403,10 +403,10 @@ def moved(binary, python, work, port, report):
         collector.call("announce", 20)
         time.sleep(announce_interval + 12)      # the node's next announce, which brings requests the new way
         mark = len(node.lines())
-        asked("moved-first-answer-lost", False, 32, "the route with the fewest hops is the old one")
+        asked("moved-first-answer", True, 20, "by the route of the newest announce, though the old one has fewer hops")
         asked("moved-next-answer", True, 20, "the next answer")
-        report.check("moved-without-asking", said("the next goes by the route of the newest announce", mark) == 1
-                     and said("asking the neighbours", mark) == 0, "the node took the newer announce's route and asked nobody")
+        report.check("moved-without-asking", said("was not acknowledged", mark) == 0
+                     and said("asking the neighbours", mark) == 0, "the node used the newer announce's route at once and asked nobody")
 
         # The far neighbour loses its uplink and does not know. Another
         # neighbour comes in reach; it holds the collector's announce, the
