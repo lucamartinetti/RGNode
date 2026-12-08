@@ -42,9 +42,14 @@ Packet::Packet(const Destination& destination, const Interface& attached_interfa
 
 		_object->_transport_id = transport_id;
 		_object->_data = data;
-		if (_object->_data.size() > MDU) {
+		// An announce is not encrypted: it may fill the MTU, header and all
+		// (a transport node passing on a 484-byte announce sends 500 bytes).
+		const size_t limit = packet_type == ANNOUNCE
+		    ? Type::Reticulum::MTU - (header_type == HEADER_2 ? Type::Reticulum::HEADER_MAXSIZE : Type::Reticulum::HEADER_MINSIZE)
+		    : MDU;
+		if (_object->_data.size() > limit) {
 			_object->_truncated = true;
-			_object->_data.resize(MDU);
+			_object->_data.resize(limit);
 		}
 		_object->_flags = get_packed_flags();
 

@@ -73,6 +73,41 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   take the gateway's route that is not on the backbone, if there is one
   (§3). Seen on a gateway with 2.0.4.
 
+- Announces over Reticulum's size limits were taken: a frame over the
+  500-byte MTU, or a header-1 announce over 484 bytes, which leaves no room
+  for the transport id a transport node adds when it passes it on.
+  Reticulum 1.6.1 drops both as protocol violations; the node now does too.
+  And the largest announce Reticulum allows, 484 bytes with header 1, was
+  passed on one byte short: building the copy, the node held its data to
+  the MDU (464 bytes), so the copy's signature no longer verified and no
+  node after it took it. An announce may now fill the MTU. Such announces
+  need about 285 bytes of app data, far more than LXMF's, so they were
+  rare. Found by giving the node and a Reticulum 1.6.1 node the same
+  generated announces, 90,000 of them, and comparing what each took and
+  passed on.
+- A damaged path table could make the node read past a buffer at every
+  start: a key longer than a destination hash filled the key buffer without
+  its end. A shorter key took the tail of the key before it, so its path
+  came back under another destination. An entry whose key is not a
+  destination hash is now skipped.
+- A cached announce cut short, as a power cut while it is written leaves it
+  (files are written in place), was read past its end: the JSON reader was
+  given no length. Paths restored at boot read their announces this way,
+  and so does every answer to a path request from the cache. The reader is
+  now given the length; the path behind such a file is dropped, as for a
+  missing announce.
+- A path restored at boot reads when its announce was emitted from the
+  cached announce (since the route choice above); one cut short, though
+  whole as a file, was read past its end, and its path restored on an
+  announce that could not answer a path request. Such a path is now
+  dropped, as for a missing announce.
+- Reading the path table at boot waited a second for bytes past the end of
+  the file (a Stream's timeout). Files no longer wait.
+
+These were found by fuzzing what a node reads back at boot
+(`tests/fuzz/fuzz_persist.cpp`, now run with the other fuzz targets) and
+are covered by host tests (`test_announce_size`, `test_persist_damaged`).
+
 ### Changed
 
 - The telemetry collector (`tools/rgnode_telemetry.py serve`) keeps a
