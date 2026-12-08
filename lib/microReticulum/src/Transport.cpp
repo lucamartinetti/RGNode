@@ -1856,6 +1856,15 @@ static uint32_t ingress_dropped = 0;
 	}
 	packet.hops(packet.hops() + 1);
 
+	// Announce size, as Reticulum 1.6.1 has it (Transport.inbound): over the
+	// MTU, or with header 1 and no room left for the transport id a transport
+	// node adds when it passes the announce on, it is a protocol violation.
+	if (packet.packet_type() == Type::Packet::ANNOUNCE) {
+		if (raw.size() > Type::Reticulum::MTU) { return; }
+		if (packet.header_type() == Type::Packet::HEADER_1 &&
+		    Type::Reticulum::MTU - raw.size() < Type::Reticulum::TRUNCATED_HASHLENGTH/8) { return; }
+	}
+
 	// Distance limit (RETICULUM_BEHAVIOUR.md §10): an announce from farther
 	// than path_table_max_hops(), heard on LoRa or another LAN-side
 	// interface, is dropped on arrival unless its destination has a route

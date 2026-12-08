@@ -616,9 +616,9 @@ namespace RNS { namespace Persistence {
 			TRACEF("Persistence::deserialize: read: %d bytes", _buffer.size());
 			//TRACE("testDeserializeVector: data: " + _buffer.toString());
 #ifdef USE_MSGPACK
-			DeserializationError error = deserializeMsgPack(_document, _buffer.data());
+			DeserializationError error = deserializeMsgPack(_document, _buffer.data(), _buffer.size());
 #else
-			DeserializationError error = deserializeJson(_document, _buffer.data());
+			DeserializationError error = deserializeJson(_document, _buffer.data(), _buffer.size());
 #endif
 			if (!error) {
 				TRACE("Persistence::deserialize: successfully deserialized document");
@@ -739,12 +739,18 @@ namespace RNS { namespace Persistence {
 
 		// find opening brace
 		if (stream.find('{')) {
-			char key_str[RNS::Type::Reticulum::DESTINATION_LENGTH*2+1] = "";
+			// A key is a destination hash in hex. The buffer has room for one
+			// character more, to tell a longer (damaged) key, and the end.
+			const size_t key_hex_len = RNS::Type::Reticulum::DESTINATION_LENGTH*2;
+			char key_str[key_hex_len+2] = "";
 			do {
 				key_str[0] = 0;
 				// find map key opening quote
 				if (stream.find('"')) {
-					if (stream.readBytesUntil('"', key_str, sizeof(key_str)) > 0) {
+					// readBytesUntil does not end the string
+					const size_t key_len = stream.readBytesUntil('"', key_str, sizeof(key_str) - 1);
+					key_str[key_len] = 0;
+					if (key_len > 0) {
 						Bytes key;
 						key.assignHex(key_str);
 						TRACEF("Persistence::deserialize: key: %s", key.toHex().c_str());
@@ -756,7 +762,11 @@ namespace RNS { namespace Persistence {
 							//DeserializationError error = deserializeJson(_document, _buffer.data());
 							DeserializationError error = deserializeJson(_document, stream);
 #endif
-							if (!error) {
+							if (!error && key_len != key_hex_len) {
+								// read whole all the same, to stay in step
+								TRACE("Persistence::deserialize: key of the wrong length, entry skipped");
+							}
+							else if (!error) {
 								TRACE("Persistence::deserialize: successfully deserialized entry");
 								T obj = _document.as<T>();
 								// CBA Following obj check doesn't work when T is a collection

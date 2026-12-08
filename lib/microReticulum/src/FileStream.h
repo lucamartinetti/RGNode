@@ -54,13 +54,19 @@ namespace RNS {
 		};
 
 	public:
+		// A file does not grow while it is read: a read past its end need not
+		// wait (Stream's timeout, 1 s by default) for more bytes. Reading the
+		// path table at boot ended that way, a second each time.
 		FileStream(Type::NoneConstructor none) {
+			setTimeout(0);
 			MEMF("FileStream NONE object created, this: 0x%X, impl: 0x%X", this, _impl.get());
 		}
 		FileStream(const FileStream& obj) : _impl(obj._impl), _crc(obj._crc) {
+			setTimeout(0);
 			MEMF("FileStream object copy created, this: 0x%X, impl: 0x%X", this, _impl.get());
 		}
 		FileStream(FileStreamImpl* impl) : _impl(impl) {
+			setTimeout(0);
 			MEMF("FileStream object impl created, this: 0x%X, impl: 0x%X", this, _impl.get());
 		}
 		virtual ~FileStream() {
