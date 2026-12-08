@@ -2777,7 +2777,7 @@ static uint32_t ingress_dropped = 0;
 #endif
 					// ── Multi-Path Path Table Insertion ──────────────────────
 					// 2 leaf outcomes instead of 11: replay check only.
-					// All valid announces coexist; select_path() picks best at forwarding time.
+					// Announces taken coexist; select_path() picks at forwarding time.
 					Bytes random_blob = packet.data().mid(Type::Identity::KEYSIZE/8 + Type::Identity::NAME_HASH_LENGTH/8, Type::Identity::RANDOM_HASH_LENGTH/8);
 
 					// Step 1: Anti-replay via global blob set (the last
@@ -2879,7 +2879,8 @@ static uint32_t ingress_dropped = 0;
 							announce_hops,
 							expires,
 							packet.receiving_interface().get_hash(),
-							packet.get_hash()
+							packet.get_hash(),
+							announce_emitted(packet)
 						);
 
 						auto& deque = _destination_table[packet.destination_hash()];
@@ -2890,6 +2891,22 @@ static uint32_t ingress_dropped = 0;
 							[&new_entry](const PathEntry& e) {
 								return e.packet_hash == new_entry.packet_hash;
 							}), deque.end());
+
+						// A path response taken in doubt replaces the route in
+						// doubt, as LXMF on Reticulum drops the path and takes
+						// what answers. Its announce is often no newer than
+						// that route's, which select_path() would go on
+						// choosing.
+						if (doubt_answered) {
+							auto doubted = flatmap_find(_doubted_paths, packet.destination_hash());
+							if (doubted != _doubted_paths.end()) {
+								const DoubtedPath route = doubted->second;
+								deque.erase(std::remove_if(deque.begin(), deque.end(),
+									[&route](const PathEntry& e) {
+										return e.next_hop == route.next_hop && e.receiving_interface == route.interface_hash;
+									}), deque.end());
+							}
+						}
 
 						// Prepend newest entry
 						deque.push_front(new_entry);
@@ -3866,6 +3883,19 @@ Deregisters an announce handler.
 	}
 }
 
+// Whether route a is chosen over route b (RETICULUM_BEHAVIOUR.md §16): the
+// route of the newer announce, by the time its destination emitted it, as
+// Reticulum keeps the path of the newest announce it took; between
+// announces emitted in the same second, the better score, the link's speed
+// over the hops. The score alone used to decide, so an older announce's
+// route over fewer hops was chosen over the newer's: after a neighbour moved
+// away, the node kept sending through it until that route expired, a day
+// after its announce.
+static bool route_before(const Transport::PathEntry& a, double score_a, const Transport::PathEntry& b, double score_b) {
+	if (a.emitted != b.emitted) return a.emitted > b.emitted;
+	return score_a > score_b;
+}
+
 /*static*/ const Transport::PathEntry* Transport::select_path(const Bytes& destination_hash) {
 	auto iter = _destination_table.find(destination_hash);
 	if (iter == _destination_table.end()) return nullptr;
@@ -3880,7 +3910,7 @@ Deregisters an announce handler.
 		Interface iface = find_interface_from_hash(entry.receiving_interface);
 		uint32_t bitrate = iface ? iface.bitrate() : 0;
 		double s = entry.score(bitrate);
-		if (s > best_score) {
+		if (!best || route_before(entry, s, *best, best_score)) {
 			best_score = s;
 			best = &entry;
 		}
@@ -3911,7 +3941,7 @@ Deregisters an announce handler.
 		Interface iface = find_interface_from_hash(entry.receiving_interface);
 		if (!iface || iface.is_backbone()) continue;
 		double s = entry.score(iface.bitrate());
-		if (s > off_backbone_score) {
+		if (!off_backbone || route_before(entry, s, *off_backbone, off_backbone_score)) {
 			off_backbone_score = s;
 			off_backbone = &entry;
 		}
@@ -3929,14 +3959,14 @@ Deregisters an announce handler.
 		if (entry.is_expired(now)) continue;
 		result.push_back(entry);
 	}
-	// Sort by score descending (best first)
-	std::sort(result.begin(), result.end(),
+	// In the order select_path() ranks them: the newest announce's first
+	std::stable_sort(result.begin(), result.end(),
 		[&](const PathEntry& a, const PathEntry& b) {
 			Interface iface_a = find_interface_from_hash(a.receiving_interface);
 			Interface iface_b = find_interface_from_hash(b.receiving_interface);
 			uint32_t br_a = iface_a ? iface_a.bitrate() : 0;
 			uint32_t br_b = iface_b ? iface_b.bitrate() : 0;
-			return a.score(br_a) > b.score(br_b);
+			return route_before(a, a.score(br_a), b, b.score(br_b));
 		});
 	return result;
 }
@@ -4115,24 +4145,20 @@ Deregisters an announce handler.
 }
 
 /*static*/ Bytes Transport::newest_path_announce(const Bytes& destination_hash) {
-	auto iter = _destination_table.find(destination_hash);
-	if (iter == _destination_table.end()) return Bytes();
-	const double now = OS::time();
-	for (const auto& entry : iter->second) {
-		if (!entry.is_expired(now)) return entry.packet_hash;
-	}
-	return Bytes();
+	const PathEntry* newest = select_path(destination_hash);
+	return newest ? newest->packet_hash : Bytes();
 }
 
+// The route kept is the newest announce's, by emission. It was the route
+// taken last: after a late copy of an older announce, that one's, and the
+// newer announce's route went.
 /*static*/ bool Transport::keep_newest_path(const Bytes& destination_hash) {
 	auto iter = _destination_table.find(destination_hash);
 	if (iter == _destination_table.end()) return false;
 
 	auto& deque = iter->second;
-	const double now = OS::time();
-	auto newest = std::find_if(deque.begin(), deque.end(),
-		[now](const PathEntry& e) { return !e.is_expired(now); });
-	if (newest == deque.end() || deque.size() == 1) return false;
+	const PathEntry* newest = select_path(destination_hash);
+	if (!newest || deque.size() == 1) return false;
 
 	const PathEntry kept = *newest;
 	deque.clear();
@@ -4908,6 +4934,18 @@ TRACEF("Transport::start: buffer size %d bytes", Persistence::_buffer.size());
 						double stale_time = now - (double)Type::Transport::PATH_STALE_THRESHOLD - 1.0;
 						for (auto& entry : deque) {
 							entry.timestamp = stale_time;
+							// When the announce was emitted is not saved with
+							// the route: it comes from the cached announce, and
+							// so does its random blob, for the destination's
+							// history, as Reticulum keeps them with its path
+							// (RETICULUM_BEHAVIOUR.md §16). Without them the
+							// route of the newest announce is not known, and
+							// any announce heard after the restart is taken.
+							const Packet announce = get_cached_packet(entry.packet_hash);
+							entry.emitted = announce_emitted(announce);
+							_announce_history[destination_hash].add(
+								announce.data().mid(Type::Identity::KEYSIZE/8 + Type::Identity::NAME_HASH_LENGTH/8, Type::Identity::RANDOM_HASH_LENGTH/8),
+								entry.emitted, announce.context() != Type::Packet::PATH_RESPONSE);
 						}
 					}
 					for (const auto& destination_hash : invalid_paths) {

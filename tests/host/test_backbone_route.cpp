@@ -1,10 +1,11 @@
 // What the backbone hands to a gateway goes out by radio
-// (RETICULUM_BEHAVIOUR.md §9, "From the backbone, by radio").
+// (RETICULUM_BEHAVIOUR.md §3, "What the backbone hands to the node goes
+// out by radio").
 //
-// A node ranks the routes it holds to a destination by the speed of the link
-// each was heard on, over the hops, so a route heard on the backbone wins
-// over any route heard by radio. For what the node's radio side sends, that
-// is what a backbone is for.
+// A node uses the route of a destination's newest announce
+// (RETICULUM_BEHAVIOUR.md §16), so when that came on the backbone, the
+// backbone route is the one used. For what the node's radio side sends,
+// that is what a backbone is for.
 //
 // A destination can be heard both ways: by radio through a relay, and on the
 // backbone, because another gateway far off puts its announces on the wider

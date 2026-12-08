@@ -111,20 +111,22 @@ namespace RNS {
 		};
 
 		// ── Multi-Path Path Table ───────────────────────────────────────
-		// Each announce inserts a PathEntry (no quality gate — all valid
-		// announces coexist).  At forwarding time, select_path() picks the
-		// best entry by score = bitrate / (hops+1).
+		// Each announce taken inserts a PathEntry: up to three coexist. At
+		// forwarding time, select_path() picks the route of the newest
+		// announce, and among routes of announces emitted in the same
+		// second the best score = bitrate / (hops+1).
 		// Replaces the old single-entry DestinationEntry path table.
 		class PathEntry {
 		public:
 			PathEntry() {}
-			PathEntry(double timestamp, const Bytes& next_hop, uint8_t hops, double expires, const Bytes& receiving_interface, const Bytes& packet_hash) :
+			PathEntry(double timestamp, const Bytes& next_hop, uint8_t hops, double expires, const Bytes& receiving_interface, const Bytes& packet_hash, uint64_t emitted = 0) :
 				timestamp(timestamp),
 				next_hop(next_hop),
 				hops(hops),
 				expires(expires),
 				receiving_interface(receiving_interface),
-				packet_hash(packet_hash)
+				packet_hash(packet_hash),
+				emitted(emitted)
 			{
 			}
 			/// Score = bitrate / (hops+1).  Higher is better.
@@ -142,6 +144,10 @@ namespace RNS {
 			double expires = 0;
 			Bytes receiving_interface;   // interface hash
 			Bytes packet_hash;           // for per-dest dedup
+			// When the destination emitted the announce (announce_emitted()):
+			// the route of the newest is the one used. Not saved with the
+			// table: read_path_table() takes it from the cached announce.
+			uint64_t emitted = 0;
 #ifndef NDEBUG
 			inline std::string debugString() const {
 				std::string dump;
@@ -436,20 +442,22 @@ namespace RNS {
 		// now: outbound() then sends a packet back on the best of them,
 		// once, without asking for the path again. False without such a path.
 		static bool heard_from(const Bytes& destination_hash, const Interface& interface);
-		// The announce the newest path to a destination came from (its
-		// packet's hash); empty with no path. A destination's paths are in
-		// the order their announces were taken, newest first.
+		// The announce the path the node uses to a destination came from
+		// (its packet's hash), that of the newest announce (select_path());
+		// empty with no path.
 		static Bytes newest_path_announce(const Bytes& destination_hash);
-		// Drops every path to a destination but the one from the newest
-		// announce taken, which is the one path Reticulum itself would
-		// have: there a newer announce replaces the path, also when it came
-		// over more hops. True when a path went.
+		// Drops every path to a destination but the one the node uses, that
+		// of the newest announce (select_path()), which is the one path
+		// Reticulum itself would have: there a newer announce replaces the
+		// path, also when it came over more hops. True when a path went.
 		static bool keep_newest_path(const Bytes& destination_hash);
 		// A packet the node sent along its route to a destination went
 		// unacknowledged, and the node is about to ask for the path. For
 		// `seconds` a path response for the destination from another
 		// neighbour than that route's is taken as a route though its
-		// announce was heard before; the first one taken ends the doubt.
+		// announce was heard before; the first one taken ends the doubt,
+		// and the route in doubt goes. Its announce is often no newer than
+		// that route's, which would otherwise still be the one used.
 		// The replay check would refuse it, and the node would keep the
 		// route that failed until a newer announce reached it. The route's
 		// own neighbour answers too, from what it holds, and usually first:
@@ -551,19 +559,24 @@ namespace RNS {
 		// CBA
 		static void cull_path_table();
 
-		/// Select the best non-expired path for a destination by score = bitrate/(hops+1).
-		/// Returns nullptr if no valid path exists.
+		/// The route the node uses to a destination (RETICULUM_BEHAVIOUR.md
+		/// §16): of the live routes, that of the newest announce, as
+		/// Reticulum keeps the path of the newest announce it took; among
+		/// routes of announces emitted in the same second, the best score =
+		/// bitrate/(hops+1). Returns nullptr if no valid path exists.
 		static const PathEntry* select_path(const Bytes& destination_hash);
 
 		/// The path for what came in on `arrived_on`: a packet to pass on, or
 		/// a path request to answer. What came in on the backbone gets the
-		/// best path that is not on the backbone, if there is one; all else,
-		/// and a destination heard on the backbone alone, gets select_path().
+		/// path that is not on the backbone select_path() would choose among
+		/// those, if there is one; all else, and a destination heard on the
+		/// backbone alone, gets select_path().
 		static const PathEntry* select_path_for(const Bytes& destination_hash, const Interface& arrived_on);
 
-		/// Return all non-expired path entries for a destination, sorted by
-		/// score descending (best first).  Used by outbound hedging to walk
-		/// paths in quality order, stopping at the first fresh one.
+		/// Return all non-expired path entries for a destination, in the
+		/// order select_path() ranks them (the one it chooses first). Used
+		/// by outbound hedging to walk paths in that order, stopping at the
+		/// first fresh one.
 		static std::vector<PathEntry> select_all_paths(const Bytes& destination_hash);
 
 		// getters/setters
