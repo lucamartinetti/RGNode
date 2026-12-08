@@ -25,15 +25,15 @@
 	// Telemetry carries all three (value 48, Metrics.h).
 	#define RGNODE_VERSION_MAJOR 2
 	#define RGNODE_VERSION_MINOR 0
-	#define RGNODE_VERSION_PATCH 4
-	#define FW_RELEASE_TAG "2.0.4"
+	#define RGNODE_VERSION_PATCH 5
+	#define FW_RELEASE_TAG "2.0.5"
 
 	// RNode's two version numbers, for RNode's serial protocol, which RGNode
 	// does not answer (its USB serial is a log). They are the major and the
 	// patch number, as RTNode's 1.0.x releases had them; RGNode sent them in
 	// telemetry (value 42) until 2.0.2.
 	#define MAJ_VERS  0x02
-	#define MIN_VERS  0x04
+	#define MIN_VERS  0x05
 
 	#ifdef __cplusplus
 	// A build stops where these name different versions.
