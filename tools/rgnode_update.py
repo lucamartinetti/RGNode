@@ -7,6 +7,7 @@
     rgnode_update.py send BUNDLE NODE            send a bundle, or the rest of it, until the node has built the image
     rgnode_update.py activate BUNDLE NODE        start the image on trial, wait for the node to come back, confirm it
     rgnode_update.py confirm BUNDLE NODE         confirm an image that is on trial
+    rgnode_update.py update BUNDLE NODE          all of it in one run: send, activate, confirm (see below)
     rgnode_update.py cancel BUNDLE NODE          drop the update; on trial: go back to the old image now
 
     rgnode_update.py settings NODE [NAME ...]    the node's settings, all or the ones named
@@ -28,6 +29,17 @@ and `send` goes on from there. Over LoRa, give the radio's settings and the
 share of airtime the update may take, for the node's gateway to keep to:
 
     rgnode_update.py send v2.1.0.rgfw <address> --sf 8 --bw 250 --airtime 5
+
+A node far off, reached at some hours only, or one that acknowledges and
+does not answer, is better updated in one run that says little:
+
+    rgnode_update.py update v2.1.0.rgfw <address> --announce once --hours 22-6 --gates <directory> --trial 1440
+
+`update` is send, activate and confirm in one run of the updater, so that it
+announces itself once at most. --hours keeps it to the hours of the day (UTC)
+in which the node is reached. With --gates it waits for a file called ask,
+send and activate in that directory before the first message to the node,
+before the update is offered and before it is started.
 
 Needs the `rns` and `lxmf` Python packages, and a Reticulum that reaches the
 node: a running rnsd is used if there is one, else the interfaces in
@@ -77,6 +89,8 @@ REASONS = [
     "an old ticket: the command was not taken",
     "a setting the node does not have, or a value it does not take",
 ]
+UNKNOWN_UPDATE = 13
+BUSY = 15
 OLD_TICKET = 18
 BAD_SETTING = 19
 FLAG_FELL_BACK, FLAG_SELF_TEST, FLAG_CHARGING, FLAG_SETTINGS_REVERTED = 0x01, 0x02, 0x04, 0x08
@@ -220,8 +234,10 @@ def read_values(data):
 
 PATH_REQUEST_EVERY = 15         # seconds between requests for a node's announce
 ANNOUNCE_AGAIN_EVERY = 60       # seconds between the updater's own announces to a node that does not answer
-ANSWER_WAIT = 15                # seconds to wait for an answer before asking again
+ANSWER_WAIT = 15                # seconds to wait for an answer before asking again, at least
 ASK_AGAIN_AFTER = (30, 60, 120, 300, 600, 1800)   # then every 1800
+ROUND_TRIPS_KEPT = 8            # the first wait is twice the longest of the last eight round trips,
+LONGEST_FIRST_WAIT = 300        # and five minutes at most
 BACKBONE_GAP = 0.05             # seconds between messages where airtime is no matter
 SLOWEST_BACKBONE_GAP = 1.0      # how far the updater slows down by itself when pieces get lost
 
@@ -234,6 +250,10 @@ class Status:
     def __init__(self, data):
         (self.state, self.reason, self.flags, self.sequence, self.update_id,
          self.progress, self.pieces, self.ticket) = struct.unpack(">BBBI4sHHI", data[1:20])
+
+    def same(self, other):
+        """Whether `other` says all that this status says, the ticket too."""
+        return isinstance(other, Status) and vars(self) == vars(other)
 
     @property
     def state_name(self):
@@ -271,6 +291,15 @@ class Status:
         if self.flags & FLAG_CHARGING:
             text += "; charging"
         return text
+
+
+def sent_before(ticket):
+    """For a command sent with `ticket`: whether a status was sent before the command reached
+    the node. A command with the node's ticket uses it up, taken or refused, and one with
+    another ticket is answered with the node's; so a status that still carries the ticket is
+    a late answer to an earlier message. The one exception: from 2.0.3 a node refuses an
+    activation as busy during a change of settings, and keeps its ticket."""
+    return lambda status: status.ticket == ticket and status.reason != BUSY
 
 
 class Values:
@@ -340,14 +369,34 @@ class Updater:
         self.sent = 0          # messages sent, of any kind
         self.path_asked = {}   # node address -> when its path was last asked for
         self.announced_at = 0  # when this updater last announced itself
+        self.announces = 0     # how often it did
+        # When the updater announces by itself: "again" (at the start, and again each minute
+        # while a node does not answer), "once" (at the start) or "never". See --announce.
+        self.announcing = "again"
+        # The hours of the day, UTC, in which the updater sends: (from, to), or None for
+        # always. Outside them it waits, and that time counts for no patience. See --hours.
+        self.hours = None
+        self.waited_for_hours = 0.0
         self.gap = BACKBONE_GAP
         self.answer_wait = ANSWER_WAIT
         self.ask_again_after = ASK_AGAIN_AFTER
         self.patience = 6 * 3600
+        self.learn_answers()
+
+    def learn_answers(self):
+        """What the updater learns from the node's answers (Lost and late answers in
+        FIRMWARE_UPDATE.md): nothing yet."""
+        self.spent = set()       # tickets the node has used up: of commands answered with another ticket
+        self.round_trips = []    # seconds from a message to its answer, of the last messages sent once
+        self.waited_long = 0     # the wait that brought an answer after none came in time
+        self.late_until = 0      # until then an answer may be a late one, to a message sent earlier
+        self.owed_since = None   # when a message was sent whose answer did not come in time
+        self.copies = 0          # how often the message last asked for was sent
 
     def announce(self):
         """The nodes learn the updater's key, and the path to it, from its announce."""
         self.announced_at = time.time()
+        self.announces += 1
         self.router.announce(self.address)
 
     def _delivered(self, message):
@@ -370,7 +419,7 @@ class Updater:
         else:
             return
         with self.arrived:
-            if isinstance(answer, Status):
+            if isinstance(answer, Status) and answer.ticket not in self.spent:
                 # The ticket for the node's next command: the one in its latest status.
                 self.tickets[message.source_hash] = answer.ticket
             self.answers.setdefault(message.source_hash, []).append((time.time(), answer))
@@ -411,7 +460,7 @@ class Updater:
         if now - self.path_asked.get(address, 0) >= PATH_REQUEST_EVERY:
             self.path_asked[address] = now
             self.RNS.Transport.request_path(address)
-        if now - getattr(self, "announced_at", 0) >= ANNOUNCE_AGAIN_EVERY:
+        if self.announcing == "again" and now - getattr(self, "announced_at", 0) >= ANNOUNCE_AGAIN_EVERY:
             self.announce()
 
     def message(self, node, data, timestamp=None):
@@ -429,45 +478,117 @@ class Updater:
 
     def send_raw(self, node, content):
         """One packet, sent once. Whether it arrived shows in the node's next status."""
+        self.wait_for_hours()
         self.sent += 1
         return self.RNS.Packet(node, content).send()
 
     def send(self, node, data):
         return self.send_raw(node, self.message(node, data))
 
-    def wait_answer(self, address, since, seconds, kind=Status):
-        """The first answer of `kind` from the node that came after `since`, or None."""
+    def in_hours(self, now=None):
+        """Whether the updater may send now."""
+        if self.hours is None:
+            return True
+        first, last = self.hours
+        hour = time.gmtime(time.time() if now is None else now).tm_hour
+        return first <= hour < last if first < last else hour >= first or hour < last
+
+    def wait_for_hours(self):
+        if self.in_hours():
+            return
+        started = time.time()
+        self.log("outside the hours %02d to %02d UTC: nothing is sent until then" % self.hours)
+        while not self.in_hours():
+            time.sleep(20)
+        self.waited_for_hours += time.time() - started
+        self.log("inside the hours again")
+
+    def wait_answer(self, address, since, seconds, kind=Status, skip=None):
+        """The first answer of `kind` from the node that came after `since`, or None. One that
+        `skip` says cannot be the answer to what was sent is dropped, and the wait goes on; so
+        is a status with a ticket the node has used up, which was sent before that."""
         deadline = time.time() + seconds
         with self.arrived:
             while True:
-                for came, answer in self.answers.get(address, []):
-                    if came >= since and isinstance(answer, kind):
-                        self.answers[address] = [(c, a) for c, a in self.answers[address] if c > came]
+                held = self.answers.get(address, [])
+                at = next((i for i, (came, answer) in enumerate(held) if came >= since and isinstance(answer, kind)), None)
+                if at is not None:
+                    answer = held[at][1]
+                    self.answers[address] = held[at + 1:]
+                    late = isinstance(answer, Status) and answer.ticket in self.spent
+                    if not late and (skip is None or not skip(answer)):
                         return answer
+                    self.log("a late answer, to a message sent before: %s" % answer)
+                    continue
                 left = deadline - time.time()
                 if left <= 0:
                     return None
                 self.arrived.wait(left)
 
-    def ask(self, address, data, kind=Status, patience=None, on_wait=None):
+    # ── How long answers take ───────────────────────────────────────────────
+    # Over LoRa an answer can take longer than the first wait. The message is
+    # then sent again, both copies are answered, and the second answer comes
+    # in while the updater waits for the answer to its next message. So the
+    # updater learns how long answers take and waits that long before it
+    # sends again; it takes a round trip only from a message sent once, when
+    # no earlier answer can still be on its way (Karn's rule, as in TCP).
+
+    def first_wait(self):
+        """How long to wait for an answer before sending again: `answer_wait` at least, twice
+        the longest of the last round trips, and after a message whose answer did not come in
+        time, the wait that brought it; five minutes at most, unless `answer_wait` is longer."""
+        wait = max(self.waited_long, 2 * max(self.round_trips) if self.round_trips else 0)
+        return max(self.answer_wait, min(LONGEST_FIRST_WAIT, wait))
+
+    def took(self, seconds, sure):
+        """An answer came `seconds` after the message it answers. `sure`: the message was sent
+        once and no earlier answer could still come, so this is its round trip."""
+        if sure:
+            self.round_trips = (self.round_trips + [seconds])[-ROUND_TRIPS_KEPT:]
+            self.waited_long = 0
+
+    def ask(self, address, data, kind=Status, patience=None, on_wait=None, skip=None, restarting=False):
         """Sends a message that is answered, again and again at growing intervals until the
-        answer comes. Raises UpdateError when none came in `patience` seconds."""
+        answer comes. Raises UpdateError when none came in `patience` seconds. An answer that
+        `skip` says cannot be the answer to this message is not taken. `restarting`: the node
+        is restarting, and is silent while it does, not slow to answer. The waits do not follow
+        the answers then (a trial can be a few minutes short), and teach nothing."""
         patience = self.patience if patience is None else patience
         started = time.time()
+        waited_before = self.waited_for_hours
         waits = iter(self.ask_again_after)
-        wait = self.answer_wait
+        wait = first = self.answer_wait if restarting else self.first_wait()
+        # An answer still owed to an earlier message may come first.
+        earliest = self.owed_since
+        self.copies = 0
         while True:
-            node = self._node(address, max(1, started + patience - time.time()))
+            # What was spent outside the hours is not the node's silence.
+            spent = lambda: time.time() - started - (self.waited_for_hours - waited_before)
+            node = self._node(address, max(1, patience - spent()))
+            self.wait_for_hours()
             since = time.time()
+            earliest = since if earliest is None else earliest
+            sure = self.copies == 0 and earliest == since and since >= self.late_until
             self.send(node, data)
-            answer = self.wait_answer(address, since, min(wait, max(0.1, started + patience - time.time())), kind)
+            self.copies += 1
+            answer = self.wait_answer(address, since, min(wait, max(0.1, patience - spent())), kind, skip)
             if answer is not None:
+                self.took(time.time() - since, sure)
+                if earliest != since:
+                    # It may be the answer to an earlier copy, or to an earlier message
+                    # whose wait ran out: the answers to the later ones can come up to that
+                    # much later (an answer is taken to come in five minutes, or not at
+                    # all). Until a round trip is known, the first wait is this one.
+                    self.late_until = max(self.late_until, time.time() + min(since - earliest, LONGEST_FIRST_WAIT))
+                    if not restarting:
+                        self.waited_long = max(self.waited_long, wait)
+                self.owed_since = None
                 return answer
-            if time.time() - started >= patience:
+            if spent() >= patience:
                 raise UpdateError("%s did not answer in %d seconds" % (address.hex(), patience))
             if on_wait:
                 on_wait(wait)
-            wait = next(waits, self.ask_again_after[-1])
+            wait = max(first, next(waits, self.ask_again_after[-1]))
             # No answer: the path this side holds may lead nowhere any more (the
             # node restarted, a transport node on the way dropped its path).
             # Asking for the path makes the node announce itself along it.
@@ -475,8 +596,8 @@ class Updater:
 
     # ── What an operator does ───────────────────────────────────────────────
 
-    def status(self, address, patience=None):
-        return self.ask(address, bytes([STATUS_REQUEST]), patience=patience)
+    def status(self, address, patience=None, restarting=False):
+        return self.ask(address, bytes([STATUS_REQUEST]), patience=patience, restarting=restarting)
 
     def info(self, address, patience=None):
         """What the node runs. Its image's hash takes the node a moment the first time."""
@@ -494,19 +615,49 @@ class Updater:
             self.status(address)
         return self.tickets[address]
 
-    def command(self, address, body, done):
+    def command(self, address, body, done, stop=None):
         """Sends a command with the node's ticket. A command whose answer was lost is taken
         and its copy sent again is not: the answer to the copy says the ticket was old, and
         `done(status)` says whether that status shows the command was carried out. If not,
-        the command goes again with the new ticket the answer carries."""
+        the command goes again with the new ticket the answer carries; unless it was sent
+        more than once and `stop(status)` raises UpdateError, because what the first copy
+        started is over already. A status that still carries the ticket the command went with
+        is a late answer to an earlier message (sent_before), and is not taken."""
         for _ in range(4):
-            status = self.ask(address, body + struct.pack(">I", self.ticket(address)))
+            ticket = self.ticket(address)
+            status = self.ask(address, body + struct.pack(">I", ticket), skip=sent_before(ticket))
+            self.answered(ticket, status)
             if status.reason != OLD_TICKET or done(status):
                 return status
+            if stop is not None and self.copies > 1:
+                stop(status)
         raise UpdateError("the node took no command with its ticket: %s" % status)
 
-    def offer(self, address, bundle, start=0):
-        """Sends the manifest from byte `start`; the node answers the last part."""
+    def answered(self, ticket, status):
+        """A command sent with `ticket` was answered. With another ticket, taken or refused, the
+        node has used this one up and never has it again: a status that still carries it comes
+        late, from before (answers that overtook each other on the way)."""
+        if status.ticket != ticket:
+            self.spent.add(ticket)
+
+    def reported(self, address, since, sent_at, base):
+        """The status the node sends after messages sent from `since` on, the last of them, at
+        `sent_at`, asking for it. One that says all that `base` says, the status they went by,
+        is no answer to them but to an earlier message sent again, and is not taken. When no
+        status comes in time, asks for one."""
+        wait = self.first_wait()
+        answer = self.wait_answer(address, since, wait, skip=lambda s: base is not None and s.same(base))
+        if answer is not None:
+            self.took(time.time() - sent_at, sent_at >= self.late_until)
+            return answer
+        # The answer may still come, later than the wait: the next wait is longer.
+        self.waited_long = max(self.waited_long, 2 * wait)
+        self.owed_since = sent_at
+        return self.status(address)
+
+    def offer(self, address, bundle, start=0, base=None):
+        """Sends the manifest from byte `start`; the node answers the last part. `base` is the
+        status the offer goes by."""
         manifest = bundle.manifest
         ticket = self.ticket(address)
         node = self._node(address, self.patience)
@@ -514,9 +665,9 @@ class Updater:
         for at in range(start - start % PIECE_SIZE if start < len(manifest) else 0, len(manifest), PIECE_SIZE):
             part = manifest[at:at + PIECE_SIZE]
             self.send(node, bytes([OFFER]) + bundle.update_id + struct.pack(">HHI", len(manifest), at, ticket) + part)
+            sent_at = time.time()
             time.sleep(self.gap)
-        answer = self.wait_answer(address, since, self.answer_wait)
-        return answer if answer is not None else self.status(address)
+        return self.reported(address, since, sent_at, base)
 
     def send_bundle(self, address, bundle, progress=None):
         """Sends the bundle, or what the node still misses of it, until the node has built the
@@ -534,14 +685,16 @@ class Updater:
                 raise UpdateError("the node is %s: %s" % (status.state_name, status))
             if not ours or status.state in (IDLE, OFFERED) or (status.state == FAILED and not ours):
                 # Not ours yet (or only in part). An offer just refused says why; one that
-                # had an old ticket goes again with the new one.
-                if offers > 0 and status.reason and status.reason != OLD_TICKET and not (ours and status.state == OFFERED):
+                # had an old ticket goes again with the new one, and so does one whose
+                # first part was lost: the node does not know the parts after it.
+                if offers > 0 and status.reason and status.reason not in (OLD_TICKET, UNKNOWN_UPDATE) \
+                        and not (ours and status.state == OFFERED):
                     raise UpdateError("the node does not take the update: %s" % status.reason_text)
                 if offers >= 5:
                     raise UpdateError("the node does not take the offer: %s" % status)
                 offers += 1
                 progress("offering update %s (%d bytes of manifest)" % (bundle.update_id.hex(), len(bundle.manifest)))
-                status = self.offer(address, bundle, status.progress if ours and status.state == OFFERED else 0)
+                status = self.offer(address, bundle, status.progress if ours and status.state == OFFERED else 0, base=status)
                 continue
             if status.state == FAILED:
                 raise UpdateError("the node gave the update up: %s" % status.reason_text)
@@ -568,20 +721,31 @@ class Updater:
             progress("block %d of %d: %d piece(s)%s" % (block + 1, blocks, len(pieces),
                                                         " (%s)" % status.reason_text if status.reason else ""))
             node = self._node(address, self.patience)
-            since = time.time()
+            since = sent_at = time.time()
             for count, index in enumerate(pieces):
                 at = block * BLOCK_SIZE + index * PIECE_SIZE
                 last = count == len(pieces) - 1
                 self.send(node, bytes([DATA | (REPORT if last else 0)]) + bundle.update_id + struct.pack(">HB", block, index)
                           + payload[at:at + PIECE_SIZE])
+                sent_at = time.time()
                 time.sleep(self.gap)
-            answer = self.wait_answer(address, since, self.answer_wait)
-            status = answer if answer is not None else self.status(address)
+            status = self.reported(address, since, sent_at, status)
 
     def activate(self, address, bundle, trial_minutes=0):
         """Has the node start the image on trial. Returns the node's status: restarting."""
+
+        def fell_back(status):
+            # The first copy's answer was lost, and the copy finds the node back on its old
+            # image: the trial started and is over. Sent again, the command would start the
+            # image a second time.
+            if status.flags & FLAG_FELL_BACK and status.state not in (RESTARTING, TRIAL) \
+                    and status.update_id in (bundle.update_id, bytes(4)):
+                raise UpdateError("the node runs its old image and says its last update fell back: the answer to "
+                                  "activate was lost, and the trial it started may be over. The image is not started "
+                                  "a second time; `status` shows the node, and activate starts it again: %s" % status)
+
         status = self.command(address, bytes([ACTIVATE]) + bundle.update_id + struct.pack(">H", trial_minutes),
-                              lambda s: s.state in (RESTARTING, TRIAL) and s.update_id == bundle.update_id)
+                              lambda s: s.state in (RESTARTING, TRIAL) and s.update_id == bundle.update_id, fell_back)
         if status.state not in (RESTARTING, TRIAL):
             raise UpdateError("the node does not start the image: %s" % status)
         return status
@@ -591,7 +755,7 @@ class Updater:
         progress = progress or (lambda text: None)
         deadline = time.time() + (self.patience if patience is None else patience)
         while True:
-            status = self.status(address, patience=max(1, deadline - time.time()))
+            status = self.status(address, patience=max(1, deadline - time.time()), restarting=True)
             if status.state == TRIAL and status.update_id == bundle.update_id:
                 return status
             if status.state != RESTARTING:
@@ -609,6 +773,45 @@ class Updater:
         if status.sequence != sequence:
             raise UpdateError("the node does not run sequence number %d: %s" % (sequence, status))
         return status
+
+    def go(self, gates, name, progress):
+        """Waits for the operator's go for a step: a file called `name` in the directory
+        `gates`. The updater stays as it is meanwhile, and sends nothing."""
+        if not gates:
+            return
+        path = os.path.join(gates, name)
+        told = False
+        while not os.path.exists(path):
+            if not told:
+                progress("waiting for the go to %s (a file %s)" % (name, path))
+                told = True
+            time.sleep(5)
+        progress("go: %s" % name)
+
+    def update(self, address, bundle, trial_minutes=0, gates=None, progress=None):
+        """The whole of an update in one run of the updater, which so announces once at most:
+        asks the node where it is, sends the bundle, starts it on trial and confirms it.
+        With `gates`, waits for the operator's go before the first message to the node
+        (ask), before the update is offered (send) and before it is started (activate).
+        A run that ended can be made again: the node says how far it is. Returns the node's
+        status: idle, on the new sequence number."""
+        progress = progress or (lambda text: None)
+        self.go(gates, "ask", progress)
+        status = self.status(address)
+        progress("the node answers: %s" % status)
+        on_trial = status.state == TRIAL and status.update_id == bundle.update_id
+        if not on_trial:
+            if not (status.state == READY and status.update_id == bundle.update_id):
+                self.go(gates, "send", progress)
+                status = self.send_bundle(address, bundle, progress=progress)
+                progress("%s" % status)
+            self.go(gates, "activate", progress)
+            progress("%s" % self.activate(address, bundle, trial_minutes))
+        status = self.await_trial(address, bundle, progress=progress)
+        progress("%s" % status)
+        if not status.flags & FLAG_SELF_TEST:
+            raise UpdateError("the new image's self-test did not pass: not confirmed; it goes back when its trial ends, or with `cancel`")
+        return self.confirm(address, bundle)
 
     def cancel(self, address, bundle):
         return self.command(address, bytes([CANCEL]) + bundle.update_id, lambda s: s.update_id != bundle.update_id)
@@ -646,7 +849,7 @@ class Updater:
         progress = progress or (lambda text: None)
         deadline = time.time() + (self.patience if patience is None else patience)
         while True:
-            status = self.status(address, patience=max(1, deadline - time.time()))
+            status = self.status(address, patience=max(1, deadline - time.time()), restarting=True)
             if status.state == SETTINGS_TRIAL and status.update_id == change_id:
                 return status
             if status.state != SETTINGS_RESTARTING:
@@ -670,7 +873,9 @@ class Updater:
         new ticket, so the command sent again would be answered as an old one, and sending it
         with the new ticket would restart the node a second time."""
         self.status(address)
-        status = self.ask(address, bytes([REBOOT]) + struct.pack(">I", self.tickets[address]))
+        ticket = self.tickets[address]
+        status = self.ask(address, bytes([REBOOT]) + struct.pack(">I", ticket), skip=sent_before(ticket))
+        self.answered(ticket, status)
         if status.state == RESTARTING:
             return "restarting"
         if status.reason == OLD_TICKET:
@@ -700,7 +905,7 @@ def read_address(text):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("address", "info", "status", "send", "activate", "confirm", "cancel",
+    parser.add_argument("command", choices=("address", "info", "status", "send", "update", "activate", "confirm", "cancel",
                                             "settings", "set", "confirm-settings", "cancel-settings", "reboot"))
     parser.add_argument("arguments", nargs="*", metavar="[BUNDLE] NODE [NAME[=VALUE] ...]")
     parser.add_argument("--storage", default=os.path.expanduser("~/.rgnode-update"), help="where the updater keeps its identity")
@@ -714,6 +919,21 @@ def main(argv=None):
     parser.add_argument("--trial", type=int, default=0, metavar="MINUTES",
                         help="activate, set: the trial's length (default: the node's, 6 hours for an image, 1 hour for settings)")
     parser.add_argument("--no-confirm", action="store_true", help="activate, set: start the trial and leave it unconfirmed")
+    parser.add_argument("--announce", choices=("again", "once", "never"), default="again",
+                        help="when the updater announces itself: at the start and again each minute while a node "
+                             "does not answer (the default); once, at the start; or never. An announce reaches a "
+                             "node by every neighbour the node hears, and the node answers along the shortest of "
+                             "those ways, whether or not that neighbour hears the node. A node that holds no way "
+                             "back asks its neighbours instead, and is answered by one that hears it. So for a "
+                             "node far off that acknowledges and does not answer: announce as little as can be. "
+                             "'never' is for an updater whose neighbours already hold the way to it")
+    parser.add_argument("--hours", default=None, metavar="FROM-TO",
+                        help="send only between these hours of the day, UTC: 22-6 is from 22:00 to 06:00. Outside "
+                             "them the updater waits, and that time counts for no --patience. For a node that "
+                             "is reached at some hours only")
+    parser.add_argument("--gates", default=None, metavar="DIRECTORY",
+                        help="update: wait for a go before each step, a file called ask, send or activate in "
+                             "this directory")
     parser.add_argument("--patience", type=float, default=6 * 3600, metavar="SECONDS",
                         help="how long to keep asking a node that does not answer (default 6 hours)")
     args = parser.parse_args(argv)
@@ -731,13 +951,22 @@ def main(argv=None):
                 gap = piece * 100.0 / args.airtime
             log("a full message is %.0f ms on air; one every %.1f s keeps to %.1f %%" % (piece * 1000, gap, args.airtime))
 
-        wants_bundle = args.command in ("send", "activate", "confirm", "cancel")
+        wants_bundle = args.command in ("send", "activate", "confirm", "cancel", "update")
         wants_names = args.command in ("settings", "set")
         expected = (2 if wants_bundle else 0 if args.command == "address" else 1)
         if (len(args.arguments) < 1 or (args.command == "set" and len(args.arguments) < 2)) if wants_names else len(args.arguments) != expected:
             raise UpdateError("%s takes %s" % (args.command, "NODE NAME=VALUE ..." if args.command == "set" else "NODE [NAME ...]" if wants_names
                                                else "BUNDLE NODE" if wants_bundle else "NODE" if expected else "nothing"))
         bundle = rgnode_bundle.Bundle.from_bytes(open(args.arguments[0], "rb").read()) if wants_bundle else None
+        hours = None
+        if args.hours:
+            try:
+                first, last = (int(part) for part in args.hours.split("-"))
+            except ValueError:
+                raise UpdateError("--hours takes FROM-TO, as in 22-6")
+            if not (0 <= first <= 23 and 0 <= last <= 24 and first != last):
+                raise UpdateError("--hours takes two different hours of the day, as in 22-6")
+            hours = (first, last)
 
         # What is to be read or changed, checked before anything is sent.
         numbers, values = [], b""
@@ -759,6 +988,8 @@ def main(argv=None):
 
         updater = Updater(args.storage, args.rns_config, log=log)
         updater.patience = args.patience
+        updater.announcing = args.announce
+        updater.hours = hours
         if gap is not None:
             updater.gap = gap
             updater.answer_wait = max(ANSWER_WAIT, 3 * gap)
@@ -767,7 +998,8 @@ def main(argv=None):
             return 0
         address = read_address(args.arguments[0] if wants_names else args.arguments[-1])
         time.sleep(1.0)        # the interfaces coming up
-        updater.announce()
+        if updater.announcing != "never":
+            updater.announce()
 
         if args.command == "info":
             print(updater.info(address))
@@ -778,6 +1010,9 @@ def main(argv=None):
             started = time.time()
             status = updater.send_bundle(address, bundle, progress=log)
             print("%s (%d messages, %.0f s)" % (status, updater.sent, time.time() - started))
+        elif args.command == "update":
+            log(rgnode_bundle.describe(bundle).replace("\n", "\n         "))
+            print("%s (%d messages)" % (updater.update(address, bundle, args.trial, gates=args.gates, progress=log), updater.sent))
         elif args.command == "activate":
             log("%s" % updater.activate(address, bundle, args.trial))
             status = updater.await_trial(address, bundle, progress=log)

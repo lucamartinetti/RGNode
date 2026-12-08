@@ -290,8 +290,10 @@ block.
 ### An offer
 
 The parts of a manifest come in order; a part after a gap is answered with
-how much is held, and not taken. With the last part the node checks, in this
-order, and writes nothing until all of it holds:
+how much is held, and not taken. A later part of an offer whose first part
+the node does not hold is refused (reason 13): the updater then offers
+again. With the last part the node checks, in this order, and writes
+nothing until all of it holds:
 
 1. the signature, under one of the node's two release keys;
 2. the manifest's hash starts with the offer's update id;
@@ -383,6 +385,9 @@ now. The updater uses that: a command whose answer was lost was taken, so
 its copy is answered with reason 18; the updater sees from that status
 whether the command was carried out (restarting, on trial, the new sequence
 number, the update gone) and sends it again with the new ticket only if not.
+An activation is not sent again when that status says the node is back on
+its old image and its last update fell back: the trial is over already
+("Lost and late answers", below).
 
 On an ESP32 the ticket is SHA-256 over eight of ESP-IDF's random numbers, a
 count of starts kept in NVS, a count of draws and the microseconds since
@@ -604,6 +609,67 @@ announce comes through the gateway's limit on announces. So a trial is
 better not set shorter than about ten minutes over LoRa. What exactly the
 node waits for has not been read off a board's log yet.
 
+**A node that acknowledges and does not answer** takes the updater's
+messages and sends its answers along a way that does not work. The way back
+comes from the updater's announces, which reach a node by every neighbour
+it hears, whether or not that neighbour hears the node. Up to 2.0.3 a node
+answers along the shortest of those ways for a day after the announce;
+from 2.0.4 it notices the unacknowledged answer and asks its neighbours. A
+node that holds no way back asks too, and takes the way of a neighbour that
+answers, which is one that heard its question.
+
+So for such a node the updater says as little as it can:
+`rgnode_update.py --announce once` announces at the start only,
+`--announce never` not at all (for an updater whose neighbours already hold
+the way to it). The default, `again`, announces at the start and again each
+minute while a node does not answer. Those on the way must have heard the
+updater before: a node that never did cannot answer for it. With an updater
+that never announced at all, a node behind a transport node did not answer
+in 400 seconds; with one that announced once, before the node was there,
+the whole update went through (`tests/host_node`, run `quiet`). Not run on
+a board.
+
+The case itself is played through on a host with the node built from
+v2.0.2 (`tests/host_node/run_one_way.sh`; CONTRACT_TESTS.md, "A neighbour
+that is heard and does not hear"): after one announce of the updater the
+node gives no status, for as long as announces go on coming; a day after
+the last one it is updated in one run of an updater that does not
+announce. Two things it needs showed there. A neighbour that hears the
+node must know the updater: one that had never heard it left the node's
+question unanswered, and one announce followed by a quiet day put that
+right. And the node does not take that neighbour's answer while the
+announce in it is among the last 16 it took, of any destination: on a
+channel that others use that is a matter of minutes.
+
+An updater that is a client of a running Reticulum instance is known to
+that instance from the moment it starts, without `--announce`: a client
+registers its address with the instance it is a client of, and that does
+not travel on. Seen with one such instance: after an ordinary start the
+announce's copies came back from the neighbours within two seconds; with
+`--announce never` none did, and the instance had the client's address.
+
+Three more things are for a node that is reached at some hours only, over
+a way that loses most of what is sent:
+
+- `--hours 22-6` keeps the updater to those hours of the day (UTC).
+  Outside them it waits, and the wait counts for no `--patience`.
+- `rgnode_update.py update BUNDLE NODE` is send, activate and confirm in
+  one run. A run that ended can be made again: the node says how far it
+  is, and one found ready, or on trial with this update, is taken on from
+  there.
+- `--gates DIRECTORY` has `update` wait for the operator before each step:
+  a file called `ask` before its first message to the node, `send` before
+  the update is offered, `activate` before it is started.
+
+`tests/host_node`, run `one-run`: the three waits, the update after them,
+and one announce in all.
+
+What cannot be done is an update without the node's answers. An offer, an
+activation and a confirmation each carry the ticket of a status the node
+sent, and data pieces are not acknowledged; so three answers at the least
+have to arrive, and every block's status that does saves sending its
+pieces again.
+
 ## Taking the messages
 
 *Code: `FirmwareUpdateResponder.h`; `LxmfEndpoint.h` for the node's LXMF
@@ -673,7 +739,8 @@ is, so every command can be interrupted and run again.
   than the pieces come holds eight in its queue and drops the rest.
 - **No answer.** After 15 seconds, or three gaps, the updater asks for a
   status; then again after 30 seconds, 1, 2, 5, 10 and 30 minutes, and every
-  30 minutes for `--patience` (6 hours by default).
+  30 minutes for `--patience` (6 hours by default). Where answers take
+  longer, the first wait is longer too (below).
 - **`activate`** has the node start the image, waits for the new image to
   answer, checks that its self-test passed, and confirms it. With
   `--no-confirm` it leaves it on trial; `confirm` and `cancel` are the other
@@ -684,6 +751,76 @@ is, so every command can be interrupted and run again.
   password is better not written in a command line: `set <node>
   wifi_password` asks for it, and `wifi_password=@FILE` reads it from a
   file.
+
+### Lost and late answers
+
+The node answers each copy of a message that reaches it. When an answer
+takes longer than the updater's wait, the updater sends the message again,
+and the answer to the copy comes in later, while the updater waits for the
+answer to its next message. Over LoRa an answer often takes longer than 15
+seconds. A status does not say which message it answers, and nodes from
+2.0.2 on are to be updated as they are, so the updater tells late answers
+by what they say:
+
+- **The first wait follows the answers.** The updater keeps the round trips
+  of its last eight messages that went once, while no earlier answer could
+  still come, and waits twice the longest of them before it sends a message
+  again: 15 seconds at least (or three gaps), five minutes at most. After an
+  answer to a message it had to send again, it keeps the wait that brought
+  that answer until it has a round trip again (Karn's rule, as in TCP). The
+  waits after the first are no shorter than the first. While the node
+  restarts into a trial, the updater asks as before, from 15 seconds on: the
+  node is silent then, not slow, and a trial can be five minutes short. What
+  it waits then teaches it nothing.
+- **Commands.** A command uses up the node's ticket, taken or refused, and a
+  command with another ticket is answered with the node's ticket. So a
+  status that still carries the ticket a command went with was sent before
+  the node had the command. It is not taken for the command's answer. The
+  one exception: from 2.0.3 a node refuses an activation during a change of
+  settings as busy, and keeps its ticket. Once a command is answered with a
+  new ticket, the old one is used up: a status that comes later with it is
+  not taken for any answer, and does not set the ticket of the next command.
+- **Pieces and offers.** After the pieces of a block, or an offer, a status
+  that says all the status they went by says, the ticket too, is the answer
+  to an earlier request sent twice. It is not taken.
+- **The first part of an offer lost.** The node refuses the next part, as
+  not the update it has, and the updater offers again, five offers at most.
+  A ticket that runs out between the status and the offer ends the same
+  way.
+- **The answer to an activation lost.** The copy is answered with reason 18
+  and the node's status. Restarting or on trial: the updater waits for the
+  trial. Back on the old image, with its last update fallen back (flag
+  `0x01`): the trial is over already, by a crash, a power cut, or a trial
+  that ran out while the node could not be heard. The updater stops there,
+  and does not start the image a second time. `status` shows the node, and
+  `activate` starts the image again.
+
+What is left:
+
+- A late answer to a status, info or settings request can still be taken
+  for the answer to the next request of its kind. The updater then goes by
+  a status one round trip old: in `send`, that can mean pieces sent again
+  that the node has, or a wait it did not need.
+- After pieces or an offer, a late answer that does not say exactly what
+  the status before them said is taken: the node changed between the two
+  copies, say its ticket ran out. Pieces or an offer then go again, and each
+  offer counts towards the five.
+- Answers that overtake each other on the way (over two routes) can bring a
+  status with an older ticket after one with a newer. A used-up ticket is
+  passed over (above). But a status from before the node restarted into
+  its trial can still come after the confirmation went, and be taken for
+  its answer. The run then ends with an error, while the node may have
+  kept the image. `status` shows which.
+- The stop after an activation's lost answer also comes when the first copy
+  was lost on the way and the ticket ran out before the second came, on a
+  node whose earlier update fell back. Nothing was started then, and
+  `activate` starts the image.
+- Only a status that names the request it answers would settle all of this.
+  That changes the messages on both sides, and is not done.
+
+`tests/update_checks.py` plays each case through: a first part lost, every
+status of a transfer coming in twice, a late status during an activation
+and a confirmation, a trial over before the copy came, and the first wait.
 
 ## A node that restarts is found again by its announce
 
@@ -824,5 +961,6 @@ No board is needed for any of these.
   asks for.
 - `tests/update_checks.py` checks the two tools without Reticulum: bundles
   made, read back and changed in any byte; the release key's file; a status
-  and an info read from bytes; the time a message is on air; and the
-  updater's way through a transfer with pieces lost.
+  and an info read from bytes; the time a message is on air; the updater's
+  way through a transfer with pieces lost; and its lost and late answers
+  ("Lost and late answers").

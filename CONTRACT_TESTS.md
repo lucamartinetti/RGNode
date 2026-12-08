@@ -319,6 +319,68 @@ described in §9 did. Built from 2.0.4, the first answer after the move
 went by the old route, which has fewer hops, and was lost; the next went
 by the route of the newest announce, without asking.
 
+**A neighbour that is heard and does not hear** (`tests/host_node/run_one_way.sh`).
+A node with LoRa only has two gateways in reach. The loud one is a hop
+nearer to the collector: the node hears it, and it hears nobody. The good
+one hears the node and is heard by it. Requests reach the node through the
+good gateway, the only way its announces get out; where its answers go is
+the node's choice. Four things are made for this run: one-way links on
+the radio channel (`air.py`, command `deaf`), a second of airtime for every
+frame on it (`--airtime`), a clock that can be moved on for the node, so
+that a route's day passes in seconds (`clock_shift.c`, preloaded: the node
+reads the time of day with `gettimeofday`), and a station that announces
+destinations nobody asked about, as a channel in use is full of
+(`chatter_agent.py`).
+
+```
+collector --- core ---------------- loud  ))) host_node
+                  `--- uplink ----- good <--> host_node
+```
+
+```
+tests/host_node/run_one_way.sh --python <python>
+```
+
+About twenty-five minutes. The first, second and fourth run are of the
+node built whole from v2.0.2, the third of the node as it is now. What came
+out on 2026-12-07 (rns 1.6.1, lxmf 1.3.1), 23 checks:
+
+| Run | Check | The node |
+|---|---|---|
+| `announces` | answers-at-first | has heard no announce of the collector's, asks for the way back, takes the good gateway's answer and answers |
+| | acknowledged-not-answered | after one announce of the collector's holds the loud gateway's route, a hop shorter: acknowledges each request and its answers arrive nowhere |
+| | half-a-day-later | does the same 12 hours on |
+| | announce-starts-the-day-again | and 25 hours after that announce, a second one having come 13 hours ago |
+| | quiet-day-empty-channel | with no announce for 25 hours has no route, asks, and does not take the good gateway's answer: it is one of the last 16 announces the node took |
+| | quiet-day-answers | after 20 announces of other stations takes that answer, and answers |
+| | announce-undoes-it | at the collector's next announce is back where it was |
+| `forgotten` | nobody-to-ask | with a good gateway that never heard the collector, and no route: acknowledges, asks, and gets no answer |
+| | quiet-alone-no-use | a day later the same |
+| | one-announce-not-yet | after one announce holds the loud gateway's route |
+| | then-a-quiet-day | and a day after that announce asks, is answered by the good gateway, and answers |
+| `heals` | heals-by-itself, asked-its-neighbours | as it is now: loses the first answer after an announce, asks its neighbours at the next request and answers through the good gateway |
+| | heals-again | does so again after the collector's next announce, a quarter of an hour on: one answer lost for each announce |
+| | not-within-ten-minutes | and after an announce a minute later does not: it asks its neighbours once in ten minutes, and until then its answers go by the loud gateway's route |
+| `update` | no-answer-after-announce | built from v2.0.2, with an updater in the collector's place: gives no status after the updater's one announce |
+| | restarts, updated, image-built | a day later is updated in one run of an updater that does not announce (`update`, `--announce once` at its start a day before) |
+
+So for a node up to 2.0.3 behind such a neighbour, a requester that goes on
+announcing keeps the way back shut, and one that is quiet for a day opens
+it, provided a neighbour that hears the node still knows the requester, and
+the node has taken 16 other announces since the requester's last. The node
+as it is now loses one answer for each announce of the requester.
+
+Without the airtime the runs came out differently from one time to the
+next. The node is a transport node and passes on the announce it heard from
+the loud gateway; the good gateway hears that copy, and at times it came
+before the copy from the good gateway's own uplink. Reticulum takes the
+first copy of an announce, whatever its hops. The good gateway's route to
+the collector then led through the node, and it left the node's question
+for the way back unanswered ("next hop is the requestor"): the node as it
+is now did not find the way back either, and asks once in ten minutes. On
+a radio channel the backbone's copy is the first by seconds; a good
+gateway whose backbone is slow or down at that moment would do the same.
+
 This is the node's code and nothing a board adds: no radio, no frames, no
 NVS, no heap limits, no ESP32 doing signatures. Those are in "Open".
 

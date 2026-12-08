@@ -92,17 +92,34 @@ class Updater(Agent):
 
     ids = itertools.count(1)
 
-    def __init__(self, python, name, config_text, work, storage):
-        super().__init__(python, name, config_text, work, ("--storage", storage), script="update_agent.py")
+    def __init__(self, python, name, config_text, work, storage, announce="again"):
+        super().__init__(python, name, config_text, work, ("--storage", storage, "--announce", announce), script="update_agent.py")
 
-    def call(self, cmd, timeout=60, **params):
+    def begin(self, cmd, timeout=60, **params):
+        """Starts a command and does not wait for it. Returns what result() takes."""
         call_id = next(Updater.ids)
         self.process.stdin.write(json.dumps(dict(params, cmd=cmd, id=call_id, timeout=timeout)) + "\n")
         self.process.stdin.flush()
-        answer = self.wait(cmd, timeout + 120, id=call_id)
+        return cmd, call_id
+
+    def result(self, begun, seconds):
+        answer = self.wait(begun[0], seconds, id=begun[1])
         if answer is None:
-            raise RuntimeError("%s did not answer %s" % (self.name, cmd))
+            raise RuntimeError("%s did not answer %s" % (self.name, begun[0]))
         return answer
+
+    def call(self, cmd, timeout=60, **params):
+        return self.result(self.begin(cmd, timeout, **params), timeout + 120)
+
+    def logged(self, work, text, seconds=60):
+        """Whether the updater's log comes to hold `text` within `seconds`."""
+        path = os.path.join(work, self.name, "updater.log")
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if os.path.isfile(path) and text in open(path).read():
+                return True
+            time.sleep(0.3)
+        return False
 
 
 class Node:
@@ -350,8 +367,11 @@ def gateway(binary, python, work, port, report):
             agent.stop()
 
 
-def lora_only(binary, python, work, port, report):
-    """A node with LoRa only, updated through a node with a backbone."""
+def lora_only(binary, python, work, port, report, announce="again"):
+    """A node with LoRa only, updated through a node with a backbone. The updater starts
+    before the nodes do, so its first announce is one the node does not hear. When that is
+    its only one (--announce once), the node gets the updater's key and the way back by
+    asking, and from those on the way who did hear it."""
     lan_a, lan_b, wan_port, far_port = port, port + 1, port + 2, port + 3
     images = [generate(2, 40000)]
     images.append(changed(images[0], 30))
@@ -366,7 +386,8 @@ def lora_only(binary, python, work, port, report):
         agents.append(air)
         if not server.wait("ready", 30) or not air.wait("ready", 30):
             raise RuntimeError("the server or the air did not start")
-        updater = Updater(python, "updater", config(False, tcp_client("far", far_port)), work, os.path.join(work, "updater-storage"))
+        updater = Updater(python, "updater", config(False, tcp_client("far", far_port)), work, os.path.join(work, "updater-storage"),
+                          announce=announce)
         agents.append(updater)
         updater_ready = updater.wait("ready", 60)
         if not updater_ready:
@@ -398,6 +419,85 @@ def lora_only(binary, python, work, port, report):
                      status.get("text", status.get("error")))
         status = updater.call("confirm", 120, address=address, bundle=bundles[0])
         report.check("confirmed", status["ok"] and status["state"] == IDLE and status["sequence"] == 5, status.get("text", status.get("error")))
+        if announce == "once":
+            announces = updater.call("announces", 10)
+            report.check("announced-once", announces.get("count") == 1, "the updater announced %s time(s)" % announces.get("count"))
+    finally:
+        for started in nodes:
+            started.stop()
+        for agent in agents:
+            agent.stop()
+
+
+def quiet_updater(binary, python, work, port, report):
+    lora_only(binary, python, work, port, report, announce="once")
+
+
+def one_run(binary, python, work, port, report):
+    """A node with LoRa only, updated by one run of an updater that announced once: `update`,
+    with the operator's go before each step."""
+    lan_a, lan_b, wan_port, far_port = port, port + 1, port + 2, port + 3
+    images = [generate(3, 40000)]
+    images.append(changed(images[0], 40))
+    public_key, bundles, _ = make_bundles(work, images)
+    gates = os.path.join(work, "gates")
+    os.makedirs(gates)
+    agents = []
+    nodes = []
+    try:
+        server = Agent(python, "server", config(True, often(tcp_server("backbone", wan_port, "gateway") + tcp_server("far", far_port)), True), work)
+        agents.append(server)
+        air = Agent(python, "air", config(True, often(tcp_server("a", lan_a) + tcp_server("b", lan_b))), work)
+        agents.append(air)
+        if not server.wait("ready", 30) or not air.wait("ready", 30):
+            raise RuntimeError("the server or the air did not start")
+        updater = Updater(python, "updater", config(False, tcp_client("far", far_port)), work, os.path.join(work, "updater-storage"),
+                          announce="once")
+        agents.append(updater)
+        updater_ready = updater.wait("ready", 60)
+        if not updater_ready:
+            raise RuntimeError("the updater did not start")
+
+        # The hours it keeps to: 22-6 goes over midnight, 8-17 does not.
+        day = 1796601600   # 2026-12-07 00:00 UTC
+        night = updater.call("hours", 10, hours=[22, 6], times=[day + 21 * 3600 + 3599, day + 22 * 3600, day + 29 * 3600 + 3599, day + 30 * 3600])
+        office = updater.call("hours", 10, hours=[8, 17], times=[day + 7 * 3600 + 3599, day + 8 * 3600, day + 16 * 3600 + 3599, day + 17 * 3600])
+        report.check("hours", night.get("sends") == [False, True, True, False] and office.get("sends") == [False, True, True, False],
+                     "22-6: %s, 8-17: %s" % (night.get("sends"), office.get("sends")))
+
+        gateway_node = Node(binary, work, "node-a", lan_a, wan_port, [updater_ready["address"]], public_key, images[0])
+        nodes.append(gateway_node)
+        node = Node(binary, work, "node-b", lan_b, None, [updater_ready["address"]], public_key, images[0])
+        nodes.append(node)
+        address = node.address()
+
+        def go(name):
+            open(os.path.join(gates, name), "w").close()
+
+        def taken():
+            return sum(1 for line in node.lines() if "[Update]" in line and "Taking firmware updates" not in line)
+
+        begun = updater.begin("update", 600, address=address, bundle=bundles[0], trial=3, gates=gates)
+        waits = updater.logged(work, "waiting for the go to ask")
+        time.sleep(3)
+        report.check("waits-to-ask", waits and not updater.logged(work, "the node answers", 1), "the updater's log")
+        go("ask")
+        answered = updater.logged(work, "the node answers", 420)
+        waits = updater.logged(work, "waiting for the go to send", 10)
+        time.sleep(3)
+        report.check("waits-to-send", answered and waits and not updater.logged(work, "offering update", 1), "the updater's log")
+        go("send")
+        waits = updater.logged(work, "waiting for the go to activate", 240)
+        report.check("image-built", waits and node.slot(1)[:len(images[1])] == images[1])
+        time.sleep(3)
+        report.check("waits-to-activate", waits and not updater.logged(work, "restarting", 1) and not node.ended(1), "the node runs on")
+        node.image_size(1, len(images[1]))
+        go("activate")
+        restarted(node, report, "restarts")
+        status = updater.result(begun, 600)
+        report.check("confirmed", status["ok"] and status["state"] == IDLE and status["sequence"] == 5, status.get("text", status.get("error")))
+        announces = updater.call("announces", 10)
+        report.check("announced-once", announces.get("count") == 1, "the updater announced %s time(s)" % announces.get("count"))
     finally:
         for started in nodes:
             started.stop()
@@ -542,6 +642,8 @@ RUNS = [
     ("gateway", "a node with a backbone, updated from the backbone", gateway),
     ("lora-only", "a node with LoRa only, updated through a node with a backbone", lora_only),
     ("settings", "a node's settings read and changed by its updater, and a restart", settings),
+    ("quiet", "a node with LoRa only, updated by an updater that announced once, before the node was there", quiet_updater),
+    ("one-run", "a node with LoRa only, updated in one run of the updater, with a go before each step", one_run),
 ]
 
 
@@ -549,7 +651,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--node", required=True, help="host_node, built with -DFWUPDATE_TRIAL_MINUTES_MIN=1")
     parser.add_argument("--python", default=sys.executable, help="a Python with rns 1.6.1, lxmf 1.3.1, cryptography and detools")
-    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, settings (default: all)")
+    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, settings, quiet, one-run (default: all)")
     parser.add_argument("--base-port", type=int, default=4610)
     args = parser.parse_args()
 
