@@ -54,5 +54,21 @@ int main() {
     CHECK(sent_for(lora.sent, link_id) == 0, "not on LoRa");
     CHECK(sent_for(wan.sent, link_id) == 0, "nor on the backbone");
 
+    // A packet on the link, heard first over LoRa, then over the link's
+    // interface: taken the second time.
+    RNS::Link link({RNS::Type::NONE});
+    for (const auto& l : RNS::Transport::get_active_links()) {
+        if (l.link_id() == link_id) link = l;
+    }
+    CHECK((bool)link, "the link is kept");
+    uint8_t head[2] = {0x0C, 0};   // header 1, LINK, DATA; hops 0
+    const Bytes data = Bytes(head, 2) + link_id + Bytes("\x00", 1) + RNS::Cryptography::random(48);
+    node.advance(10);
+    const double before = link.last_inbound();
+    lora.receive(data);
+    CHECK(link.last_inbound() == before, "not taken over another interface");
+    ble.receive(data);
+    CHECK(link.last_inbound() > before, "taken when it comes over the link's own");
+
     return host::report("test_link_interface");
 }

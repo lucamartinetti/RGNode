@@ -3187,9 +3187,24 @@ static uint32_t ingress_dropped = 0;
 				std::set<Link> active_links(_active_links);
 				for (auto& link : active_links) {
 					if (link.link_id() == packet.destination_hash()) {
-						TRACE("Transport::inbound: Packet is DATA for an active LINK");
-						packet.link(link);
-						const_cast<Link&>(link).receive(packet);
+						if (link.attached_interface() == packet.receiving_interface()) {
+							TRACE("Transport::inbound: Packet is DATA for an active LINK");
+							packet.link(link);
+							const_cast<Link&>(link).receive(packet);
+						}
+						else {
+							// Not over the link's interface. As in Reticulum
+							// (upstream microReticulum c6ad560), the packet
+							// leaves the filter, so that it is still taken
+							// when it comes over the link's interface: the
+							// sender may have turned to another way after
+							// sending on a failing one.
+							auto seen = std::find(_packet_hashlist.begin(), _packet_hashlist.end(), packet.packet_hash());
+							if (seen != _packet_hashlist.end()) {
+								_packet_hashlist.erase(seen);
+							}
+						}
+						break;
 					}
 				}
 			}
