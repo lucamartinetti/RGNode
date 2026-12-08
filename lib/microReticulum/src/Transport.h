@@ -704,6 +704,7 @@ namespace RNS {
 
 		static std::vector<std::pair<Bytes, PathRequestEntry>> _discovery_path_requests;       // Flat vector for waiting path requests (no tree nodes)
 		static std::set<Bytes> _discovery_pr_tags;       // A table for keeping track of tagged path requests
+		static std::set<Bytes> _discovery_pr_tags_prev;  // and the generation before it (as Reticulum keeps them)
 
 		// Transport control destinations are used
 		// for control purposes like path requests

@@ -127,6 +127,7 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 
 /*static*/ std::vector<std::pair<Bytes, Transport::PathRequestEntry>> Transport::_discovery_path_requests;
 /*static*/ std::set<Bytes> Transport::_discovery_pr_tags;
+/*static*/ std::set<Bytes> Transport::_discovery_pr_tags_prev;
 
 /*static*/ std::set<Destination> Transport::_control_destinations;
 /*static*/ std::set<Bytes> Transport::_control_hashes;
@@ -906,11 +907,15 @@ static uint32_t ingress_dropped = 0;
 			}
 #endif
 
-			// Cull the path request tags list if it has reached its max size
+			// Cull the path request tags list if it has reached its max size:
+			// as in Reticulum, the full list becomes the previous generation
+			// and a new one starts, so the newest tags are always kept. Cut
+			// in the set's order, the tags that went were the lowest, not the
+			// oldest, and a request just passed on could come back and be
+			// passed on again (upstream microReticulum ae5b221).
 			if (_discovery_pr_tags.size() > _max_pr_tags) {
-				std::set<Bytes>::iterator iter = _discovery_pr_tags.begin();
-				std::advance(iter, _discovery_pr_tags.size() - _max_pr_tags);
-				_discovery_pr_tags.erase(_discovery_pr_tags.begin(), iter);
+				_discovery_pr_tags_prev.swap(_discovery_pr_tags);
+				_discovery_pr_tags.clear();
 			}
 
 			jobs_t_culls = OS::micros32();
@@ -4380,7 +4385,8 @@ will announce it.
 		Bytes unique_tag = destination_hash + tag_bytes;
 		//TRACE("Transport::path_request_handler: unique_tag: " + unique_tag.toHex());
 
-		if (_discovery_pr_tags.find(unique_tag) == _discovery_pr_tags.end()) {
+		if (_discovery_pr_tags.find(unique_tag) == _discovery_pr_tags.end() &&
+		    _discovery_pr_tags_prev.find(unique_tag) == _discovery_pr_tags_prev.end()) {
 			// CBA ACCUMULATES
 			_discovery_pr_tags.insert(unique_tag);
 
@@ -5349,9 +5355,10 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	}
 
 	// Clear discovery path request tags
-	if (!_discovery_pr_tags.empty()) {
-		size_t before = _discovery_pr_tags.size();
+	if (!_discovery_pr_tags.empty() || !_discovery_pr_tags_prev.empty()) {
+		size_t before = _discovery_pr_tags.size() + _discovery_pr_tags_prev.size();
 		_discovery_pr_tags.clear();
+		_discovery_pr_tags_prev.clear();
 		DEBUGF("Transport::clear_caches_in_memory: cleared %d discovery PR tags", before);
 	}
 
@@ -5779,11 +5786,13 @@ void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted, bool b
 		// Also clean up _discovery_pr_tags so future path requests
 		// for this destination are not permanently suppressed.
 		// unique_tag = destination_hash (16B) + tag_bytes (1-16B)
-		for (auto it = _discovery_pr_tags.begin(); it != _discovery_pr_tags.end(); ) {
-			if (it->size() >= destination_hash.size() && it->left(destination_hash.size()) == destination_hash) {
-				it = _discovery_pr_tags.erase(it);
-			} else {
-				++it;
+		for (std::set<Bytes>* tags : {&_discovery_pr_tags, &_discovery_pr_tags_prev}) {
+			for (auto it = tags->begin(); it != tags->end(); ) {
+				if (it->size() >= destination_hash.size() && it->left(destination_hash.size()) == destination_hash) {
+					it = tags->erase(it);
+				} else {
+					++it;
+				}
 			}
 		}
 	}
