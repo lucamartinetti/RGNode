@@ -10,6 +10,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A node that asked for a path while its neighbour waited to pass the
+  destination's announce on got the answer, a path response, first, and
+  then dropped the neighbour's broadcast of that announce as heard before.
+  A path response is never passed on, so the announce stopped there: nodes
+  further on heard of the destination only at its next announce. Reticulum
+  does the same. The node now takes that broadcast and passes it on, once
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §16). Found with a
+  model of Reticulum's routing and replayed on the node's stack.
 - An announce that ingress control held during a flood
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §1) came back one hop
   farther than it was when it was let in: it was held with the node's own
