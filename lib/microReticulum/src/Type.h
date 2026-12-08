@@ -232,7 +232,7 @@ namespace RNS { namespace Type {
 		static const float KEEPALIVE_MAX_RTT        = 1.75;
 		static const uint8_t KEEPALIVE_TIMEOUT_FACTOR = 4;
 		// Grace period in seconds used in link timeout calculation.
-		static const uint8_t STALE_GRACE = 2;
+		static const uint8_t STALE_GRACE = 5;
 		// Interval for sending keep-alive packets on established links in seconds.
 		static const uint16_t KEEPALIVE = 360;
 		/*
@@ -440,9 +440,10 @@ namespace RNS { namespace Type {
 		static const uint8_t LOCAL_REBROADCASTS_MAX = 2;          // How many local rebroadcasts of an announce is allowed
 
 		static const uint8_t PATH_REQUEST_TIMEOUT = 15;           // Default timuout for client path requests in seconds
-		static constexpr const float PATH_REQUEST_GRACE     = 0.35;         // Grace time before a path announcement is made, allows directly reachable peers to respond first
+		static constexpr const float PATH_REQUEST_GRACE     = 0.4;          // Grace time before a path announcement is made, allows directly reachable peers to respond first
 		static const uint8_t PATH_REQUEST_RW      = 2;            // Path request random window
-		static const uint8_t PATH_REQUEST_MI      = 5;            // Minimum interval in seconds for automated path requests
+		static const uint8_t PATH_REQUEST_MI      = 20;           // Minimum interval in seconds for automated path requests
+		static const uint8_t PATH_REQUEST_GATE_TIMEOUT = 45;      // Path requests made are remembered this long, in seconds
 
 		/// Max age of a path entry's announce timestamp before the path is
 		/// considered stale and a hedge-duplicate is sent on an alternative
@@ -450,7 +451,7 @@ namespace RNS { namespace Type {
 		static const uint16_t PATH_STALE_THRESHOLD = Link::STALE_TIME / 10;  // 72 s
 
 		static constexpr const float LINK_TIMEOUT  = Link::STALE_TIME * 1.25;
-		static const uint16_t REVERSE_TIMEOUT      = 30*60;        // Reverse table entries are removed after 30 minutes
+		static const uint16_t REVERSE_TIMEOUT      = 3*60;         // Reverse table entries are removed after 3 minutes
 		// CBA MCU
 		//static const uint16_t MAX_RECEIPTS         = 1024;         // Maximum number of receipts to keep track of
 		static const uint16_t MAX_RECEIPTS         = 20;         // Maximum number of receipts to keep track of

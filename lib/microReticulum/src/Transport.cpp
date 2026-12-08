@@ -1048,11 +1048,13 @@ static uint32_t ingress_dropped = 0;
 					}
 				}
 
-				// Cull the path requests table (entries only needed for PATH_REQUEST_MI throttling, 20s)
+				// Cull the path requests table, as Reticulum does after
+				// PATH_REQUEST_GATE_TIMEOUT (it throttles rediscovery, and the
+				// distance limit takes an announce one of these waits for)
 				{
 					std::vector<Bytes> stale_path_requests;
 					for (const auto& [destination_hash, timestamp] : _path_requests) {
-						if (OS::time() > (timestamp + PATH_REQUEST_MI * 2)) {
+						if (OS::time() > (timestamp + PATH_REQUEST_GATE_TIMEOUT)) {
 							stale_path_requests.push_back(destination_hash);
 						}
 					}
