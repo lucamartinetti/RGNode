@@ -1086,3 +1086,37 @@ far`; `Transport::announces_type_filtered()` counts them all.
 
 PlatformIO passes build flags through a shell: a `<name hash>` in them
 needs quoting, or the shell takes `<` for a redirection.
+
+## 16. Which announces are taken
+
+*Code: `Transport::announce_is_fresh()` and the replay checks in
+`Transport::inbound()`. Test: `tests/host/test_older_announce.cpp`.*
+
+An announce carries the time its destination emitted it, to the second, in
+its random part. For a destination it has a live route to, the node takes
+an announce as Reticulum does: never one it has heard before, and otherwise
+only one emitted after the newest it has heard, over any number of hops.
+For a destination with no live route, any announce not heard before is
+taken.
+
+Two differences are kept, both for announces that Reticulum drops after a
+path response, which is never passed on:
+
+- An announce emitted in the same second as the newest, over no more hops
+  than the nearest route, is taken: Reticulum drops it as not newer. A
+  destination that answers a path request and announces in the same second
+  would otherwise reach the requester as the answer only.
+- A broadcast is held against the broadcasts taken only. One that waited
+  (held by ingress control, §1, or in a queue) while a device asked for its
+  destination and the destination answered is older than the answer.
+  Reticulum drops it, and nodes further on hear of the destination only at
+  its next announce. The node takes it and passes it on. The route used is
+  still the answer's, the newer.
+
+Up to 2.0.4 an older announce over no more hops than the nearest route was
+taken too. Taking an announce replaces the rebroadcast waiting for its
+destination, so a node about to pass on the newer announce passed on the
+older one instead, and the nodes behind it got the older one: its
+application data and its ratchet. It took an older announce arriving late,
+held in a queue or by ingress control. Found with a model of the node's
+routing.

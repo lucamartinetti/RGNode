@@ -161,17 +161,19 @@ namespace RNS {
 
 		// The announces heard for a destination while it has a path, as
 		// Reticulum keeps them with its path entry: their random blobs (16
-		// here; Reticulum keeps 64) and the newest emission time.
+		// here; Reticulum keeps 64) and the newest emission time, of all
+		// and of those taken as broadcasts (not path responses).
 		static const uint8_t ANNOUNCE_HISTORY_BLOBS = 16;
 		struct AnnounceHistory {
 			uint64_t newest_emitted = 0;
+			uint64_t newest_broadcast = 0;
 			uint8_t  blobs[ANNOUNCE_HISTORY_BLOBS][10];
 			uint8_t  count = 0;
 			uint8_t  next = 0;
 			bool has(const Bytes& blob) const;
-			void add(const Bytes& blob, uint64_t emitted);
+			void add(const Bytes& blob, uint64_t emitted, bool broadcast);
 		};
-		static bool announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops);
+		static bool announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops, bool broadcast);
 		/// Max entries in the global anti-replay blob set.
 		static const size_t MAX_GLOBAL_BLOBS = 16;
 

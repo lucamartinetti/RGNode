@@ -2,8 +2,8 @@
 // The only replay check was a set of the last 16 random blobs heard for all
 // destinations: once 16 other announces had gone by, a recorded announce was
 // accepted again and its entry put first, as the newest path. Reticulum
-// keeps the blobs per destination, and with more hops than the path wants a
-// newer emission.
+// keeps the blobs per destination, and while the path lives wants a newer
+// emission (RETICULUM_BEHAVIOUR.md §16).
 #include "harness.h"
 
 using RNS::Bytes;
@@ -63,14 +63,16 @@ int main() {
     node.run_for(1);
     CHECK(newest_path(dest.hash()) == packet_hash(a2), "a1 replayed from the backbone: ignored");
 
-    // An announce never heard, emitted before the newest: with more hops than
-    // the path it is refused; with no more, Reticulum accepts it, and so here.
+    // An announce never heard, emitted before the newest: refused, with more
+    // hops than the path or not. Reticulum 1.6.1 takes only an announce
+    // emitted after the newest while the path lives; RGNode took this one
+    // up to 2.0.4.
     lora.receive(with_hops(a0, 4));
     node.run_for(1);
     CHECK(newest_path(dest.hash()) == packet_hash(a2), "an older announce with more hops: ignored");
     lora.receive(a0);
     node.run_for(1);
-    CHECK(newest_path(dest.hash()) == packet_hash(a0), "an older announce, unheard, with no more hops: accepted (as Reticulum)");
+    CHECK(newest_path(dest.hash()) == packet_hash(a2), "an older announce, unheard, with no more hops: ignored (as Reticulum)");
 
     // A new announce, even over more hops, is taken.
     node.advance(100);

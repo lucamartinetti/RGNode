@@ -2783,13 +2783,13 @@ static uint32_t ingress_dropped = 0;
 					// Step 1: Anti-replay via global blob set (the last
 					// announces heard, for any destination).
 					// Step 2: Reticulum's own check, per destination: a blob
-					// heard before for it is a replay, and an announce with
-					// more hops than the path it would join must be newer
-					// than the newest heard (Transport.inbound, "Make sure we
-					// haven't heard the random blob before, so announces
-					// can't be replayed to forge paths"). The global set
-					// holds 16 blobs for all destinations, so on a busy
-					// network an announce recorded minutes earlier passed it,
+					// heard before for it is a replay, and while it has a
+					// live path an announce must be newer than the newest
+					// heard (announce_is_fresh(); Transport.inbound, "Make
+					// sure we haven't heard the random blob before, so
+					// announces can't be replayed to forge paths").
+					// The global set holds 16 blobs for all destinations, so
+					// on a busy network an announce recorded minutes earlier passed it,
 					// and its replay refreshed an old path as the newest.
 					// As in Reticulum, a blob is remembered only for an
 					// announce that is taken.
@@ -2802,11 +2802,12 @@ static uint32_t ingress_dropped = 0;
 					if (doubt_answered) {
 						should_add = true;
 						AnnounceHistory& history = _announce_history[packet.destination_hash()];
-						if (!history.has(random_blob)) { history.add(random_blob, announce_emitted(packet)); }
+						if (!history.has(random_blob)) { history.add(random_blob, announce_emitted(packet), false); }
 						VERBOSEF("[PATH?] %s: its route was in doubt, a path response is taken", packet.destination_hash().toHex().substr(0,8).c_str());
 					} else if (std::find(_global_blobs.begin(), _global_blobs.end(), random_blob) != _global_blobs.end()) {
 						should_add = false;
-					} else if (!announce_is_fresh(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops())) {
+					} else if (!announce_is_fresh(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops(),
+					                              packet.context() != Type::Packet::PATH_RESPONSE)) {
 						DEBUG("Announce for " + packet.destination_hash().toHex() + " heard before, or older than one heard, with more hops: ignored");
 						should_add = false;
 					} else {
@@ -5494,22 +5495,31 @@ bool Transport::AnnounceHistory::has(const Bytes& blob) const {
 	return false;
 }
 
-void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted) {
+void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted, bool broadcast) {
 	if (blob.size() == 10) {
 		memcpy(blobs[next], blob.data(), 10);
 		next = (uint8_t)((next + 1) % ANNOUNCE_HISTORY_BLOBS);
 		if (count < ANNOUNCE_HISTORY_BLOBS) count++;
 	}
 	if (emitted > newest_emitted) newest_emitted = emitted;
+	if (broadcast && emitted > newest_broadcast) newest_broadcast = emitted;
 }
 
 // Whether an announce may join its destination's paths, as Reticulum decides
-// (Transport.inbound): never one whose random blob was heard for it before;
-// with no more hops than its best live path, any other; with more, only one
-// emitted after the newest heard. The history goes with the destination's
-// last path, as Reticulum's goes with its path entry. Records the announce
-// when it may join.
-/*static*/ bool Transport::announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops) {
+// (Transport.inbound; RETICULUM_BEHAVIOUR.md §16): never one whose random
+// blob was heard for it before; while the destination has a live path, only
+// one emitted after the newest heard, over any number of hops. With no live
+// path, any other. Two differences:
+// - one emitted in the same second as the newest, over no more hops than the
+//   nearest live path, is taken too: Reticulum drops it as not newer, and
+//   with it the destination's announce sent right after a path response;
+// - a broadcast is held against the broadcasts taken only: a path response
+//   is never passed on, so a newer one does not stop the broadcast here.
+// An older one was taken too when it came over no more hops, and replaced
+// the pending rebroadcast of the newer: downstream got the older. The
+// history goes with the destination's last path, as Reticulum's goes with
+// its path entry. Records the announce when it may join.
+/*static*/ bool Transport::announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops, bool broadcast) {
 	const double now = OS::time();
 	auto paths = _destination_table.find(destination_hash);
 	bool has_live_path = false;
@@ -5528,10 +5538,14 @@ void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted) {
 	if (history.has(random_blob)) {
 		return false;
 	}
-	if (has_live_path && hops > best_hops && emitted <= history.newest_emitted) {
+	const uint64_t newest = broadcast ? history.newest_broadcast : history.newest_emitted;
+	if (has_live_path && emitted < newest) {
 		return false;
 	}
-	history.add(random_blob, emitted);
+	if (has_live_path && emitted == newest && hops > best_hops) {
+		return false;
+	}
+	history.add(random_blob, emitted, broadcast);
 	return true;
 }
 
