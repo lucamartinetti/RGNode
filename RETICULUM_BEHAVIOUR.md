@@ -200,7 +200,7 @@ values are what other nodes check:
 | What | Value |
 |---|---|
 | Stamp value | 16. A node on Reticulum 1.5 ignores a value-14 stamp three times in four. |
-| Workblock expansion rounds | 20 |
+| Workblock expansion rounds | 0: the stamp is made over the infohash itself, as Reticulum 1.6.2 makes it. 1.6.1 takes this too; 1.6.0 and earlier look only for the 20 rounds of HKDF made before, which 1.6.2 still takes and 1.6.3 is not to. A stamp kept from before is made again. |
 | Stamp size | 32 bytes |
 
 From Reticulum 1.6.1 the map also says who made the node and what stamps it
@@ -307,9 +307,10 @@ From 1.6, Reticulum asks for a little proof of work, a *stamp*, on every
 announce and every path request, so that flooding a network with them costs
 the sender something
 (https://reticulum.network/manual/protecting.html). 1.6.0 reads stamps and
-requires none. 1.6.1 also makes them by default. 1.6.2 is to require them by
-default: a node that does drops announces and path requests whose stamp is
-missing or too weak.
+requires none. 1.6.1 also makes them by default. 1.6.2 requires them, and
+cannot be told not to: it drops announces and path requests whose stamp is
+missing or too weak, and sends none of its own without one. So does the node,
+as built.
 
 **A stamp** is 14 bytes. It is good for some *material* at some *cost* when
 the SHA-256 of the material followed by the stamp, read as one 256-bit
@@ -446,11 +447,13 @@ ESP32-S3, so it is made once and kept:
 - The search starts when the destination first announces. It runs as a path
   request's does, up to 2 ms in a pass of the main loop, but only in a pass
   where no path request is waiting for a stamp.
-- Until the stamp is found the destination's announces go out without one,
-  so that the node is reachable at once where stamps are not required. When
-  it is found, the node makes the last of those announces again, with the
-  same app data and the stamp. An announce that answered a path request is
-  not made again.
+- Until the stamp is found the destination's announces wait, as Reticulum
+  1.6.2's do: where stamps are required, nobody would take one without. When
+  it is found, the node makes the last of them, with the same app data and
+  the stamp. An announce that would have answered a path request is not
+  made. (Built not to require stamps, `RNS_REQUIRE_STAMPS=0`, the node sends
+  them without a stamp meanwhile, so that it is reachable at once where
+  stamps are not required, then makes the last one again with it.)
 - One search runs at a time, and the node keeps stamps for four
   destinations. A fifth announces without one.
 - A found stamp is kept in NVS (namespace `rgnode`, key `ns` and the first
@@ -475,10 +478,11 @@ announce of every Reticulum 1.6.1 node for the same reason.
 
 *Code: `Transport::path_request_handler()` and `Transport::inbound()` in
 `Transport.cpp`; `NetStamp::pr_stamp_valid()` and
-`NetStamp::announce_stamp_valid()`.*
+`NetStamp::announce_stamp_valid()`; tests in
+`tests/host/test_stamps_required.cpp`.*
 
-Off by default. A node that requires stamps (`enforce_stamps` in Reticulum's
-configuration) drops, on every interface:
+On by default, as on Reticulum 1.6.2 (on 1.6.1 it took `enforce_stamps` in
+the configuration). A node that requires stamps drops, on every interface:
 
 - a path request without an extension, with one that does not start with
   the marker, or whose stamp does not meet the path request cost (15.8). It
@@ -490,15 +494,45 @@ configuration) drops, on every interface:
   stamp costs two blocks of SHA-256 to check.
 
 The node then does no proof of work for anyone else: an unstamped request
-from a LAN-side device is dropped like any other, not stamped. So this is
-for a node all of whose devices run Reticulum 1.6.1 or later. One dropped
-packet in 64 is logged, with the count so far.
+from a LAN-side device is dropped like any other, not stamped. A device on
+Reticulum from before 1.6, or one that does not stamp, finds no path through
+the node and is not found through it, as through any Reticulum 1.6.2 node.
+One dropped packet in 64 is logged, with the count so far.
+
+It also sends nothing of its own without a stamp, as 1.6.2 does not: an
+announce of its own waits for its stamp (above), and a path request of its
+own that finds the queue for stamps full is not sent.
+
+Built with `RNS_REQUIRE_STAMPS=0` the node keeps the ways of 1.6.1, for a
+network whose devices do not all stamp yet: it takes everything, stamps the
+path requests of LAN-side devices that did not, and sends its own without a
+stamp while it has none.
+
+Two things of 1.6.2's do not apply to the node. Its link requests carry a
+stamp of their own, made into the link's key, and a destination checks it
+against the link cost it announced: none of the node's destinations takes
+links, and the node opens none, so it announces a link cost of 0 and checks
+none. And a destination's announce waits for the stamp in Reticulum's
+thread for as long as it takes; the node's waits in the loop, above.
 
 | Build flag | Default | |
 |---|---|---|
-| `RNS_REQUIRE_STAMPS` | 0 | 1: drop path requests and announces without a good stamp |
+| `RNS_REQUIRE_STAMPS` | 1 | 0: take path requests and announces without a good stamp, and send the node's own without one while it has none |
 | `RNS_PATH_REQUEST_COST` | 15.8 | what a path request's stamp must meet |
 | `RNS_ANNOUNCE_COST` | 23.5 | what an announce's stamp must meet |
+
+### One announce a second
+
+*Code: `Destination::announce()` in `Destination.cpp`;
+`Transport::make_deferred_announces()`; tests in
+`tests/host/test_announce_timebase.cpp`.*
+
+An announce carries the second it was made in (§16), and two made in the same
+second look alike to the nodes that compare them. From 1.6.2 a destination
+that is asked to announce again within the second of its last announce puts
+the new one off by 2.5 s; asked once more while one waits, it drops that one.
+So does the node, for its own destinations. An announce that answers a path
+request goes at once, and still counts as the last announce.
 
 ## 9. LXMF messages and telemetry requests
 

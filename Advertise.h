@@ -15,7 +15,7 @@
 //
 //  where info_dict contains the documented byte-id fields (interface type,
 //  transport ID, latitude/longitude/height, LoRa parameters, etc.) and stamp
-//  is an LXMF proof-of-work over a SHA-256/HKDF-SHA256 workblock.
+//  is an LXMF proof-of-work over the infohash.
 // ─────────────────────────────────────────────────────────────────────────────
 #ifndef ADVERTISE_H
 #define ADVERTISE_H
@@ -65,8 +65,10 @@ extern char     rtc_node_hash_hex[33];
 // The stamp other nodes check before they accept the advert
 // (RETICULUM_BEHAVIOUR.md §5). Nodes on Reticulum 1.5 require value 16 by
 // default and ignore a value-14 stamp three times in four; 1.1 used 14.
+// From 1.6.2 the stamp is made over the infohash itself; 1.6.1 takes that
+// too, and the 20 rounds of HKDF before it are gone from 1.6.3.
 #define ADV_DEFAULT_STAMP_COST      16
-#define ADV_WORKBLOCK_EXPAND_ROUNDS 20
+#define ADV_WORKBLOCK_EXPAND_ROUNDS 0
 #define ADV_STAMP_SIZE              32 /* SHA-256 / HASHLENGTH/8 */
 // The stamp search runs a slice per loop() pass so it never holds up TCP or
 // LoRa; in one piece it took 13–28 s at value 14 (bench, 2026-09-28).
@@ -101,6 +103,7 @@ static const char* ADV_NVS_NS   = "rgnode";
 static const char* ADV_NVS_IH   = "adv_ih";   // infohash (32 bytes)
 static const char* ADV_NVS_STAMP = "adv_st";   // stamp (32 bytes)
 static const char* ADV_NVS_COST  = "adv_sc";   // stamp value it was made for (absent before value 16)
+static const char* ADV_NVS_ROUNDS = "adv_wr";  // workblock rounds it was made over (absent: 20)
 
 static void advertise_load_stamp() {
     Preferences prefs;
@@ -110,7 +113,10 @@ static void advertise_load_stamp() {
     // A stamp cached for a lower value would be ignored by the nodes that
     // require the current one.
     uint8_t cost = prefs.getUChar(ADV_NVS_COST, 0);
-    if (ih_len == 32 && st_len == ADV_STAMP_SIZE && cost >= ADV_DEFAULT_STAMP_COST) { // HASHLENGTH/8 = 32
+    // One made over the 20 workblock rounds of before 1.6.2 is made again.
+    uint8_t rounds = prefs.getUChar(ADV_NVS_ROUNDS, 20);
+    if (ih_len == 32 && st_len == ADV_STAMP_SIZE && cost >= ADV_DEFAULT_STAMP_COST // HASHLENGTH/8 = 32
+        && rounds == ADV_WORKBLOCK_EXPAND_ROUNDS) {
         uint8_t ih_buf[64], st_buf[32];
         prefs.getBytes(ADV_NVS_IH, ih_buf, ih_len);
         prefs.getBytes(ADV_NVS_STAMP, st_buf, st_len);
@@ -127,6 +133,7 @@ static void advertise_save_stamp() {
     prefs.putBytes(ADV_NVS_IH, advertise_cached_infohash.data(), advertise_cached_infohash.size());
     prefs.putBytes(ADV_NVS_STAMP, advertise_cached_stamp.data(), advertise_cached_stamp.size());
     prefs.putUChar(ADV_NVS_COST, ADV_DEFAULT_STAMP_COST);
+    prefs.putUChar(ADV_NVS_ROUNDS, ADV_WORKBLOCK_EXPAND_ROUNDS);
     prefs.end();
     RNS::verbose("[Advertise] Saved stamp to NVS");
 }
@@ -170,11 +177,11 @@ static void advertise_apply_jitter(double& lat, double& lon, const RNS::Bytes& s
 
 // ─── LXMF stamp (proof-of-work), a slice at a time ──────────────────────────
 // A stamp is 32 bytes such that SHA-256(workblock || stamp) has at least
-// ADV_DEFAULT_STAMP_COST leading zero bits (LXMF/LXStamper.py). The workblock
-// is ADV_WORKBLOCK_EXPAND_ROUNDS rounds of HKDF-SHA256 over the infohash. Each
-// round is hashed in as it is made, one round per loop() pass, and never
-// stored; the search then starts every candidate from the SHA-256 state after
-// the workblock, so a candidate costs one 64-byte block, not 5 KB.
+// ADV_DEFAULT_STAMP_COST leading zero bits (RNS/Stamps.py). With no expansion
+// rounds the workblock is the infohash itself, as Reticulum 1.6.2 makes it;
+// with some, it is that many rounds of HKDF-SHA256 over the infohash, each
+// hashed in as it is made, one round per loop() pass, and never stored. The
+// search starts every candidate from the SHA-256 state after the workblock.
 
 enum AdvertisePhase : uint8_t { ADV_PHASE_IDLE, ADV_PHASE_WORKBLOCK, ADV_PHASE_SEARCH };
 
@@ -199,6 +206,7 @@ static uint32_t adv_leading_zero_bits(const uint8_t* h, uint32_t enough) {
     return lz;
 }
 
+#if ADV_WORKBLOCK_EXPAND_ROUNDS > 0
 // Workblock round n: HKDF-SHA256(length 256, material = infohash,
 // salt = full_hash(infohash || msgpack(n))), hashed into adv_stamp.workblock.
 static void adv_hash_workblock_round(uint8_t n) {
@@ -209,6 +217,7 @@ static void adv_hash_workblock_round(uint8_t n) {
     RNS::Bytes round = RNS::Cryptography::hkdf(256, adv_stamp.infohash, salt);
     adv_stamp.workblock.update(round.data(), round.size());
 }
+#endif
 
 // Tries candidates for up to ADV_STAMP_SLICE_US. True once one qualifies;
 // it is left in adv_stamp.candidate.
@@ -392,8 +401,13 @@ inline void advertise_loop() {
     if (!firewall_state.advert_enabled) return;
 
     if (adv_stamp.phase == ADV_PHASE_WORKBLOCK) {
+#if ADV_WORKBLOCK_EXPAND_ROUNDS == 0
+        adv_stamp.workblock.update(adv_stamp.infohash.data(), adv_stamp.infohash.size());
+        {
+#else
         adv_hash_workblock_round(adv_stamp.round++);
         if (adv_stamp.round == ADV_WORKBLOCK_EXPAND_ROUNDS) {
+#endif
             RNS::Bytes start = RNS::Cryptography::random(ADV_STAMP_SIZE);
             memcpy(adv_stamp.candidate, start.data(), ADV_STAMP_SIZE);
             adv_stamp.attempts = 0;

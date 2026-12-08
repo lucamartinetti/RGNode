@@ -122,12 +122,13 @@ phone --- host_node --- server --- remote
 ```
 
 The server is a transport node whose listener for the node is in gateway
-mode. In most scenarios it and the remote require stamps (`enforce_stamps`),
-as Reticulum 1.6.2 is to do by default.
+mode. In most scenarios it and the remote require stamps, as Reticulum 1.6.2
+does by default; where they should not, they are told not to
+(`stamp_agent.py --lenient`), as 1.6.1 was by default.
 
 ```
 pio run -e rgnode_heltec_v4        # once: fetches the libraries the host build uses
-tests/host_node/run.sh --before <commit> --python <python with rns 1.6.1> --old-python <python with rns 1.5.7>
+tests/host_node/run.sh --before <commit> --python <python with rns 1.6.2> --old-python <python with rns 1.5.7>
 ```
 
 `--before` also builds the tree as it was at a commit from before the
@@ -151,8 +152,9 @@ ten, on any build. The remote therefore makes its silent destination's stamp
 before it reports ready (`stamp_agent.py --stamp-silent`), so the check
 measures the request's way through the node.
 
-What should come out, and did on 2026-11-27 (rns 1.6.1; the old phone on
-rns 1.5.7):
+What should come out (rns 1.6.2; the old phone on rns 1.5.7). The node as
+built requires stamps; `lenient` is built with `RNS_REQUIRE_STAMPS=0`, as
+are `off` and `busy`:
 
 | Scenario | Node build | Others require stamps | phone-path | phone-path-silent | phone-announce | node-announce |
 |---|---|---|---|---|---|---|
@@ -160,15 +162,17 @@ rns 1.5.7):
 | before, phone without stamps | before the change | yes | no | no | no | no |
 | before, nobody requires stamps | before the change | no | yes | yes | yes | yes |
 | phone on 1.6 | as built | yes | yes | yes | yes | yes |
-| phone without stamps | as built | yes | yes | yes | no | yes |
-| phone on Reticulum before 1.6 | as built | yes | yes | yes | no | yes |
-| nobody requires stamps, phone on 1.6 | as built | no | yes | yes | yes | yes |
-| nobody requires stamps, phone before 1.6 | as built | no | yes | yes | yes | yes |
-| stamping off, phone on 1.6 | `RNS_STAMP_PATH_REQUESTS=0`, `RNS_STAMP_ANNOUNCES=0` | yes | yes | yes | yes | no |
+| phone without stamps | as built | yes | no | no | no | yes |
+| phone on Reticulum before 1.6 | as built | yes | no | no | no | yes |
+| node requires stamps, phone on 1.6 | as built | no | yes | yes | yes | yes |
+| node requires stamps, phone without stamps | as built | no | no | no | no | yes |
+| not required, phone without stamps | `lenient` | yes | yes | yes | no | yes |
+| not required, phone before 1.6 | `lenient` | yes | yes | yes | no | yes |
+| nobody requires stamps, phone on 1.6 | `lenient` | no | yes | yes | yes | yes |
+| nobody requires stamps, phone before 1.6 | `lenient` | no | yes | yes | yes | yes |
+| stamping off, phone on 1.6 | `off`: `RNS_STAMP_PATH_REQUESTS=0`, `RNS_STAMP_ANNOUNCES=0` | yes | yes | yes | yes | no |
 | stamping off, phone without stamps | the same | yes | no | no | no | no |
-| busy with an announce stamp | `RNS_ANNOUNCE_STAMP_VALUE=60` (never found) | yes | yes | yes | no | no |
-| node requires stamps, phone on 1.6 | `RNS_REQUIRE_STAMPS=1` | no | yes | yes | yes | yes |
-| node requires stamps, phone without stamps | the same | no | no | no | no | yes |
+| busy with an announce stamp | `busy`: `RNS_ANNOUNCE_STAMP_VALUE=60` (never found) | yes | yes | yes | no | no |
 
 Read across:
 
@@ -177,10 +181,12 @@ Read across:
   finds nothing. The phone's own announce gets through: its stamp is in the
   app data, which the node never read.
 - **A phone that stamps** has its stamp passed on. **A phone that does not**
-  has its path requests stamped by the node. Its announces the node cannot
-  help: the stamp would have to be in the data the phone signed. Such a
-  phone finds others, and is not found from beyond a node that requires
-  stamps, until its app is on Reticulum 1.6.
+  gets nothing through a node as built, as through any Reticulum 1.6.2
+  node. Built not to require stamps, the node stamps such a phone's path
+  requests for it; its announces the node cannot help: the stamp would have
+  to be in the data the phone signed. Such a phone finds others, and is not
+  found from beyond a node that requires stamps, until its app is on
+  Reticulum 1.6.
 - **The node's own announce** is taken by the server once the node has made
   its stamp, and a node restarted with the stamp it kept is taken at once.
 

@@ -23,9 +23,9 @@ if [ "${1:-}" = "--before" ]; then
 fi
 
 "$here/build.sh" "$nodes/plain"
-"$here/build.sh" "$nodes/off" -DRNS_STAMP_PATH_REQUESTS=0 -DRNS_STAMP_ANNOUNCES=0
-"$here/build.sh" "$nodes/busy" -DRNS_ANNOUNCE_STAMP_VALUE=60
-"$here/build.sh" "$nodes/require" -DRNS_REQUIRE_STAMPS=1
+"$here/build.sh" "$nodes/lenient" -DRNS_REQUIRE_STAMPS=0
+"$here/build.sh" "$nodes/off" -DRNS_STAMP_PATH_REQUESTS=0 -DRNS_STAMP_ANNOUNCES=0 -DRNS_REQUIRE_STAMPS=0
+"$here/build.sh" "$nodes/busy" -DRNS_ANNOUNCE_STAMP_VALUE=60 -DRNS_REQUIRE_STAMPS=0
 if [ -n "$before" ]; then
     mkdir "$nodes/before-tree"
     git -C "$checkout" archive "$before" lib/microReticulum | tar -x -C "$nodes/before-tree"

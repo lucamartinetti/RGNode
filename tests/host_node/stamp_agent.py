@@ -37,6 +37,8 @@ def main():
                         help="make the silent destination's announce stamp before reporting ready")
     parser.add_argument("--no-stamps", action="store_true",
                         help="put no stamps on path requests and announces, as Reticulum before 1.6")
+    parser.add_argument("--lenient", action="store_true",
+                        help="require no stamps of others, as Reticulum 1.6.1 by default (1.6.2 requires them)")
     args = parser.parse_args()
 
     os.makedirs(args.workdir, exist_ok=True)
@@ -45,6 +47,9 @@ def main():
     if args.no_stamps and hasattr(RNS.Transport, "STAMP_PRS"):
         RNS.Transport.STAMP_PRS = False
         RNS.Transport.STAMP_DESTINATIONS = False
+    if args.lenient and hasattr(RNS.Transport, "STAMPS_ENFORCED"):
+        RNS.Transport.STAMPS_ENFORCED = False
+        RNS.Transport.LR_STAMPS_ENFORCED = False
     identity = RNS.Identity()
 
     destinations = {}

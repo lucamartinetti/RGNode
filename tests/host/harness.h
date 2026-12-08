@@ -216,6 +216,10 @@ public:
     }
 
     void start() {
+        // The tests pack announces without network stamps (announce_raw),
+        // which a node that requires stamps, as built, drops. Tests of
+        // requiring them turn it back on (test_stamps_required.cpp).
+        RNS::Transport::require_stamps(false);
         reticulum = RNS::Reticulum();
         reticulum.transport_enabled(true);
         reticulum.probe_destination_enabled(true);

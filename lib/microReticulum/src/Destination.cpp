@@ -233,6 +233,22 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 	TRACE("Destination::announce: path test finished");
 */
 
+	// RETICULUM_BEHAVIOUR.md §8, "One announce a second": as on Reticulum
+	// 1.6.2, an announce in the same second as the one before it, which would
+	// carry the same emission time, goes 2.5 s later instead; another one
+	// while it waits is dropped. Answers to path requests go at once.
+	if (!path_response && send && (uint64_t)OS::time() <= _object->_announce_timebase) {
+		if (_object->_timebase_deferred) {
+			WARNING("Timebase-equivalent announce emission with already deferred announce attempted on " + toString() + ", dropping");
+		}
+		else {
+			DEBUG("Timebase-equivalent announce emission attempted on " + toString() + ", deferring");
+			_object->_timebase_deferred = true;
+			Transport::defer_announce(*this, app_data, attached_interface, tag, OS::time() + Type::Destination::TIMEBASE_DEFER);
+		}
+		return {Type::NONE};
+	}
+
 	if (path_response && !tag.empty() && _object->_path_responses.find(tag) != _object->_path_responses.end()) {
 		// This code is currently not used, since Transport will block duplicate
 		// path requests based on tags. When multi-path support is implemented in
@@ -258,14 +274,22 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 		}
 
 		// RETICULUM_BEHAVIOUR.md §8: the app data ends in this destination's
-		// stamp, signed with the rest, once the node has made one.
+		// stamp, signed with the rest, once the node has made one. Where
+		// stamps are required, an announce waits for it, as on Reticulum
+		// 1.6.2: Transport makes it again once the stamp is found.
 		uint8_t stamp_ext[NetStamp::ANNOUNCE_EXT_LENGTH];
 		const size_t unstamped_size = Type::Identity::KEYSIZE/8 + Type::Identity::NAME_HASH_LENGTH/8
 			+ Type::Identity::RANDOM_HASH_LENGTH/8 + Type::Identity::SIGLENGTH/8 + new_app_data.size();
+		bool stamp_coming = false;
 		if (unstamped_size + sizeof(stamp_ext) <= Type::Reticulum::MDU
-		    && Transport::announce_stamp(*this, app_data, path_response, stamp_ext)) {
+		    && Transport::announce_stamp(*this, app_data, path_response, stamp_ext, &stamp_coming)) {
 			new_app_data.append(stamp_ext, sizeof(stamp_ext));
 		}
+		else if (stamp_coming && send && Transport::require_stamps()) {
+			DEBUG("Announce of " + toString() + " waits for its stamp");
+			return {Type::NONE};
+		}
+		_object->_announce_timebase = emitted;
 
 		Bytes signed_data;
 		//TRACE("Destination::announce: hash:         " + _object->_hash.toHex());
@@ -315,6 +339,14 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 
 Packet Destination::announce(const Bytes& app_data /*= {}*/, bool path_response /*= false*/) {
 	return announce(app_data, path_response, {Type::NONE});
+}
+
+void Destination::make_deferred_announce(const Bytes& app_data, const Interface& attached_interface, const Bytes& tag) {
+	assert(_object);
+	// Still marked as waiting while it is made, as on Reticulum: should it
+	// again fall in the same second, it is dropped rather than put off again.
+	announce(app_data, false, attached_interface, tag);
+	_object->_timebase_deferred = false;
 }
 
 bool Destination::stamp_material(uint8_t* material) const {
