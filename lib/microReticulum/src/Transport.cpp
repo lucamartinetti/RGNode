@@ -1740,8 +1740,15 @@ static uint32_t ingress_dropped = 0;
 		}
 	}
 
-	// Mutable copy of raw data for IFAC processing
+	// Raw data for IFAC processing. Without IFAC it is a second handle on
+	// raw_in's bytes, not a copy of them: the hop count written into the
+	// packet's raw below lands in raw_in too. The TCP server's echo check
+	// counts on that (TcpInterface.h, send_outgoing): a link packet passed
+	// on over the interface it came from matches the frame received only
+	// with the hop counted. Ingress control holds a copy of raw_in with the
+	// hop byte put back (hop_byte_in).
 	Bytes raw = raw_in;
+	const uint8_t hop_byte_in = raw_in.size() > 1 ? raw_in.data()[1] : 0;
 
 	// If interface access codes are enabled,
 	// we must authenticate each packet.
@@ -2650,8 +2657,11 @@ static uint32_t ingress_dropped = 0;
 			// destination not in the path table, and that no path request is
 			// waiting for, is held while its source floods. Every arrival
 			// counts, before its signature is checked: checking signatures is
-			// the work a flood makes an ESP32 do. raw_in is held as it
-			// arrived, IFAC and all, so it is checked in full when let in.
+			// the work a flood makes an ESP32 do. The announce is held as it
+			// arrived, IFAC and all, so it is checked in full when let in: a
+			// copy of raw_in with the hop byte it came with. raw_in's own was
+			// raised with the packet's; held so, the announce came back a
+			// hop farther.
 			if (interface && !releasing_held_announce) {
 				Interface receiving = interface;
 				receiving.announce_arrived();
@@ -2665,7 +2675,9 @@ static uint32_t ingress_dropped = 0;
 				    && receiving.holding_new_announces()) {
 					size_t total_limit = OS::heap_in_psram() ? IngressGate::HOLD_LIMIT_ALL : IngressGate::HOLD_LIMIT_ALL_SMALL;
 					bool room_overall = ingress_held_count() < total_limit;
-					if (!receiving.hold_new_announce(announced, raw_in, packet.hops(), room_overall)) {
+					Bytes as_arrived(raw_in.data(), raw_in.size());
+					as_arrived[1] = hop_byte_in;
+					if (!receiving.hold_new_announce(announced, as_arrived, packet.hops(), room_overall)) {
 						if (ingress_dropped++ == 0) {
 							NOTICEF("[INGRESS] %s: held announces full (%u held in total), dropping; counted as ic_drop",
 							        receiving.toString().c_str(), (unsigned)ingress_held_count());

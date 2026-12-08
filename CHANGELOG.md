@@ -8,6 +8,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- An announce that ingress control held during a flood
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §1) came back one hop
+  farther than it was when it was let in: it was held with the node's own
+  hop already counted, and the hop was counted again. So it was passed on
+  one hop too far. If a path response for its destination had been taken
+  while it was held, it was refused as older and farther, and not passed
+  on. One held from 4 hops away on LoRa, the distance limit (§10), came
+  back as 5 and was dropped. It is now held with the hop count it came
+  with. Interfaces with an access code (IFAC) were not affected. Found by
+  replaying counterexamples from a model of Reticulum's routing
+  ([reticulum-model](https://github.com/lucamartinetti/reticulum-model)) on
+  the node's stack.
+
 ### Changed
 
 - The telemetry collector (`tools/rgnode_telemetry.py serve`) keeps a

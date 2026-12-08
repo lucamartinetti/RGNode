@@ -222,8 +222,12 @@ public:
         reticulum.start();
     }
 
-    // Runs Transport's jobs as the main loop would.
-    void jobs() { RNS::Transport::jobs(); }
+    // Runs Transport's jobs, and ingress control's round of held announces
+    // (it keeps its own 5-second pace), as the main loop would.
+    void jobs() {
+        RNS::Transport::jobs();
+        RNS::Transport::release_held_announces();
+    }
 
     // Moves the node's clock on (OS::time(), OS::ltime() and with them the
     // ingress gate's clock).
