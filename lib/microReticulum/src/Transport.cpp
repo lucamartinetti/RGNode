@@ -2797,6 +2797,9 @@ static uint32_t ingress_dropped = 0;
 					// to this destination and has asked for the path
 					// (doubt_path()): another neighbour's answer is taken
 					// though its announce was heard before.
+					// Step 4: the other. A broadcast of an announce heard so
+					// far only as a path response is taken and passed on
+					// (first_broadcast()).
 					const bool doubt_answered = packet.context() == Type::Packet::PATH_RESPONSE
 						&& answers_doubt(packet.destination_hash(), received_from, packet.receiving_interface().get_hash());
 					if (doubt_answered) {
@@ -2804,6 +2807,10 @@ static uint32_t ingress_dropped = 0;
 						AnnounceHistory& history = _announce_history[packet.destination_hash()];
 						if (!history.has(random_blob)) { history.add(random_blob, announce_emitted(packet), false); }
 						VERBOSEF("[PATH?] %s: its route was in doubt, a path response is taken", packet.destination_hash().toHex().substr(0,8).c_str());
+					} else if (packet.context() != Type::Packet::PATH_RESPONSE
+					           && first_broadcast(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops())) {
+						should_add = true;
+						VERBOSEF("[PATH+] %s: an announce heard as a path response is broadcast: taken and passed on", packet.destination_hash().toHex().substr(0,8).c_str());
 					} else if (std::find(_global_blobs.begin(), _global_blobs.end(), random_blob) != _global_blobs.end()) {
 						should_add = false;
 					} else if (!announce_is_fresh(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops(),
@@ -2886,10 +2893,16 @@ static uint32_t ingress_dropped = 0;
 						auto& deque = _destination_table[packet.destination_hash()];
 						bool is_new_dest = deque.empty();
 
-						// Remove any existing entry with the same packet_hash (same announce)
+						// Remove any existing entry with the same packet_hash
+						// (same announce), and one through the same neighbour
+						// and interface from the same second: the broadcast
+						// of an announce taken as a path response before
+						// (first_broadcast()) is the same route.
 						deque.erase(std::remove_if(deque.begin(), deque.end(),
 							[&new_entry](const PathEntry& e) {
-								return e.packet_hash == new_entry.packet_hash;
+								return e.packet_hash == new_entry.packet_hash
+									|| (e.emitted == new_entry.emitted && e.next_hop == new_entry.next_hop
+									    && e.receiving_interface == new_entry.receiving_interface);
 							}), deque.end());
 
 						// A path response taken in doubt replaces the route in
@@ -5584,6 +5597,30 @@ void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted, bool b
 		return false;
 	}
 	history.add(random_blob, emitted, broadcast);
+	return true;
+}
+
+// Whether an announce is the first broadcast of one heard for its
+// destination only as a path response (RETICULUM_BEHAVIOUR.md §16): its blob
+// is in the destination's history, no broadcast as new has been taken, and
+// it came over no more hops than the nearest live route. A path response is
+// never passed on, so refused as a replay the broadcast stopped here, and
+// nodes further on heard of the destination only at its next announce: a
+// node that asked for a path while its neighbour waited to pass the
+// announce on got the answer first, then the broadcast. Reticulum 1.6.1
+// refuses it as well. Marks it taken as a broadcast when so.
+/*static*/ bool Transport::first_broadcast(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops) {
+	auto history = _announce_history.find(destination_hash);
+	if (history == _announce_history.end() || !history->second.has(random_blob)) return false;
+	if (emitted <= history->second.newest_broadcast) return false;
+	auto paths = _destination_table.find(destination_hash);
+	if (paths != _destination_table.end()) {
+		const double now = OS::time();
+		for (const auto& entry : paths->second) {
+			if (!entry.is_expired(now) && entry.hops < hops) return false;
+		}
+	}
+	history->second.newest_broadcast = emitted;
 	return true;
 }
 

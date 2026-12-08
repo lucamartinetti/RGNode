@@ -1098,8 +1098,9 @@ needs quoting, or the shell takes `<` for a redirection.
 
 *Code: `Transport::announce_is_fresh()` and the replay checks in
 `Transport::inbound()`; `Transport::select_path()`, `select_path_for()`,
-`select_all_paths()` and `keep_newest_path()`. Tests:
-`tests/host/test_older_announce.cpp`, `tests/host/test_route_choice.cpp`.*
+`select_all_paths()` and `keep_newest_path()`; `Transport::first_broadcast()`.
+Tests: `tests/host/test_older_announce.cpp`, `tests/host/test_route_choice.cpp`,
+`tests/host/test_after_path_response.cpp`.*
 
 An announce carries the time its destination emitted it, to the second, in
 its random part. For a destination it has a live route to, the node takes
@@ -1108,7 +1109,7 @@ only one emitted after the newest it has heard, over any number of hops.
 For a destination with no live route, any announce not heard before is
 taken.
 
-Two differences are kept, both for announces that Reticulum drops after a
+Three differences are kept, all for announces that Reticulum drops after a
 path response, which is never passed on:
 
 - An announce emitted in the same second as the newest, over no more hops
@@ -1121,6 +1122,14 @@ path response, which is never passed on:
   Reticulum drops it, and nodes further on hear of the destination only at
   its next announce. The node takes it and passes it on. The route used is
   still the answer's, the newer.
+- The first broadcast of an announce heard so far only as a path response
+  is taken and passed on. A neighbour about to pass an announce on, and
+  asked for its destination meanwhile, answers with a path response first
+  and broadcasts after. Reticulum takes the answer and drops the broadcast
+  as heard before, so the announce stops at the node that asked. The node
+  takes the broadcast if it came over no more hops than the nearest route
+  and no broadcast as new has been taken. From the neighbour that answered,
+  it is the same route and adds none. Later copies are replays, as ever.
 
 Up to 2.0.4 an older announce over no more hops than the nearest route was
 taken too. Taking an announce replaces the rebroadcast waiting for its

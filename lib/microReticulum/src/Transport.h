@@ -180,6 +180,7 @@ namespace RNS {
 			void add(const Bytes& blob, uint64_t emitted, bool broadcast);
 		};
 		static bool announce_is_fresh(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops, bool broadcast);
+		static bool first_broadcast(const Bytes& destination_hash, const Bytes& random_blob, uint64_t emitted, uint8_t hops);
 		/// Max entries in the global anti-replay blob set.
 		static const size_t MAX_GLOBAL_BLOBS = 16;
 
