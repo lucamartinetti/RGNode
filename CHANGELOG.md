@@ -75,6 +75,27 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Reticulum 1.6.2, as RGNode now does
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5 and §8):
+  - **Stamps are required.** The node drops path requests and announces
+    whose network stamp is missing or too weak, on every interface, as
+    Reticulum 1.6.2 does and cannot be told not to. A phone on Reticulum
+    from before 1.6, or one that does not stamp, finds no path through the
+    node and is not found through it; the node no longer stamps such a
+    phone's path requests for it. Built with `RNS_REQUIRE_STAMPS=0`, the
+    node keeps the ways of 1.6.1.
+  - **Nothing of its own without a stamp.** An announce of the node's own
+    waits for its stamp (minutes, the first time a destination announces;
+    the stamp is kept), and a path request of its own that cannot have one
+    is not sent.
+  - **One announce a second.** An announce of the node's own made in the
+    same second as the one before it goes 2.5 s later; another one while
+    it waits is dropped.
+  - **Interface discovery stamps** are made over the infohash itself, as
+    1.6.2 makes them, which 1.6.1 also takes. The 20 rounds of HKDF before
+    them, which 1.6.0 and earlier look for, are gone from 1.6.3. A stamp
+    kept from before is made again.
+  - The tests run against Reticulum 1.6.2 and LXMF 1.3.2.
 - The telemetry collector (`tools/rgnode_telemetry.py serve`) keeps a
   reply that comes after its request was given up. It waited two minutes
   for each reply and logged a later one as "answers no request: ignored",

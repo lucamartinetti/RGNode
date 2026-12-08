@@ -492,8 +492,13 @@ namespace RNS {
 		inline static void path_request_stamp_value(NetStamp::Cost value) { _path_request_stamp_value = value; }
 		// Network stamps on this node's own announces (RETICULUM_BEHAVIOUR.md
 		// §8). announce_stamp() writes the extension for a destination that
-		// has its stamp; for one that has not, it sees that one gets made.
-		static bool announce_stamp(const Destination& destination, const Bytes& app_data, bool path_response, uint8_t* ext);
+		// has its stamp; for one that has not, it sees that one gets made,
+		// and sets *coming when it will be.
+		static bool announce_stamp(const Destination& destination, const Bytes& app_data, bool path_response, uint8_t* ext, bool* coming = nullptr);
+		// An announce of this node's own, put off by its destination for a
+		// few seconds (RETICULUM_BEHAVIOUR.md §8, "One announce a second"):
+		// jobs() makes it when it is due.
+		static void defer_announce(const Destination& destination, const Bytes& app_data, const Interface& attached_interface, const Bytes& tag, double due);
 		// Where stamps are kept across restarts: load() fills in
 		// NetStamp::STAMP_LENGTH bytes and returns true when it has a stamp
 		// for the destination; save() keeps one.
@@ -506,8 +511,10 @@ namespace RNS {
 		inline static void announce_stamp_value(NetStamp::Cost value) { _announce_stamp_value = value; }
 		// The node's own announce stamps made so far (diagnostics, tests).
 		static uint8_t announce_stamps_ready();
-		// Requiring stamps of others (RETICULUM_BEHAVIOUR.md §8); off unless
-		// turned on. The costs are what a path request and an announce must meet.
+		// Requiring stamps of others (RETICULUM_BEHAVIOUR.md §8); on, as on
+		// Reticulum 1.6.2, unless a build turns it off. The node then also
+		// sends nothing of its own without a stamp. The costs are what a path
+		// request and an announce must meet.
 		inline static bool require_stamps() { return _require_stamps; }
 		inline static void require_stamps(bool require) { _require_stamps = require; }
 		inline static NetStamp::Cost path_request_cost() { return _path_request_cost; }
@@ -754,6 +761,15 @@ namespace RNS {
 		static bool work_on_path_request_stamp();
 		static bool work_on_announce_stamp();
 		static bool announce_stamp_material(const Bytes& destination_hash, uint8_t* material);
+		struct DeferredAnnounce {
+			Destination destination;
+			Bytes app_data;
+			Interface attached_interface;
+			Bytes tag;
+			double due;
+		};
+		static std::vector<DeferredAnnounce> _deferred_announces;
+		static void make_deferred_announces();
 
 		// CBA
 		static std::map<Bytes, PacketEntry> _packet_table;           // A lookup table containing announce packets for known paths

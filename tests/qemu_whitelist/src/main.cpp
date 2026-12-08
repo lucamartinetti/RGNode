@@ -78,6 +78,9 @@ void setup() {
     reticulum.transport_enabled(true);
     reticulum.probe_destination_enabled(true);
     reticulum.start();
+    // The device's announce below carries no network stamp; this test is
+    // about the whitelist, not about requiring stamps.
+    RNS::Transport::require_stamps(false);
 
     // A device on the LAN side with the same identity in both boots.
     RNS::Identity identity(false);

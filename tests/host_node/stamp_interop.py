@@ -7,7 +7,7 @@
 host_node is RGNode's transport built for the host (host_node.cpp); the
 other three are Python Reticulum instances (stamp_agent.py). The server is a
 transport node, and in most scenarios it and the remote require stamps, as
-Reticulum 1.6.2 is to do by default. Each scenario looks at four things:
+Reticulum 1.6.2 does by default. Each scenario looks at four things:
 
     phone-path         the phone finds a path to the remote's announced destination
     phone-path-silent  the phone finds a path to a destination the remote never announced
@@ -19,11 +19,13 @@ and says whether each came out as that scenario should have it (CONTRACT_TESTS.m
 
     stamp_interop.py --nodes DIR [--python PY] [--old-python PY] [--only NAME,...]
 
-DIR holds the builds: plain/host_node, off/host_node (no stamping),
-busy/host_node (an announce stamp it never finds), require/host_node
-(requires stamps), and before/host_node if a tree from before the change was
-built. --python needs rns 1.6.1 or later; --old-python, for a phone on
-Reticulum from before 1.6, an earlier rns.
+DIR holds the builds: plain/host_node (as built: requires stamps),
+lenient/host_node (does not), off/host_node (no stamping), busy/host_node
+(an announce stamp it never finds), and before/host_node if a tree from
+before the change was built. --python needs rns 1.6.1 or later; --old-python,
+for a phone on Reticulum from before 1.6, an earlier rns. Where a scenario
+has the others not require stamps, they are told not to (stamp_agent.py
+--lenient): Reticulum 1.6.2 requires them unless told.
 """
 import argparse
 import json
@@ -46,23 +48,27 @@ SCENARIOS = [
     ("before, phone on 1.6",              "before",  True,  "new",      (False, False, True,  False)),
     ("before, phone without stamps",      "before",  True,  "unstamped", (False, False, False, False)),
     ("before, nobody requires stamps",    "before",  False, "old",      (True,  True,  True,  True)),
-    # A stamp passes through; the node stamps for a phone that does not. An
-    # announce the phone did not stamp is beyond the node's help.
+    # As built, the node requires stamps, as Reticulum 1.6.2 does: a stamp
+    # passes through; a path request or an announce without one goes no
+    # further than the node.
     ("phone on 1.6",                      "plain",   True,  "new",      (True,  True,  True,  True)),
-    ("phone without stamps",              "plain",   True,  "unstamped", (True,  True,  False, True)),
-    ("phone on Reticulum before 1.6",     "plain",   True,  "old",      (True,  True,  False, True)),
+    ("phone without stamps",              "plain",   True,  "unstamped", (False, False, False, True)),
+    ("phone on Reticulum before 1.6",     "plain",   True,  "old",      (False, False, False, True)),
+    ("node requires stamps, phone on 1.6",          "plain", False, "new",      (True,  True,  True,  True)),
+    ("node requires stamps, phone without stamps",  "plain", False, "unstamped", (False, False, False, True)),
+    # Built not to require them (RNS_REQUIRE_STAMPS=0, the ways of 1.6.1):
+    # the node stamps for a phone that does not. An announce the phone did
+    # not stamp is beyond the node's help.
+    ("not required, phone without stamps",          "lenient", True,  "unstamped", (True, True, False, True)),
+    ("not required, phone before 1.6",              "lenient", True,  "old",       (True, True, False, True)),
     # Where nobody requires stamps, everything works as it did.
-    ("nobody requires stamps, phone on 1.6",        "plain", False, "new", (True, True, True, True)),
-    ("nobody requires stamps, phone before 1.6",    "plain", False, "old", (True, True, True, True)),
+    ("nobody requires stamps, phone on 1.6",        "lenient", False, "new", (True, True, True, True)),
+    ("nobody requires stamps, phone before 1.6",    "lenient", False, "old", (True, True, True, True)),
     # Stamping turned off in the build: stamps still pass through.
     ("stamping off, phone on 1.6",        "off",     True,  "new",      (True,  True,  True,  False)),
     ("stamping off, phone without stamps", "off",    True,  "unstamped", (False, False, False, False)),
     # A path request's stamp does not wait for an announce stamp in the making.
     ("busy with an announce stamp",       "busy",    True,  "unstamped", (True,  True,  False, False)),
-    # The node itself requires stamps (the others do not, so that what the
-    # node drops is what decides).
-    ("node requires stamps, phone on 1.6",          "require", False, "new",      (True,  True,  True,  True)),
-    ("node requires stamps, phone without stamps",  "require", False, "unstamped", (False, False, False, True)),
 ]
 
 
@@ -160,14 +166,16 @@ def run_scenario(node, python, phone_python, phone_stamps, require_stamps, expec
         # The listener the node's backbone connects to is a gateway, as a
         # home server's is for its clients: it looks further for paths it
         # does not know.
-        server = Agent(python, "server", config(True, tcp_server("backbone", wan_port, "gateway") + tcp_server("far", far_port), require_stamps), work)
+        lenient = () if require_stamps else ("--lenient",)
+        server = Agent(python, "server", config(True, tcp_server("backbone", wan_port, "gateway") + tcp_server("far", far_port), require_stamps), work,
+                       extra=lenient)
         agents.append(server)
         if not server.wait("ready", 30):
             raise RuntimeError("the server did not start")
         remote = Agent(python, "remote", config(False, tcp_client("far", far_port), require_stamps), work,
-                       extra=("--stamp-silent",))
+                       extra=("--stamp-silent",) + lenient)
         agents.append(remote)
-        phone = Agent(phone_python, "phone", config(False, tcp_server("lan", lan_port)), work, () if phone_stamps else ("--no-stamps",))
+        phone = Agent(phone_python, "phone", config(False, tcp_server("lan", lan_port)), work, (() if phone_stamps else ("--no-stamps",)) + lenient)
         agents.append(phone)
         remote_ready = remote.wait("ready", 240)   # it makes its silent destination's stamp first
         phone_ready = phone.wait("ready", 30)

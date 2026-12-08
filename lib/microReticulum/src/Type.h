@@ -205,6 +205,10 @@ namespace RNS { namespace Type {
 
 		const uint8_t PR_TAG_WINDOW = 30;
 
+		// How long an announce made in the same second as the one before
+		// it is put off (Reticulum 1.6.2, Destination.announce()).
+		static constexpr const double TIMEBASE_DEFER = 2.5;
+
 	}
 
 	namespace Link {
