@@ -125,6 +125,14 @@ void Bytes::assignHex(const uint8_t* hex, size_t hex_size) {
 		_exclusive = true;
 		return;
 	}
+	// Hex digits come in pairs: a last odd digit was read with the byte
+	// after the buffer (upstream microReticulum b2dc394).
+	hex_size &= ~(size_t)1;
+	if (hex_size == 0) {
+		_data = nullptr;
+		_exclusive = true;
+		return;
+	}
 	exclusiveData(false, hex_size / 2);
 	// need to clear data since we're appending below
 	_data->clear();
@@ -137,6 +145,10 @@ void Bytes::assignHex(const uint8_t* hex, size_t hex_size) {
 void Bytes::appendHex(const uint8_t* hex, size_t hex_size) {
 	// if append is empty then do nothing
 	if (hex == nullptr || hex_size <= 0) {
+		return;
+	}
+	hex_size &= ~(size_t)1;
+	if (hex_size == 0) {
 		return;
 	}
 	exclusiveData(true, size() + (hex_size / 2));
@@ -185,10 +197,13 @@ Bytes Bytes::mid(size_t beginpos, size_t len) const {
 	if (!_data || beginpos >= size()) {
 		return NONE;
 	}
-	if ((beginpos + len) >= size()) {
-		len = (size() - beginpos);
-	 }
-	 return {data() + beginpos, len};
+	// beginpos + len wrapped for a len near SIZE_MAX and was not cut to
+	// what is there (upstream microReticulum b2dc394).
+	const size_t remaining = size() - beginpos;
+	if (len > remaining) {
+		len = remaining;
+	}
+	return {data() + beginpos, len};
 }
 
 // to end
