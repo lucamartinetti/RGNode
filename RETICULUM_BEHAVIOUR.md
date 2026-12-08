@@ -154,6 +154,18 @@ double the airtime of every announce on LoRa.
   Found with a model of the node's routing and reproduced in
   `tests/host/test_local_rebroadcast.cpp`, as is a use after free at the
   second copy: the erased entry was read again.
+
+  A copy one hop farther than the node sent it, heard before the retry is
+  due, says a node beyond has it, and ends the retry, as in Reticulum. Up
+  to 2.0.4 the node compared with the time the entry was made instead of
+  the time of the retry, and so always retried.
+
+  Unlike Reticulum, only copies of the same announce count, for both
+  rules: an older or newer announce for the destination says nothing of
+  the one waiting. In Reticulum a neighbour passing on an older announce
+  ends the retry of a newer one, which a lost first send then costs
+  ([F4](https://github.com/lucamartinetti/reticulum-model/blob/main/FINDINGS.md#f4-an-older-announce-cancels-the-retry-of-a-newer-one-low)).
+  Both in `tests/host/test_local_rebroadcast.cpp`.
 - **A packet travelling a link back towards its initiator** is relayed only
   when its hop count equals exactly the hop count recorded for that direction
   of the link.

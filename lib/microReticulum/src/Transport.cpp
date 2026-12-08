@@ -2730,8 +2730,14 @@ static uint32_t ingress_dropped = 0;
 						// the node's own first send end nothing, as in
 						// Reticulum: they count, and end the retry once it
 						// has sent (RETICULUM_BEHAVIOUR.md §3).
+						// Only a copy of the same announce counts: an older or
+						// newer one for the destination says nothing of this
+						// one. Reticulum counts any (F4 in reticulum-model:
+						// an older announce passed on ended the retry of a
+						// newer one, which a lost first send then cost).
+						const bool same_announce = announce_entry._packet.data() == packet.data();
 						bool erased = false;
-						if ((packet.hops() - 1) == announce_entry._hops) {
+						if (same_announce && (packet.hops() - 1) == announce_entry._hops) {
 							DEBUG("Heard a local rebroadcast of announce for " + packet.destination_hash().toHex());
 							announce_entry._local_rebroadcasts += 1;
 							if (announce_entry._retries > 0 && announce_entry._local_rebroadcasts >= LOCAL_REBROADCASTS_MAX) {
@@ -2741,9 +2747,13 @@ static uint32_t ingress_dropped = 0;
 							}
 						}
 
-						if (!erased && (packet.hops() - 1) == (announce_entry._hops + 1) && announce_entry._retries > 0) {
+						// Passed on by a node farther on before the retry is
+						// due: the retry is not needed (Reticulum compares
+						// with the retry's time; this compared with the
+						// entry's creation, and never ended one).
+						if (!erased && same_announce && (packet.hops() - 1) == (announce_entry._hops + 1) && announce_entry._retries > 0) {
 							double now = OS::time();
-							if (now < announce_entry._timestamp) {
+							if (now < announce_entry._retransmit_timeout) {
 								DEBUG("Rebroadcasted announce for " + packet.destination_hash().toHex() + " has been passed on to another node, no further tries needed");
 								_announce_table.erase(packet.destination_hash());
 							}
