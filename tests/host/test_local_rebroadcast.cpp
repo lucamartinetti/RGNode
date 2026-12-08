@@ -82,5 +82,40 @@ int main() {
     CHECK(sends(wan, quick_what) == 1, "it passes the announce on to the backbone, where the neighbours did not");
     CHECK(sends(lora, quick_what) == 1, "and once on the shared channel, as Reticulum does");
 
+    // ── Passed on by a node farther on: no retry (rule B) ─────────────────
+    // A copy a hop farther than this node sent it, heard before the retry is
+    // due, says a node beyond has it: Reticulum ends the retry. This node
+    // compared with the entry's creation instead, and always retried.
+    RNS::Identity far_identity;
+    RNS::Destination far({RNS::Type::NONE});
+    const Bytes far_announce = host::announce_raw(far_identity, "test", "far", &far);
+    const Bytes far_what = payload(far_announce);
+    lora.receive(far_announce);
+    node.run_for(2);
+    CHECK(sends(lora, far_what) == 1, "rule B: sent once");
+    lora.receive(relayed(far_announce, neighbour_1, 2));
+    node.run_for(15);
+    CHECK(sends(lora, far_what) == 1, "passed on by a node farther on: not sent again");
+    CHECK(RNS::Transport::announce_table_size() == 0, "and nothing waits to be passed on");
+
+    // ── An older announce passed on does not end the newer's retry (F4) ───
+    RNS::Identity again_identity;
+    RNS::Destination again({RNS::Type::NONE});
+    const Bytes older = host::announce_raw(again_identity, "test", "again", &again);
+    lora.receive(older);
+    node.run_for(20);
+    const Bytes newer = host::announce_raw(again_identity, "test", "again", &again);
+    const Bytes newer_what = payload(newer);
+    lora.receive(newer);
+    node.run_for(2);
+    CHECK(sends(lora, newer_what) == 1, "the newer announce is taken and sent once");
+    // A neighbour passes on the older one, a hop farther: it says nothing of
+    // the newer, whose first copy may have been lost.
+    lora.receive(relayed(older, neighbour_2, 2));
+    lora.receive(relayed(older, neighbour_1, 1));
+    lora.receive(relayed(older, neighbour_2, 1));
+    node.run_for(15);
+    CHECK(sends(lora, newer_what) == 2, "copies of the older one do not end the newer's retry");
+
     return host::report("test_local_rebroadcast");
 }

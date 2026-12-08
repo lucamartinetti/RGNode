@@ -10,6 +10,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A copy of an announce one hop farther than the node sent it, heard
+  before its retry, did not end the retry, as Reticulum's rule has it: the
+  node compared with the time the pending entry was made, not the time of
+  the retry, so the check never held. It now does, and the node stops
+  retrying announces a node beyond has passed on. Only copies of the same
+  announce count, for this rule and for the copies at the node's own hop
+  count: in Reticulum an older announce passed on ends the retry of a newer
+  one (F4 in the Reticulum findings; RETICULUM_BEHAVIOUR.md §3).
 - A node that asked for a path while its neighbour waited to pass the
   destination's announce on got the answer, a path response, first, and
   then dropped the neighbour's broadcast of that announce as heard before.
