@@ -6,7 +6,7 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.5 (2026-12-08)
 
 ### Fixed
 
@@ -182,7 +182,7 @@ host tests (`test_receipts`, `test_pr_tags`, `test_bytes`, `test_link_mtu`,
   the node has 5 s of grace before it goes stale, not 2 s. Test:
   `test_timers`.
 
-- Reticulum 1.6.2, as RGNode now does
+- What Reticulum 1.6.2 changed, the node now does too
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5 and §8):
   - **Stamps are required.** The node drops path requests and announces
     whose network stamp is missing or too weak, on every interface, as
