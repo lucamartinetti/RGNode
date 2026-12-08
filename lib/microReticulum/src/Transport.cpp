@@ -746,8 +746,11 @@ static uint32_t ingress_dropped = 0;
 					}
 				}
 				// CBA since modifying of collection while iterating is forbidden
-				for (auto& receipt : _receipts) {
-					cull_receipts.remove(receipt);
+				// A concluded receipt leaves the list (the loop went over the
+				// wrong list, and they all stayed; upstream microReticulum
+				// b2dc394).
+				for (auto& receipt : cull_receipts) {
+					_receipts.remove(receipt);
 				}
 
 				_receipts_last_checked = OS::time();
@@ -3367,8 +3370,8 @@ static uint32_t ingress_dropped = 0;
 					}
 				}
 				// CBA since modifying of collection while iterating is forbidden
-				for (auto& receipt : _receipts) {
-					cull_receipts.remove(receipt);
+				for (auto& receipt : cull_receipts) {
+					_receipts.remove(receipt);
 				}
 			}
 		}

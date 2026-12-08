@@ -67,6 +67,11 @@ namespace RNS {
 		inline bool operator < (const PacketReceipt& packet_receipt) const {
 			return _object.get() < packet_receipt._object.get();
 		}
+		// The same receipt. Without it, == went through operator bool, and
+		// any two receipts were equal (upstream microReticulum 27a7868).
+		inline bool operator == (const PacketReceipt& packet_receipt) const {
+			return _object.get() == packet_receipt._object.get();
+		}
 
 	public:
 		bool validate_proof_packet(const Packet& proof_packet);

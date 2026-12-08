@@ -629,6 +629,8 @@ namespace RNS {
 		inline static size_t held_announces_size() { return _held_announces.size(); }
 		// Packets passed on whose proofs may come back this way.
 		inline static size_t reverse_table_size() { return _reverse_table.size(); }
+		// Packets sent whose proofs are still awaited.
+		inline static size_t receipts_size() { return _receipts.size(); }
 		inline static const std::map<Bytes, LinkEntry>& get_link_table() { return _link_table; }
 		inline static const std::set<Link>& get_active_links() { return _active_links; }
 		inline static const std::set<Link>& get_pending_links() { return _pending_links; }
