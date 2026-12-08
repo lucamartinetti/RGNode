@@ -675,6 +675,12 @@ be used if a new link to the same destination is established.
 */
 void Link::teardown() {
 	assert(_object);
+	// Once only, as in Reticulum: a second teardown would send another
+	// LINKCLOSE and call the closed callback again (upstream microReticulum
+	// 2d07d9b).
+	if (_object->_status == Type::Link::CLOSED) {
+		return;
+	}
 	if (_object->_status != Type::Link::PENDING && _object->_status != Type::Link::CLOSED) {
 		Packet teardown_packet(*this, _object->_link_id, Type::Packet::DATA, Type::Packet::LINKCLOSE);
 		teardown_packet.send();
@@ -1082,6 +1088,8 @@ void Link::receive(const Packet& packet) {
 					if (!_object->_initiator) {
 						rtt_packet(packet);
 					}
+					// Not on to LINKCLOSE (upstream microReticulum e3a128e).
+					break;
 				}
 				case Type::Packet::LINKCLOSE:
 				{
