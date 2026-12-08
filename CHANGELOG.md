@@ -108,7 +108,53 @@ These were found by fuzzing what a node reads back at boot
 (`tests/fuzz/fuzz_persist.cpp`, now run with the other fuzz targets) and
 are covered by host tests (`test_announce_size`, `test_persist_damaged`).
 
+- A receipt for a packet the node sent (its LXMF answers are watched by
+  them) stayed in the list after its proof came or it timed out: the loops
+  meant to take it out went over the wrong list. A receipt still waiting
+  was failed once 20 more packets had been sent, answered or not, and every
+  proof heard went through all twenty. A concluded receipt now leaves the
+  list, as in Reticulum.
+- A copy of a path request the node had answered, passed back by a
+  neighbour, could be answered again: when the list of request tags was
+  full the node let go of the lowest tags, not the oldest. As in Reticulum,
+  a full list now becomes the previous one and both are checked.
+- `Bytes::mid()` with a length near the largest number read past its
+  buffer, and an odd number of hex digits read a byte past its string.
+- For links that end at the node, as Reticulum has them (none of the
+  firmware's own destinations takes links today; these are the library's
+  part):
+  - The MTU a link request asks for is held to what its interface carries,
+    and the link's proof confirms it in signalling bytes. The node took the
+    MTU as asked and sent a proof without them, so the two ends could use
+    different MTUs.
+  - The link's packets, the proof first, go out on the link's interface
+    only. They went out on every interface, LoRa and the backbone included.
+  - A packet for the link heard over another interface no longer keeps the
+    same packet from being taken when it comes over the link's own.
+  - The link's RTT packet no longer goes on to be read as a close request,
+    and a link is closed once: the closed callback ran again at every
+    teardown.
+  - The proof of a packet sent over a link is checked and taken. The check
+    was stubbed out, so such a packet's receipt always timed out; behind
+    the stub, any signature was taken.
+
+These come from upstream microReticulum, checked up to 5dd9af9
+([MICRORETICULUM_BUGS.md](MICRORETICULUM_BUGS.md) §10), and are covered by
+host tests (`test_receipts`, `test_pr_tags`, `test_bytes`, `test_link_mtu`,
+`test_link_interface`, `test_link_close`, `test_link_proof`).
+
 ### Changed
+
+- Timers as Reticulum 1.6.2 has them (the node still had upstream
+  microReticulum 0.2.4's): a packet passed on is remembered for its proof
+  3 minutes, not 30; a path request the node made is remembered 45 s, not
+  10 s, so an answer from beyond the distance limit
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10) that takes longer
+  than 10 s is still taken; a path response waits 0.4 s, not 0.35 s; a
+  path request to find a destination again after a link request to it was
+  never proven goes at most every 20 s, not 5 s; and a link that ends at
+  the node has 5 s of grace before it goes stale, not 2 s. Test:
+  `test_timers`.
 
 - Reticulum 1.6.2, as RGNode now does
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5 and §8):
