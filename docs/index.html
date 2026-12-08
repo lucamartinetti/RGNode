@@ -338,11 +338,15 @@
       at its v1.0.54 and is developed separately, in
       <a href="https://github.com/lucamartinetti/RGNode" target="_blank" rel="noopener">lucamartinetti/RGNode</a>;
       report its problems there, not to RTNode.
-      The first version in the list, <code>v2.0.4</code>, fixes a node that was moved, or whose neighbour
+      The first version in the list, <code>v2.0.5</code>, requires network stamps on announces and path
+      requests, as Reticulum 1.6.2 does: a phone or node that does not stamp (Reticulum before 1.6) finds
+      no path through it. It also fixes routing faults found with a model of Reticulum's routing, lost and
+      slow answers in the updater, and damaged files read at boot.
+      <code>v2.0.4</code>, below it, fixes a node that was moved, or whose neighbour
       was gone, answering its telemetry requesters and updaters along the old route for up to a day: it
       now notices that an answer was not acknowledged, and takes the newest route or asks its neighbours
       for one.
-      <code>v2.0.3</code>, below it, lets the address that may send a node firmware
+      <code>v2.0.3</code> lets the address that may send a node firmware
       also read and change its settings and restart it (V4 and V4 R8; a change runs on trial and undoes
       itself unless confirmed), passes a destination's announces on no more often than a Reticulum
       transport node does, and tells other nodes that it is RGNode and which version.
@@ -352,9 +356,9 @@
       <code>v2.0.1</code> adds firmware updates over LXMF (V4 and V4 R8; off until turned on in the setup
       page) and a path table that keeps near and recently heard routes and takes nothing from beyond
       4 hops over LoRa unless asked. <code>v2.0.0</code> is RGNode's first release.
-      All five are for the Heltec V4 (V4.2 / V4.3), the V4 R8 and the V3. 2.0.0 to 2.0.2 have run on
+      All six are for the Heltec V4 (V4.2 / V4.3), the V4 R8 and the V3. 2.0.0 to 2.0.2 have run on
       Heltec V4.2s. Of 2.0.3, the settings from a distance have run on one; its other changes are tested
-      on a host and on an emulated board. Of 2.0.4, the published image starts on a Heltec V4.2, and the same code runs on it as a gateway that sees its replies acknowledged; what it does when a reply goes unacknowledged is tested on a host among Python Reticulum nodes, not on a board yet. The V3 and V4 R8 builds are tested the same
+      on a host and on an emulated board. Of 2.0.4, the published image starts on a Heltec V4.2, and the same code runs on it as a gateway that sees its replies acknowledged; what it does when a reply goes unacknowledged is tested on a host among Python Reticulum nodes, not on a board yet. 2.0.5 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board, not on a board yet. The V3 and V4 R8 builds are tested the same
       way but have not run on those boards.
       <em>Update firmware</em> over RTNode or an earlier RGNode keeps the node's settings, identity and
       Bluetooth address; going back to a version before 2.0.0 afterwards opens the setup portal. What
