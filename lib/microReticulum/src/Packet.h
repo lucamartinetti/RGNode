@@ -67,6 +67,11 @@ namespace RNS {
 		inline bool operator < (const PacketReceipt& packet_receipt) const {
 			return _object.get() < packet_receipt._object.get();
 		}
+		// The same receipt. Without it, == went through operator bool, and
+		// any two receipts were equal (upstream microReticulum 27a7868).
+		inline bool operator == (const PacketReceipt& packet_receipt) const {
+			return _object.get() == packet_receipt._object.get();
+		}
 
 	public:
 		bool validate_proof_packet(const Packet& proof_packet);
@@ -271,6 +276,8 @@ namespace RNS {
 		}
 		inline void cached(bool cached) { assert(_object); _object->_cached = cached; }
 		inline void transport_id(const Bytes& transport_id) { assert(_object); _object->_transport_id = transport_id; }
+		// The data alone, not the raw packet (a link request's MTU, clamped in Transport::inbound()).
+		inline void data(const Bytes& data) { assert(_object); _object->_data = data; }
 		//CBA Following method is only used by Link to provide Resource access to decrypted resource advertisement. Consider a better way.
 		inline void plaintext(const Bytes& plaintext) { assert(_object); _object->_plaintext = plaintext; }
 

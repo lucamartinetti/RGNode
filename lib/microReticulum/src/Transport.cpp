@@ -127,6 +127,7 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 
 /*static*/ std::vector<std::pair<Bytes, Transport::PathRequestEntry>> Transport::_discovery_path_requests;
 /*static*/ std::set<Bytes> Transport::_discovery_pr_tags;
+/*static*/ std::set<Bytes> Transport::_discovery_pr_tags_prev;
 
 /*static*/ std::set<Destination> Transport::_control_destinations;
 /*static*/ std::set<Bytes> Transport::_control_hashes;
@@ -746,8 +747,11 @@ static uint32_t ingress_dropped = 0;
 					}
 				}
 				// CBA since modifying of collection while iterating is forbidden
-				for (auto& receipt : _receipts) {
-					cull_receipts.remove(receipt);
+				// A concluded receipt leaves the list (the loop went over the
+				// wrong list, and they all stayed; upstream microReticulum
+				// b2dc394).
+				for (auto& receipt : cull_receipts) {
+					_receipts.remove(receipt);
 				}
 
 				_receipts_last_checked = OS::time();
@@ -903,11 +907,15 @@ static uint32_t ingress_dropped = 0;
 			}
 #endif
 
-			// Cull the path request tags list if it has reached its max size
+			// Cull the path request tags list if it has reached its max size:
+			// as in Reticulum, the full list becomes the previous generation
+			// and a new one starts, so the newest tags are always kept. Cut
+			// in the set's order, the tags that went were the lowest, not the
+			// oldest, and a request just passed on could come back and be
+			// passed on again (upstream microReticulum ae5b221).
 			if (_discovery_pr_tags.size() > _max_pr_tags) {
-				std::set<Bytes>::iterator iter = _discovery_pr_tags.begin();
-				std::advance(iter, _discovery_pr_tags.size() - _max_pr_tags);
-				_discovery_pr_tags.erase(_discovery_pr_tags.begin(), iter);
+				_discovery_pr_tags_prev.swap(_discovery_pr_tags);
+				_discovery_pr_tags.clear();
 			}
 
 			jobs_t_culls = OS::micros32();
@@ -1040,11 +1048,13 @@ static uint32_t ingress_dropped = 0;
 					}
 				}
 
-				// Cull the path requests table (entries only needed for PATH_REQUEST_MI throttling, 20s)
+				// Cull the path requests table, as Reticulum does after
+				// PATH_REQUEST_GATE_TIMEOUT (it throttles rediscovery, and the
+				// distance limit takes an announce one of these waits for)
 				{
 					std::vector<Bytes> stale_path_requests;
 					for (const auto& [destination_hash, timestamp] : _path_requests) {
-						if (OS::time() > (timestamp + PATH_REQUEST_MI * 2)) {
+						if (OS::time() > (timestamp + PATH_REQUEST_GATE_TIMEOUT)) {
 							stale_path_requests.push_back(destination_hash);
 						}
 					}
@@ -1402,7 +1412,13 @@ static uint32_t ingress_dropped = 0;
 						TRACE("Transport::outbound: Pscket destination is link-closed, not transmitting");
 						should_transmit = false;
 					}
-					// CBA Bug? Destination has no member attached_interface
+					// A link's packets go out on its interface only, as in
+					// Reticulum: they went out on every one (upstream
+					// microReticulum 3153a00).
+					else if (packet.destination_link().attached_interface() && interface != packet.destination_link().attached_interface()) {
+						TRACE("Transport::outbound: Packet destination link has different attached interface, not transmitting");
+						should_transmit = false;
+					}
 				}
 				
 				if (packet.attached_interface() && interface != packet.attached_interface()) {
@@ -3119,6 +3135,29 @@ static uint32_t ingress_dropped = 0;
 					if (destination.type() == packet.destination_type()) {
 #endif
 						TRACE("Transport::inbound: Found local destination for LINKREQUEST");
+						// The link MTU asked for, no more than this interface
+						// carries (an interface that does not set its MTU,
+						// Reticulum's 500 bytes), as Reticulum's
+						// Transport.inbound has it (upstream microReticulum
+						// c6ad560). The link's proof confirms it.
+						const uint16_t path_mtu = Link::mtu_from_lr_packet(packet);
+						if (path_mtu > 0) {
+							const Interface& arrived_on = packet.receiving_interface();
+							const uint16_t nh_mtu = (arrived_on.AUTOCONFIGURE_MTU() || arrived_on.FIXED_MTU()) ? arrived_on.HW_MTU() : Type::Reticulum::MTU;
+							const Bytes& data = packet.data();
+							if (arrived_on.HW_MTU() == 0) {
+								packet.data(data.left(data.size() - Type::Link::LINK_MTU_SIZE));
+							}
+							else if (nh_mtu < path_mtu) {
+								try {
+									packet.data(data.left(data.size() - Type::Link::LINK_MTU_SIZE) + Link::signalling_bytes(nh_mtu, Link::mode_from_lr_packet(packet)));
+								}
+								catch (std::exception& e) {
+									DEBUGF("Dropping link request to local destination: %s", e.what());
+									return;
+								}
+							}
+						}
 						packet.destination(destination);
 #if defined(DESTINATIONS_SET)
 						const_cast<Destination&>(destination).receive(packet);
@@ -3148,9 +3187,24 @@ static uint32_t ingress_dropped = 0;
 				std::set<Link> active_links(_active_links);
 				for (auto& link : active_links) {
 					if (link.link_id() == packet.destination_hash()) {
-						TRACE("Transport::inbound: Packet is DATA for an active LINK");
-						packet.link(link);
-						const_cast<Link&>(link).receive(packet);
+						if (link.attached_interface() == packet.receiving_interface()) {
+							TRACE("Transport::inbound: Packet is DATA for an active LINK");
+							packet.link(link);
+							const_cast<Link&>(link).receive(packet);
+						}
+						else {
+							// Not over the link's interface. As in Reticulum
+							// (upstream microReticulum c6ad560), the packet
+							// leaves the filter, so that it is still taken
+							// when it comes over the link's interface: the
+							// sender may have turned to another way after
+							// sending on a failing one.
+							auto seen = std::find(_packet_hashlist.begin(), _packet_hashlist.end(), packet.packet_hash());
+							if (seen != _packet_hashlist.end()) {
+								_packet_hashlist.erase(seen);
+							}
+						}
+						break;
 					}
 				}
 			}
@@ -3367,8 +3421,8 @@ static uint32_t ingress_dropped = 0;
 					}
 				}
 				// CBA since modifying of collection while iterating is forbidden
-				for (auto& receipt : _receipts) {
-					cull_receipts.remove(receipt);
+				for (auto& receipt : cull_receipts) {
+					_receipts.remove(receipt);
 				}
 			}
 		}
@@ -4377,7 +4431,8 @@ will announce it.
 		Bytes unique_tag = destination_hash + tag_bytes;
 		//TRACE("Transport::path_request_handler: unique_tag: " + unique_tag.toHex());
 
-		if (_discovery_pr_tags.find(unique_tag) == _discovery_pr_tags.end()) {
+		if (_discovery_pr_tags.find(unique_tag) == _discovery_pr_tags.end() &&
+		    _discovery_pr_tags_prev.find(unique_tag) == _discovery_pr_tags_prev.end()) {
 			// CBA ACCUMULATES
 			_discovery_pr_tags.insert(unique_tag);
 
@@ -5346,9 +5401,10 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 	}
 
 	// Clear discovery path request tags
-	if (!_discovery_pr_tags.empty()) {
-		size_t before = _discovery_pr_tags.size();
+	if (!_discovery_pr_tags.empty() || !_discovery_pr_tags_prev.empty()) {
+		size_t before = _discovery_pr_tags.size() + _discovery_pr_tags_prev.size();
 		_discovery_pr_tags.clear();
+		_discovery_pr_tags_prev.clear();
 		DEBUGF("Transport::clear_caches_in_memory: cleared %d discovery PR tags", before);
 	}
 
@@ -5776,11 +5832,13 @@ void Transport::AnnounceHistory::add(const Bytes& blob, uint64_t emitted, bool b
 		// Also clean up _discovery_pr_tags so future path requests
 		// for this destination are not permanently suppressed.
 		// unique_tag = destination_hash (16B) + tag_bytes (1-16B)
-		for (auto it = _discovery_pr_tags.begin(); it != _discovery_pr_tags.end(); ) {
-			if (it->size() >= destination_hash.size() && it->left(destination_hash.size()) == destination_hash) {
-				it = _discovery_pr_tags.erase(it);
-			} else {
-				++it;
+		for (std::set<Bytes>* tags : {&_discovery_pr_tags, &_discovery_pr_tags_prev}) {
+			for (auto it = tags->begin(); it != tags->end(); ) {
+				if (it->size() >= destination_hash.size() && it->left(destination_hash.size()) == destination_hash) {
+					it = tags->erase(it);
+				} else {
+					++it;
+				}
 			}
 		}
 	}

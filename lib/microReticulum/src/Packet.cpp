@@ -832,10 +832,15 @@ bool PacketReceipt::validate_link_proof(const Bytes& proof, const Link& link, co
 		Bytes proof_hash = proof.left(Type::Identity::HASHLENGTH/8);
 		Bytes signature = proof.mid(Type::Identity::HASHLENGTH/8, Type::Identity::SIGLENGTH/8);
 		if (proof_hash == _object->_hash) {
-			if (false) {
+			// Signed by the link's peer, as in Reticulum (upstream
+			// microReticulum db5793d). Link::validate() is not const; a copy
+			// shares the link's state.
+			Link proving(link);
+			if (proving.validate(signature, _object->_hash)) {
 				_object->_status = DELIVERED;
 				_object->_proved = true;
 				_object->_concluded_at = OS::time();
+				proving.last_proof(_object->_concluded_at);
 
 				if (_object->_callbacks._delivery) {
 					try {

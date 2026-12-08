@@ -192,9 +192,11 @@ with RNodes on air. Reconsider only for another radio chip.
 ### The Reticulum core
 
 Keep `lib/microReticulum` as this fork's own code. Upstream
-[microReticulum](https://github.com/attermann/microReticulum) is at 0.5.0;
+[microReticulum](https://github.com/attermann/microReticulum) is past 0.5.1;
 this copy started at 0.2.4 and carries the firewall, announce gate, network
-stamps and many fixes. Merging upstream is no longer realistic. Remove its
+stamps and many fixes. Merging upstream is no longer realistic; its fixes
+are ported one by one instead (MICRORETICULUM_BUGS.md §10).
+Upstream microReticulum checked up to 5dd9af9 (2026-11-10). Remove its
 `library.json` ranges, route its `#ifdef ARDUINO` branches (`Log`, `OS`,
 `Stream`) through the platform layer, and put crypto behind the backend above.
 

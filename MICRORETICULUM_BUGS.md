@@ -483,3 +483,105 @@ the next byte. `Persistence::deserialize()` ends a path table read with a
 took a second more. **Fix:** a `FileStream` has a timeout of 0: a file does
 not grow while it is read.
 
+
+## 10. Ported from Upstream microReticulum (FIXED)
+
+RGNode's stack is a copy of upstream
+[microReticulum](https://github.com/attermann/microReticulum) 0.2.4
+(3c4978f), changed since. Upstream's commits up to 5dd9af9 (2026-11-10)
+were checked against the node's code and against Reticulum 1.6.2; the
+fixes below were ported, each credited to its upstream commit and author
+(microReticulum is Apache-2.0). Upstream changes that diverge from
+Reticulum (neighbour probing, filtering unresponsive paths), and those for
+features the node does not use (provisioning, remote management,
+microStore, resources), were not.
+
+Several of these are in code for links that end at the node. None of the
+firmware's own destinations takes links today; they are the library's
+part, for when one does.
+
+### Bug 10a — `Bytes::mid()` and odd hex digits read past the buffer
+
+*Upstream b2dc394, Dan Beard.* `mid(begin, len)` cut `len` to what is there
+only when `begin + len` did not wrap; with a `len` near `SIZE_MAX` the copy
+read past the buffer. `assignHex()` and `appendHex()` read the last of an
+odd number of digits with the byte after the string. **Fix:** `len` is
+compared with what remains; an odd last digit is left out. Test:
+`test_bytes`.
+
+### Bug 10b — Concluded receipts never left the list
+
+*Upstream b2dc394, Dan Beard; equality from 27a7868, Chad Attermann.* Both
+receipt culls (timed out in `jobs()`, proved in `inbound()`) removed the
+receipts list's entries from the list to cull, not the other way round.
+Every receipt stayed until the 20-entry cap pushed it out, failing a
+receipt still waiting once 20 more packets had been sent. Swapping the loop
+alone would have removed every receipt: `PacketReceipt` had no
+`operator==`, so `==` went through `operator bool`. **Fix:** the loops
+swapped, and `operator==` compares the shared object. Test:
+`test_receipts`.
+
+### Bug 10c — Path request tags culled in set order
+
+*Upstream ae5b221, Chad Attermann; found by @nilu96.* `_discovery_pr_tags`
+is a `std::set`; the cull erased from its beginning, the lowest tags, not
+the oldest, so a request just answered could be answered again when a
+neighbour passed it back. (Upstream's commit also fixed the packet
+hashlist; the node's is a vector culled oldest first already.) **Fix:** as
+Reticulum's `discovery_pr_tags` and `discovery_pr_tags_prev`: a full set
+becomes the previous one, and a tag in either is a copy. Test:
+`test_pr_tags`.
+
+### Bug 10d — Timers from 0.2.4
+
+*Upstream 49ccbc2 and c6ad560, Chad Attermann.* Upstream moved its timers
+towards Reticulum's. Set here to Reticulum 1.6.2's values (from its
+`Transport.py` and `Link.py`): `REVERSE_TIMEOUT` 3 minutes (was 30),
+`PATH_REQUEST_MI` 20 s (5), `PATH_REQUEST_GRACE` 0.4 s (0.35), the link's
+`STALE_GRACE` 5 s (2), and the new `PATH_REQUEST_GATE_TIMEOUT` 45 s for
+how long a path request the node made is remembered (the cull used twice
+`PATH_REQUEST_MI`, 10 s: a slower answer from beyond the distance limit,
+RETICULUM_BEHAVIOUR.md §10, was refused). Test: `test_timers`.
+
+### Bug 10e — Link MTU not held to the interface, not confirmed in the proof
+
+*Upstream 5864a3c, O11v3r; c6ad560, Chad Attermann.* Reticulum holds the
+MTU a link request for a local destination asks for to what the receiving
+interface carries (`Transport.inbound`), and `Link.prove()` signs and sends
+three signalling bytes confirming it. The node took the MTU as asked and
+proved without them; the peer then took 500 bytes. **Fix:** both, as
+Reticulum. Test: `test_link_mtu`.
+
+### Bug 10f — A link's packets went out on every interface
+
+*Upstream 3153a00, Chad Attermann.* A link that ends at the node has no
+path, so its packets (the proof first) took the broadcast branch of
+`Transport::outbound()`, where the check for the link's interface was
+commented out. **Fix:** only the link's attached interface, as Reticulum.
+Test: `test_link_interface`.
+
+### Bug 10g — A link's packet over another interface kept its hash
+
+*Upstream c6ad560, Chad Attermann.* Reticulum takes the hash of a link
+packet that came over an interface not the link's back out of the packet
+filter, so the same packet is still taken over the link's own. The node
+kept it, and dropped the packet when it came the right way. **Fix:** as
+Reticulum. Test: `test_link_interface`.
+
+### Bug 10h — A link's RTT packet fell through to LINKCLOSE; teardown ran twice
+
+*Upstream e3a128e, O11v3r; 2d07d9b, Jamie Counsell.* The `LRRTT` case in
+`Link::receive()` had no `break`, so the RTT packet was also read as a
+close request, and one whose plaintext was the link id closed the link.
+`Link::teardown()` on a closed link ran `link_closed()` and the closed
+callback again. **Fix:** the `break`, and `teardown()` returns on a closed
+link, as Reticulum's. Test: `test_link_close`.
+
+### Bug 10i — Proofs of packets sent over a link never taken; any signature valid
+
+*Upstream db5793d, Jamie Counsell; 69f94e3, Chad Attermann.*
+`PacketReceipt::validate_link_proof()` had its check stubbed to `false`,
+so such a packet's receipt always timed out. Behind the stub,
+`Link::validate()` ignored what `verify()` answered (Python's raises,
+libsodium's returns) and took any signature. **Fix:** both, as Reticulum;
+a proof also sets the link's `last_proof`. Test: `test_link_proof`.

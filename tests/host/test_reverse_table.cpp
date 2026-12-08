@@ -1,5 +1,5 @@
 // The reverse table remembers each packet the node passes on, so that its
-// proof can go back the way the packet came. Entries live 30 minutes.
+// proof can go back the way the packet came. Entries live 3 minutes.
 #include "harness.h"
 #include <Cryptography/Random.h>
 
