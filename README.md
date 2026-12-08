@@ -519,7 +519,7 @@ main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
 | Run | What it checks |
 |-----|----------------|
 | `tests/host/run.sh` | The Reticulum stack (`lib/microReticulum`) built on Linux with AddressSanitizer and UndefinedBehaviorSanitizer: a node with fake LoRa and backbone interfaces, the firewall, the tables' limits, packets that used to crash it. Fetches the libraries at pinned commits first. |
-| `tests/fuzz/run.sh` | libFuzzer (clang) on what a node does with any frame from the air or a backbone, set up as a board is, and on the LXMF reader. Starts from valid packets; inputs that once crashed it stay in `tests/fuzz/regressions/`. |
+| `tests/fuzz/run.sh` | libFuzzer (clang) on what a node does with any frame from the air or a backbone, set up as a board is, on the LXMF reader, and on the files a node reads back at boot (path table, cached announces, known destinations). Starts from valid packets and files; inputs that once crashed it stay in `tests/fuzz/regressions/`. |
 | `tests/native/run.sh` | Code with no library behind it: LXMF and telemetry encoding, the battery guard's decisions, the announce gate, the portal's rules, reconnect backoff. |
 | `tests/collector_checks.py` | The telemetry collector. |
 | `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |

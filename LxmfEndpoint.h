@@ -206,10 +206,10 @@ inline void ask_for(Peer& peer) {
 // What it can tell is whether its last answer arrived: the peer's LXMF
 // acknowledges the packet. While the last answer went unacknowledged,
 //
-//  - the route of the peer's newest announce is the only one kept. That is
-//    the one route Reticulum has: there a newer announce replaces the path,
-//    also over more hops. The node otherwise prefers the route with the
-//    fewest hops of up to three, which after a move is the old one;
+//  - the route of the peer's newest announce, the one the node uses, is
+//    the only one kept. That is the one route Reticulum has: there a newer
+//    announce replaces the path, also over more hops. The others go, so
+//    that nothing falls back to them;
 //  - if that leaves the route the answer took, and no newer announce has
 //    come since, the node asks its neighbours for the peer's path, no more
 //    than once in ROUTE_ASK_INTERVAL_S, and the answer waits up to

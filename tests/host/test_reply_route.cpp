@@ -7,12 +7,13 @@
 // along the old route until it ran out a day later: every request made that
 // route count as fresh.
 //
-// Now an answer asks for an acknowledgement. While the last one went
-// unacknowledged the node keeps to the requester's newest announce, as
-// Reticulum does, asks its neighbours for a newer one, no more than once in
-// ten minutes, and holds the answer up to ten seconds for it. A route whose
-// answers are acknowledged is left alone, and a route is never dropped for
-// want of an acknowledgement alone.
+// Now an answer asks for an acknowledgement. The node answers by the route
+// of the requester's newest announce, as Reticulum does (RETICULUM_BEHAVIOUR.md
+// §16). While the last answer went unacknowledged it keeps that route only,
+// asks its neighbours for a newer one, no more than once in ten minutes, and
+// holds the answer up to ten seconds for it. A route whose answers are
+// acknowledged is left alone, and a route is never dropped for want of an
+// acknowledgement alone.
 #include "harness.h"
 #include "../../TelemetryResponder.h"
 
@@ -198,9 +199,10 @@ int main() {
     CHECK(sent.size() == 1 && sent[0].via == relay, "the answer goes by the announce that came");
     CHECK(RNS::Transport::hops_to(collector_address) == 3, "which is the one route left");
 
-    // ── That answer is acknowledged: the route works. With a second, newer
-    //    route through a far relay, nothing changes: the nearer one is used,
-    //    both are kept, nobody is asked. ──
+    // ── That answer is acknowledged: the route works. A newer announce
+    //    comes through a far relay: as in Reticulum, the next answer goes by
+    //    it, though it is longer. The older route is kept beside it, and
+    //    nobody is asked. ──
     if (sent.size() == 1) lora.receive(acknowledgement(sent[0]));
     steps(700);                                          // and ten minutes pass since the node last asked
     lora.receive(relayed(next_announce(node), far_relay, 5));
@@ -209,21 +211,25 @@ int main() {
     lora.receive(request(1300.0));
     steps(5);
     sent = answers(lora, mark);
-    CHECK(sent.size() == 1 && sent[0].via == relay, "an acknowledged route is used again, though a newer announce came by a longer one");
+    CHECK(sent.size() == 1 && sent[0].via == far_relay, "the answer goes by the newest announce, though it came by a longer way");
     CHECK(path_requests(lora, mark) == 0, "and nobody is asked");
-    CHECK(RNS::Transport::hops_to(collector_address) == 3, "both routes are kept");
+    CHECK(RNS::Transport::select_all_paths(collector_address).size() == 2, "both routes are kept");
 
-    // ── Unacknowledged: the newest announce's route is the one kept. It is
-    //    not the route that answer took, so it gets its try: nobody is
-    //    asked, though the node last asked more than ten minutes ago, and
-    //    the answer does not wait. ──
+    // ── Unacknowledged, and a newer announce has come since, through the
+    //    gateway: the newest announce's route is the one kept. It is not
+    //    the route that answer took, so it gets its try: nobody is asked,
+    //    though the node last asked more than ten minutes ago, and the
+    //    answer does not wait. ──
     steps(70);
+    lora.receive(relayed(next_announce(node), gateway, 3));
+    steps(2);
     mark = lora.sent.size();
     lora.receive(request(1400.0));
     steps(5);
     sent = answers(lora, mark);
-    CHECK(sent.size() == 1 && sent[0].via == far_relay, "the answer goes by the newest announce");
+    CHECK(sent.size() == 1 && sent[0].via == gateway, "the answer goes by the newest announce");
     CHECK(path_requests(lora, mark) == 0, "a route that has not failed is tried before anybody is asked");
+    CHECK(RNS::Transport::select_all_paths(collector_address).size() == 1, "the other routes are dropped");
 
     // ── Unacknowledged by that route too, with nothing newer to be had: now
     //    the node asks, waits, and answers by the route it has. A route is
@@ -236,7 +242,7 @@ int main() {
     CHECK(answers(lora, mark).empty(), "and holds the answer");
     steps(10);
     sent = answers(lora, mark);
-    CHECK(sent.size() == 1 && sent[0].via == far_relay, "then answers by the route it has");
+    CHECK(sent.size() == 1 && sent[0].via == gateway, "then answers by the route it has");
     CHECK(RNS::Transport::has_path(collector_address), "which it keeps");
 
     // ── Still unacknowledged a minute later: it asked a minute ago and does
@@ -246,7 +252,7 @@ int main() {
     lora.receive(request(1550.0));
     steps(5);
     sent = answers(lora, mark);
-    CHECK(sent.size() == 1 && sent[0].via == far_relay, "a minute later the answer goes at once");
+    CHECK(sent.size() == 1 && sent[0].via == gateway, "a minute later the answer goes at once");
     CHECK(path_requests(lora, mark) == 0, "the node asked a minute ago and does not ask again");
 
     // ── What the neighbours answer a path request with is the announce they

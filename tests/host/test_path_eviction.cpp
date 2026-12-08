@@ -12,9 +12,13 @@ static RNS::Bytes announce(RNS::Identity& identity, const char* aspect, uint8_t 
     return host::with_byte(raw, 1, (uint8_t)(hops - 1));
 }
 
+// The hops of a destination's nearest live route (0 with none).
 static uint8_t nearest(const RNS::Bytes& destination_hash) {
-    const RNS::Transport::PathEntry* best = RNS::Transport::select_path(destination_hash);
-    return best ? best->hops : 0;
+    uint8_t hops = 0;
+    for (const auto& route : RNS::Transport::select_all_paths(destination_hash)) {
+        if (hops == 0 || route.hops < hops) hops = route.hops;
+    }
+    return hops;
 }
 
 int main() {

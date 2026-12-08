@@ -218,6 +218,8 @@ class Node:
         self.address = address
         self.metrics = {}
         self.up = None            # None until the first request is settled
+        self.asked_at = None      # when the last request to it was made
+        self.late = False         # its last answer came after the request was given up
         self.last_reply = None
         self.duration = None
         self.requests = 0
@@ -349,6 +351,9 @@ class Collector:
         self.address = self.destination.hash
         self.lock = threading.Lock()
         self.waiting = {}      # node address -> [event, telemetry or None]
+        # Called with (address, telemetry) for a reply that comes when no
+        # request waits for it; True when it was taken.
+        self.late = None
         self.announced_at = 0
 
     def announce(self):
@@ -371,12 +376,16 @@ class Collector:
             return
         telemetry = (message.fields or {}).get(FIELD_TELEMETRY)
         with self.lock:
-            waiting = self.waiting.get(message.source_hash)
-            if waiting is None or not isinstance(telemetry, bytes):
-                self.log("a message from %s that answers no request: ignored" % message.source_hash.hex())
+            waiting = self.waiting.get(message.source_hash) if isinstance(telemetry, bytes) else None
+            if waiting is not None:
+                waiting[1] = telemetry
+                waiting[0].set()
                 return
-            waiting[1] = telemetry
-            waiting[0].set()
+        # A reply can take minutes over a slow way and come after its
+        # request was given up: whoever asks in rounds takes it then.
+        if isinstance(telemetry, bytes) and self.late is not None and self.late(message.source_hash, telemetry):
+            return
+        self.log("a message from %s that answers no request: ignored" % message.source_hash.hex())
 
     def request(self, address, timeout=120):
         """Asks the node at `address` for its telemetry. Returns the telemetry's bytes, or None when no reply came in `timeout` seconds."""
@@ -423,23 +432,27 @@ class Collector:
         started = time.time()
         node.requests += 1
         telemetry = self.request(node.address, timeout)
-        if telemetry is not None:
-            try:
-                metrics = decode(telemetry)
-            except Exception as e:
-                # Whatever a reply holds, one node's answer must not stop
-                # the collector (a TypeError from a malformed reply did).
-                self.log("%s: its reply is not telemetry: %s" % (node.name, e))
-                telemetry = None
-        if telemetry is None:
+        if telemetry is None or not take_reply(node, telemetry, started, self.log):
             node.up = False
             return False
-        node.metrics = metrics
-        node.up = True
-        node.answers += 1
-        node.last_reply = time.time()
-        node.duration = node.last_reply - started
         return True
+
+
+def take_reply(node, telemetry, asked_at, log, now=None):
+    """Makes a reply's telemetry the Node's reading. False when the table cannot read it."""
+    try:
+        metrics = decode(telemetry)
+    except Exception as e:
+        # Whatever a reply holds, one node's answer must not stop the
+        # collector (a TypeError from a malformed reply did).
+        log("%s: its reply is not telemetry: %s" % (node.name, e))
+        return False
+    node.metrics = metrics
+    node.up = True
+    node.answers += 1
+    node.last_reply = time.time() if now is None else now
+    node.duration = node.last_reply - asked_at
+    return True
 
 
 def announce_due(now, announced_at, sooner=False):
@@ -461,21 +474,46 @@ def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None,
     unanswered, the collector's next announce comes sooner, once
     (announce_due()): a node that was moved, or whose neighbour is gone, may
     still get the requests and send its answers along a route that no longer
-    works, and it takes a new route from an announce it has not heard before."""
+    works, and it takes a new route from an announce it has not heard before.
+
+    A reply that comes after its request was given up (minutes late, over a
+    slow way) is a reading all the same, with the time from the node's last
+    request as its answer time. It is given out until the node's next
+    request ends unanswered, and that request is not a node that stopped
+    answering: no announce comes sooner for it."""
     lost = set()    # nodes that stopped answering, with no announce since
+    by_address = {node.address: node for node in nodes}
+    settling = threading.Lock()     # a late reply comes on a thread of its own
+
+    def settled(node, answered, answering):
+        with settling:
+            if answered and state_path:
+                save_last_answers(state_path, nodes, collector.log)
+            if answered:
+                lost.discard(node.name)
+            elif answering:
+                lost.add(node.name)
 
     def ask(node, request):
-        answering = node.up
+        answering = node.up and not node.late
+        node.asked_at = clock()
         answered = collector.pull(node, timeout)
+        node.late = False
         collector.log("%s: %s%s" % (node.name, "answered in %.1f s" % node.duration if answered else "no answer",
                                     "" if request == 1 else " (request %d of this round)" % request))
-        if answered and state_path:
-            save_last_answers(state_path, nodes, collector.log)
-        if answered:
-            lost.discard(node.name)
-        elif answering:
-            lost.add(node.name)
+        settled(node, answered, answering)
         return answered
+
+    def late(address, telemetry):
+        node = by_address.get(address)
+        if node is None or node.asked_at is None or not take_reply(node, telemetry, node.asked_at, collector.log, clock()):
+            return False
+        node.late = True
+        collector.log("%s: answered late, %.0f s after the request" % (node.name, node.duration))
+        settled(node, True, True)
+        return True
+
+    collector.late = late
 
     done = 0
     while count is None or done < count:

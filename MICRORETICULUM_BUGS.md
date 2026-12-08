@@ -422,3 +422,64 @@ bash run_test.sh
 
 Sends `test.pdf` (46.1 KB) as an LXMF attachment through the V3 RTNode. Pre-fix: stalls at 70%. Post-fix: delivers in ~3 seconds.
 
+## 9. Announce Size and Damaged Files Read at Boot (FIXED)
+
+Found by comparing the node with Reticulum 1.6.1 on generated announces, and
+by fuzzing the files a node reads back at boot (`tests/fuzz/fuzz_persist.cpp`).
+
+### Bug 9a — Announce size limits not enforced; the largest legal announce cut by a byte
+
+Reticulum 1.6.1 drops an announce frame over the MTU (500 bytes), and a
+header-1 announce that leaves no room for the 16-byte transport id a
+transport node adds (over 484 bytes), as protocol violations
+(`Transport.inbound`). `Transport::inbound()` had neither check. Passing an
+announce on, the node builds a header-2 packet with `Packet`'s constructor,
+which held every packet's data to the MDU (464 bytes) and set `_truncated`:
+a 484-byte announce went out as 499 bytes with a signature that no longer
+verified. **Fix:** both checks in `inbound()` after the hop count is raised;
+an announce's data may fill the MTU in the constructor (the MDU allows for
+encryption, which announces do not have). Test: `test_announce_size`.
+
+### Bug 9b — Path table key read without its end
+
+`Persistence::deserialize(std::map<Bytes, T>&, ...)` read each key with
+`readBytesUntil('"', key_str, sizeof(key_str))` into `char key_str[33]`.
+`readBytesUntil` does not end the string: a key of 33 characters or more
+filled the buffer and `assignHex()` ran `strlen()` past it (stack
+out-of-bounds read); a shorter key kept the tail of the one before it, so a
+path came back under another destination. **Fix:** room for one character
+more than a hash and the end, the string ended after the read, and an
+entry whose key is not exactly a hash's length skipped (its value is still
+read, to stay in step). Test: `test_persist_damaged`.
+
+### Bug 9c — Cached announce parsed without its length
+
+`Persistence::deserialize(T&, ...)`, which `Transport::get_cached_packet()`
+uses, passed `_buffer.data()` to `deserializeJson()` without a length. The
+buffer has no terminating zero, so a file cut inside a string (a power cut
+while it is written; files are written in place) was read past its end:
+into what an earlier, longer file left in the buffer, or past the
+allocation when the buffer held just this file (after an empty file was
+read). **Fix:** the length is passed (also to `deserializeMsgPack()`). Test:
+`test_persist_damaged`.
+
+### Bug 9e — Emission time read from a cut cached announce
+
+`Transport::announce_emitted()` read the 5 bytes of the emission time
+inside the random blob without checking that the packet's data holds them.
+Inbound announces are checked whole before it is called; cached announces
+read back at boot (`read_path_table()`, which takes each restored route's
+emission time from its announce) are not, and one cut short was read past
+its end. **Fix:** the blob must be whole, and a restored route whose
+cached announce is not a whole announce is dropped like one whose announce
+is missing. Test: `test_persist_damaged`; fuzz input
+`regressions/persist/d4-short-announce`.
+
+### Bug 9d — A second's wait at the end of every path table read
+
+`Stream::timedRead()` waits up to the stream's timeout (1 s by default) for
+the next byte. `Persistence::deserialize()` ends a path table read with a
+`find(',')` that runs to the end of the file, so every read of the table
+took a second more. **Fix:** a `FileStream` has a timeout of 0: a file does
+not grow while it is read.
+

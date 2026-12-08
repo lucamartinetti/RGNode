@@ -234,6 +234,125 @@ def retry_checks(work):
           and not collector.announce_due(3599, 0, sooner=True) and collector.announce_due(3600, 0, sooner=True))
 
 
+def late_checks(work):
+    """A reply that comes after its request was given up."""
+    try:
+        from RNS.vendor import umsgpack
+    except ImportError:
+        print("skip  late reply checks (no RNS in this Python)")
+        return
+    import threading
+    path = os.path.join(work, "late-" + collector.STATE_FILE)
+    reading = umsgpack.packb({collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{collector.VERSION_NUMBER: 0x0202, 3: 3712}]]]})
+
+    # Node b answers none of its four requests. Its reply to the third comes
+    # 310 s after that request was made: the collector waited 120 s for it.
+    clock = Clock()
+    fake = FakeCollector(clock, {"a": {1}})
+    nodes = [collector.Node("a", A), collector.Node("b", B)]
+    seen = {}
+    plain_sleep = clock.sleep
+
+    def sleep(seconds):
+        third = [at for at, name in fake.asked if name == "b"][2:3]
+        if third and "taken" not in seen and clock.now - 1000 + seconds >= third[0] + 310:
+            before = clock.now
+            clock.now = 1000 + third[0] + 310
+            seen["up_before"] = nodes[1].up
+            seen["taken"] = fake.late(B, reading)
+            seen["up_after"], seen["at"], seen["duration"] = nodes[1].up, nodes[1].last_reply, nodes[1].duration
+            seen["stranger"] = fake.late(C, reading)
+            seen["exposed"] = collector.exposition(nodes, 3600, clock.now)
+            clock.now = before
+        plain_sleep(seconds)
+
+    collector.rounds(fake, nodes, 1800, 120, (120, 300, 600), path, clock.time, sleep, 1)
+    asked_b = [at for at, name in fake.asked if name == "b"]
+    check("a node that answers nothing is asked four times in the round", len(asked_b) == 4, fake.asked)
+    check("its reply that comes 310 s after a request is taken",
+          seen.get("taken") is True and seen.get("up_before") is False and seen.get("up_after") is True, seen)
+    check("with the time since that request as its answer time", seen.get("duration") == 310 and seen.get("at") == 1000 + asked_b[2] + 310, seen)
+    check("and said so", any(line == "b: answered late, 310 s after the request" for line in fake.lines), fake.lines)
+    check("the reading is given out with the time it came",
+          'rgnode_battery_volts{node="b"} 3.712 %d' % ((1000 + asked_b[2] + 310) * 1000) in seen.get("exposed", ""), seen.get("exposed"))
+    check("an answer counted beside the four requests", nodes[1].answers == 1 and nodes[1].requests == 4, (nodes[1].answers, nodes[1].requests))
+    with open(path) as file:
+        saved = json.load(file)
+    check("the time of the late answer is written down", saved.get(B.hex(), {}).get("last_reply") == 1000 + asked_b[2] + 310, saved)
+    check("its next request, unanswered, takes the reading away again",
+          nodes[1].up is False and 'rgnode_battery_volts{node="b"}' not in collector.exposition(nodes, 3600, clock.now))
+    check("a late reply from an address that is not asked is not taken", seen.get("stranger") is False, seen)
+
+    # A node that stopped answering brings one announce sooner. Its late
+    # replies after that, each followed by a request left unanswered, bring
+    # no more.
+    def announces(late_in_rounds):
+        clock = Clock()
+        fake = FakeCollector(clock, [{"a": {1}, "b": {1}}, {"a": {1}}])
+        nodes = [collector.Node("a", A), collector.Node("b", B)]
+        plain_sleep = clock.sleep
+
+        def sleep(seconds):
+            this_round = int((clock.now - 1000) // 1800)
+            if this_round in late_in_rounds and seconds == 600:
+                late_in_rounds.discard(this_round)
+                fake.late(B, reading)
+            plain_sleep(seconds)
+
+        collector.rounds(fake, nodes, 1800, 120, (120, 300, 600), None, clock.time, sleep, 12)
+        return fake.announced, sum(1 for line in fake.lines if "answered late" in line)
+
+    plain, none_late = announces(set())
+    with_late, some_late = announces({3, 5, 8})
+    check("late replies from a node that stopped answering bring no announce sooner",
+          none_late == 0 and some_late == 3 and with_late == plain, (plain, with_late, some_late))
+
+    # A reply the table cannot read, and one for a node not asked yet.
+    fake = FakeCollector(Clock(), {})
+    nodes = [collector.Node("a", A), collector.Node("b", B)]
+    collector.rounds(fake, nodes, 1800, 120, (), None, fake.clock.time, fake.clock.sleep, 1)
+    check("a late reply that is not telemetry is not taken", fake.late(A, umsgpack.packb([1, 2])) is False and nodes[0].up is False)
+    never = collector.Node("c", C)
+    collector.rounds(fake, [never], 1800, 120, (), None, fake.clock.time, lambda seconds: None, 0)
+    check("a reply from a node that was not asked yet is not taken", fake.late(C, reading) is False and never.up is None)
+
+    # The collector's own part: what LXMF delivers.
+    class Message:
+        def __init__(self, source, fields, valid=True):
+            self.source_hash, self.fields, self.signature_validated = source, fields, valid
+
+    class Half:
+        """As much of a Collector as _delivered() uses."""
+        def __init__(self):
+            self.lock, self.waiting, self.late, self.lines, self.taken = threading.Lock(), {}, None, [], []
+
+        def log(self, text):
+            self.lines.append(text)
+
+    def delivered(half, message):
+        collector.Collector._delivered(half, message)
+        return half
+
+    half = Half()
+    half.waiting[A] = waiting = [threading.Event(), None]
+    half.late = lambda address, telemetry: half.taken.append(address) or True
+    delivered(half, Message(A, {collector.FIELD_TELEMETRY: reading}))
+    check("a reply in time goes to the request that waits for it", waiting[1] == reading and waiting[0].is_set() and half.taken == [] and half.lines == [])
+    delivered(half, Message(B, {collector.FIELD_TELEMETRY: reading}))
+    check("a reply nobody waits for is handed on as a late one", half.taken == [B] and half.lines == [], (half.taken, half.lines))
+    delivered(half, Message(B, {collector.FIELD_TELEMETRY: "text"}))
+    delivered(half, Message(B, {}))
+    check("a message without telemetry is not", half.taken == [B] and len(half.lines) == 2 and all("answers no request" in line for line in half.lines), half.lines)
+    delivered(half, Message(B, {collector.FIELD_TELEMETRY: reading}, valid=False))
+    check("nor one whose signature was not validated", half.taken == [B] and "could not validate" in half.lines[-1], half.lines)
+    half = Half()
+    delivered(half, Message(B, {collector.FIELD_TELEMETRY: reading}))
+    check("with nobody asking in rounds a late reply is ignored, as before", len(half.lines) == 1 and "answers no request" in half.lines[0], half.lines)
+    half.late = lambda address, telemetry: False
+    delivered(half, Message(B, {collector.FIELD_TELEMETRY: reading}))
+    check("and so is one that is not taken", len(half.lines) == 2 and "answers no request" in half.lines[1], half.lines)
+
+
 def decode_checks():
     try:
         from RNS.vendor import umsgpack
@@ -285,5 +404,6 @@ with tempfile.TemporaryDirectory() as work:
     exposition_checks()
     restart_checks(work)
     retry_checks(work)
+    late_checks(work)
 print("%d failed" % len(failed) if failed else "all passed")
 sys.exit(1 if failed else 0)
