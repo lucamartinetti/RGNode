@@ -2724,17 +2724,21 @@ static uint32_t ingress_dropped = 0;
 					if (Reticulum::transport_enabled() && _announce_table.count(packet.destination_hash()) > 0) {
 						//AnnounceEntry& announce_entry = _announce_table[packet.destination_hash()];
 						AnnounceEntry& announce_entry = (*_announce_table.find(packet.destination_hash())).second;
-						
+
+						// announce_entry refers into the table: once the entry
+						// is erased it is not read again.
+						bool erased = false;
 						if ((packet.hops() - 1) == announce_entry._hops) {
 							DEBUG("Heard a local rebroadcast of announce for " + packet.destination_hash().toHex());
 							announce_entry._local_rebroadcasts += 1;
 							if (announce_entry._local_rebroadcasts >= LOCAL_REBROADCASTS_MAX) {
 								DEBUG("Max local rebroadcasts of announce for " + packet.destination_hash().toHex() + " reached, dropping announce from our table");
 								_announce_table.erase(packet.destination_hash());
+								erased = true;
 							}
 						}
 
-						if ((packet.hops() - 1) == (announce_entry._hops + 1) && announce_entry._retries > 0) {
+						if (!erased && (packet.hops() - 1) == (announce_entry._hops + 1) && announce_entry._retries > 0) {
 							double now = OS::time();
 							if (now < announce_entry._timestamp) {
 								DEBUG("Rebroadcasted announce for " + packet.destination_hash().toHex() + " has been passed on to another node, no further tries needed");
