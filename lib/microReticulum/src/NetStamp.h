@@ -48,7 +48,7 @@ constexpr Cost cost(double decimal) {
 	     : (Cost)(decimal * COST_ONE + 0.5);
 }
 
-// What Reticulum 1.6.1 nodes use unless configured otherwise.
+// What Reticulum 1.6.1 and 1.6.2 nodes use unless configured otherwise.
 static const Cost PR_VALUE          = cost(15.8);  // made for a path request
 static const Cost PR_COST           = cost(15.8);  // required of a path request
 static const Cost DESTINATION_VALUE = cost(25.0);  // made for an announce

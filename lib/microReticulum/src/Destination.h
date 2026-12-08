@@ -120,6 +120,8 @@ namespace RNS {
 		//Packet announce(const Bytes& app_data = {}, bool path_response = false, const Interface& attached_interface = {Type::NONE}, const Bytes& tag = {}, bool send = true);
 		Packet announce(const Bytes& app_data, bool path_response, const Interface& attached_interface, const Bytes& tag = {}, bool send = true);
 		Packet announce(const Bytes& app_data = {}, bool path_response = false);
+		// Makes the announce announce() put off (Transport calls it when due).
+		void make_deferred_announce(const Bytes& app_data, const Interface& attached_interface, const Bytes& tag);
 
 		/*
 		Set or query whether the destination accepts incoming link requests.
@@ -248,6 +250,12 @@ namespace RNS {
 
 			// CBA TODO when is _default_app_data a "callable"?
 			Bytes _default_app_data;
+
+			// The emission time (whole seconds) of the last announce made, and
+			// whether one made in that same second waits in Transport
+			// (RETICULUM_BEHAVIOUR.md §8, "One announce a second").
+			uint64_t _announce_timebase = 0;
+			bool _timebase_deferred = false;
 
 			// CBA LINK
 			// CBA _link_id is expected by Packet but only present in Link

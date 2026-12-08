@@ -146,10 +146,12 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 #ifndef RNS_ANNOUNCE_STAMP_VALUE
 #define RNS_ANNOUNCE_STAMP_VALUE 25.0
 #endif
-// Off by default: with it on, the node drops the path requests and announces
-// of every device that does not stamp them.
+// On, as Reticulum 1.6.2 has it: the node drops the path requests and
+// announces of every device that does not stamp them, and sends none of its
+// own without a stamp. 0 keeps the ways of Reticulum 1.6.1, where nodes did
+// not require stamps yet.
 #ifndef RNS_REQUIRE_STAMPS
-#define RNS_REQUIRE_STAMPS 0
+#define RNS_REQUIRE_STAMPS 1
 #endif
 #ifndef RNS_PATH_REQUEST_COST
 #define RNS_PATH_REQUEST_COST 15.8
@@ -180,6 +182,7 @@ static const uint32_t STAMP_CANDIDATES_PER_LOOK = 16;
 /*static*/ Transport::load_stamp Transport::_load_stamp = nullptr;
 /*static*/ Transport::save_stamp Transport::_save_stamp = nullptr;
 /*static*/ bool Transport::_require_stamps = (RNS_REQUIRE_STAMPS != 0);
+/*static*/ std::vector<Transport::DeferredAnnounce> Transport::_deferred_announces;
 /*static*/ NetStamp::Cost Transport::_path_request_cost = NetStamp::cost(RNS_PATH_REQUEST_COST);
 /*static*/ NetStamp::Cost Transport::_announce_cost = NetStamp::cost(RNS_ANNOUNCE_COST);
 /*static*/ uint32_t Transport::_unstamped_dropped = 0;
@@ -1163,6 +1166,33 @@ static uint32_t ingress_dropped = 0;
 	// CBA send link-related path requests
 	for (auto& destination_hash : path_requests) {
 		request_path(destination_hash);
+	}
+
+	make_deferred_announces();
+}
+
+/*static*/ void Transport::defer_announce(const Destination& destination, const Bytes& app_data, const Interface& attached_interface, const Bytes& tag, double due) {
+	_deferred_announces.push_back({destination, app_data, attached_interface, tag, due});
+}
+
+// The announces their destinations put off (RETICULUM_BEHAVIOUR.md §8, "One
+// announce a second") that are due. Outside the jobs: outbound() waits while
+// _jobs_running is set.
+/*static*/ void Transport::make_deferred_announces() {
+	if (_deferred_announces.empty()) { return; }
+	const double now = OS::time();
+	std::vector<DeferredAnnounce> due;
+	for (auto it = _deferred_announces.begin(); it != _deferred_announces.end();) {
+		if (now >= it->due) {
+			due.push_back(*it);
+			it = _deferred_announces.erase(it);
+		}
+		else {
+			++it;
+		}
+	}
+	for (auto& entry : due) {
+		entry.destination.make_deferred_announce(entry.app_data, entry.attached_interface, entry.tag);
 	}
 }
 
@@ -4242,11 +4272,18 @@ will announce it.
 
 	// RETICULUM_BEHAVIOUR.md §8: a request this node makes itself (it has
 	// no tag yet) waits for its stamp, and comes back through here with it.
-	// With the queue full it goes now, without one.
-	if (!tag && !ext && _stamp_path_requests
-	    && queue_path_request_stamp(destination_hash, request_tag, on_interface, false, recursive, far)) {
-		flatmap_upsert(_path_requests, destination_hash, OS::time());
-		return;
+	// With the queue full it goes now, without one; where stamps are
+	// required it does not go at all, as on Reticulum 1.6.2: nobody would
+	// take it.
+	if (!tag && !ext && _stamp_path_requests) {
+		if (queue_path_request_stamp(destination_hash, request_tag, on_interface, false, recursive, far)) {
+			flatmap_upsert(_path_requests, destination_hash, OS::time());
+			return;
+		}
+		if (_require_stamps) {
+			NOTICE("PATH-REQ-STAMP - no stamp for " + destination_hash.toHex().substr(0,8) + ", the request is not sent");
+			return;
+		}
 	}
 
 	Bytes path_request_data;
@@ -4686,7 +4723,8 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 // this destination. False while the destination has no stamp: the announce
 // then goes without, and, unless it answers a path request, is made again
 // with the same app data once the stamp is there.
-/*static*/ bool Transport::announce_stamp(const Destination& destination, const Bytes& app_data, bool path_response, uint8_t* ext) {
+/*static*/ bool Transport::announce_stamp(const Destination& destination, const Bytes& app_data, bool path_response, uint8_t* ext, bool* coming /*= nullptr*/) {
+	if (coming) { *coming = false; }
 	if (!_stamp_announces) { return false; }
 	const Bytes& destination_hash = destination.hash();
 	AnnounceStamp* entry = nullptr;
@@ -4713,6 +4751,7 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 		entry->announce_again = true;
 		entry->app_data = app_data;
 	}
+	if (coming) { *coming = (entry->state == AnnounceStamp::WANTED); }
 	if (entry->state != AnnounceStamp::READY) { return false; }
 	NetStamp::write_announce_ext(ext, entry->stamp, ANNOUNCED_LINK_COST);
 	return true;
