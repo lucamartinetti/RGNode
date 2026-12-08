@@ -6,6 +6,37 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- `tools/rgnode_update.py`: a lost first part of an offer ended `send`
+  with "not the update the node has". A node that did not get the first
+  part refuses the next one so; the updater now offers again, five offers
+  at most. A ticket that ran out between the status and the offer ended
+  `send` the same way.
+- `tools/rgnode_update.py`: when the answer to `activate` was lost and the
+  trial was over before the copy came (the new image crashed, the power
+  went, or a short trial ran out while the node could not be heard), the
+  updater sent the activation again with the node's new ticket, and the
+  image that had just failed started a second time. The copy's answer
+  says the node fell back; the updater now stops there.
+- `tools/rgnode_update.py`: an answer that took longer than 15 seconds
+  made the updater send its message again, and the answer to the copy was
+  taken for the answer to its next message. Over LoRa answers often take
+  that long. Replayed on the receiver's code with every answer taking 20
+  seconds, `activate` gave up on a late "ready" while the node restarted
+  onto the trial, which then fell back unconfirmed; with 40 seconds every
+  block went three times. The updater now waits twice the longest of its
+  last eight round trips before it sends again (15 seconds to five
+  minutes; while the node restarts into a trial, 15 seconds as before);
+  after a command, it does not take a status that still carries the
+  ticket the command went with, or a ticket an earlier command used up;
+  after pieces or an offer, it does not take the very status they went by.
+  Nothing changes on the node: nodes from 2.0.2 on are updated as they
+  are. What is left is in [FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Lost
+  and late answers".
+
 ## 2.0.4 (2026-12-07)
 
 ### Fixed

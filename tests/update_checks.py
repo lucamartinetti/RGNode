@@ -17,6 +17,8 @@ import os
 import struct
 import sys
 import tempfile
+import threading
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import rgnode_bundle as bundles  # noqa: E402
@@ -113,6 +115,18 @@ def bundle_checks(work):
     return delta, base, new
 
 
+def outcome(action):
+    """What an action returns, or the updater's error in words."""
+    try:
+        return action()
+    except update.UpdateError as error:
+        return str(error)
+
+
+def is_state(status, state):
+    return isinstance(status, update.Status) and status.state == state
+
+
 def _raises(action):
     try:
         action()
@@ -182,9 +196,13 @@ class Node:
     """As much of a node as the updater's way through a transfer needs: it keeps what it is
     sent and answers with a status. Some pieces are lost on the way to it."""
 
-    def __init__(self, bundle, lose=()):
+    def __init__(self, bundle, lose=(), lose_parts=(), echo=False):
         self.bundle = bundle
         self.lose = set(lose)          # (block, piece) pairs lost the first time they are sent
+        self.lose_parts = set(lose_parts)   # offsets of manifest parts lost the first time they are sent
+        self.echo = echo               # each status comes after the one before, sent again (a late answer)
+        self.unknown = False           # a later part of an offer the node did not have the start of
+        self.last = None
         self.manifest = bytearray()
         self.blocks = {}               # block -> {piece: bytes}
         self.stored = set()
@@ -200,7 +218,7 @@ class Node:
         pieces = sum(1 << i for i in self.blocks.get(in_hand, {})) if self.blocks else 0
         progress = len(self.manifest) if self.state == update.OFFERED else first_missing
         own = self.bundle.update_id if self.state != update.IDLE else bytes(4)
-        reason = update.OLD_TICKET if self.old_tickets else 0
+        reason = update.OLD_TICKET if self.old_tickets else update.UNKNOWN_UPDATE if self.unknown else 0
         return update.Status(bytes([update.STATUS, self.state, reason, 0]) + struct.pack(">I4sHHI", 0, own, progress, pieces if in_hand == first_missing else 0, self.ticket))
 
     def take(self, data):
@@ -208,11 +226,18 @@ class Node:
         kind = data[0] & 0x7F
         if kind == update.OFFER:
             total, offset, ticket = struct.unpack(">HHI", data[5:13])
+            if offset in self.lose_parts:
+                self.lose_parts.discard(offset)
+                return False
+            if offset > 0 and self.state == update.IDLE:
+                self.unknown = True
+                return True
             if offset == 0 and self.state == update.IDLE:
                 if ticket != self.ticket:
                     self.old_tickets += 1
                     return True
                 self.ticket += 1
+                self.unknown = False
             if offset == len(self.manifest):
                 self.manifest += data[13:]
                 self.state = update.OFFERED
@@ -241,17 +266,36 @@ class Node:
         return kind == update.STATUS_REQUEST
 
 
+def bare_updater():
+    """An Updater with what __init__ sets, without Reticulum and LXMF."""
+    updater = update.Updater.__new__(update.Updater)
+    updater.log = lambda text: None
+    updater.arrived = threading.Condition()
+    updater.answers = {}
+    updater.tickets = {}
+    updater.sent = 0
+    updater.path_asked = {}
+    updater.hours = None
+    updater.waited_for_hours = 0.0
+    updater.learn_answers()
+    return updater
+
+
+def answer(updater, status):
+    """A status as the LXMF delivery callback takes it."""
+    with updater.arrived:
+        updater.tickets[b"n" * 16] = status.ticket
+        updater.answers.setdefault(b"n" * 16, []).append((time.time(), status))
+        updater.arrived.notify_all()
+
+
 def updater_for(node):
     """An Updater that has no Reticulum under it: what it sends goes to `node`."""
-    updater = update.Updater.__new__(update.Updater)
+    updater = bare_updater()
     updater.gap = 0
     updater.answer_wait = 0.01
     updater.ask_again_after = (0.01,)
     updater.patience = 5
-    updater.sent = 0
-    updater.path_asked = {}
-    updater.log = lambda text: None
-    pending = []
     updater._node = lambda address, timeout: "node"
     updater.refresh_path = lambda address: None
     updater.slowed = 0
@@ -260,16 +304,14 @@ def updater_for(node):
         updater.slowed += 1
     updater.slow_down = slow_down
 
-    updater.tickets = {}
-
     def send(_, data):
         updater.sent += 1
         if node.take(data):
-            status = node.status()
-            updater.tickets[b"n" * 16] = status.ticket
-            pending.append(status)
+            if node.echo and node.last is not None:
+                answer(updater, node.last)
+            node.last = node.status()
+            answer(updater, node.last)
     updater.send = send
-    updater.wait_answer = lambda address, since, seconds, kind=update.Status: pending.pop(0) if pending else None
     return updater
 
 
@@ -296,6 +338,8 @@ def transfer_checks(delta):
     # itself again, each no more often than its own interval.
     silent = update.Updater.__new__(update.Updater)
     silent.path_asked = {}
+    silent.announces = 0
+    silent.announcing = "again"
     asked, announced = [], []
 
     class Transport:
@@ -346,6 +390,24 @@ def transfer_checks(delta):
     check("a transfer taken up again sends only what is missing", status.state == update.READY and node.pieces_seen == pieces - stored_pieces,
           "%d pieces sent, %d were there" % (node.pieces_seen, stored_pieces))
 
+    # The first part of the manifest lost on the way: the node knows nothing of the parts
+    # after it, and says so. The offer goes again.
+    node = Node(delta, lose_parts=[0])
+    updater = updater_for(node)
+    said = refused(lambda: updater.send_bundle(b"n" * 16, delta))
+    check("a first part of the manifest lost: the offer goes again", said is None and node.state == update.READY
+          and updater.sent == pieces + 2 * offers + 1, said or "%d messages" % updater.sent)
+
+    # Every status comes in twice, the second one late, as the answers to a message sent
+    # twice do: the late one, which says all the status the updater went by says, is not
+    # taken for the answer to what it sent after.
+    node = Node(delta, echo=True)
+    updater = updater_for(node)
+    status = updater.send_bundle(b"n" * 16, delta)
+    check("a late answer is not taken for the answer to the next message", status.state == update.READY
+          and node.pieces_seen == pieces and updater.sent == pieces + offers + 1,
+          "%d messages, %d pieces for %d" % (updater.sent, node.pieces_seen, pieces))
+
     # A node that says no.
     node = Node(delta)
     node.status = lambda: update.Status(bytes([update.STATUS, update.FAILED, 6, 0]) + struct.pack(">I4sHHI", 20, bytes(4), 0, 0, 1))
@@ -359,14 +421,18 @@ class CommandNode:
     """A node as far as tickets go: it takes a command with its ticket, and draws a new one
     for every command that carried it. `lose_answers` answers are lost on the way back."""
 
-    def __init__(self, lose_answers=0):
+    def __init__(self, lose_answers=0, falls_back=False, late=False):
         self.ticket = 0xA0
         self.state = update.READY
+        self.flags = 0
         self.taken = 0
         self.lose_answers = lose_answers
+        self.falls_back = falls_back   # the image started fails at once: the node is back before the copy comes
+        self.late = late               # before the answer to a command, a status of before it comes in late
+        self.stale = []                # statuses that come in before the next answer, from another way
 
     def status(self, reason=0):
-        return update.Status(bytes([update.STATUS, self.state, reason, 0]) + struct.pack(">I4sHHI", 3, b"\x01\x02\x03\x04", 0, 0, self.ticket))
+        return update.Status(bytes([update.STATUS, self.state, reason, self.flags]) + struct.pack(">I4sHHI", 3, b"\x01\x02\x03\x04", 0, 0, self.ticket))
 
     def take(self, data):
         if data[0] == update.STATUS_REQUEST:
@@ -378,30 +444,37 @@ class CommandNode:
         self.taken += 1
         if data[0] == update.ACTIVATE:
             self.state = update.RESTARTING
+            if self.falls_back:
+                # It restarts into the image, which fails; the old one starts with a new ticket.
+                self.state, self.flags, self.ticket = update.READY, update.FLAG_FELL_BACK, self.ticket + 0x100
+        if data[0] == update.CONFIRM:
+            self.state = update.IDLE
         return self.status()
 
 
 def command_updater(node, cached=None):
-    updater = update.Updater.__new__(update.Updater)
+    updater = bare_updater()
     updater.gap = 0
     updater.answer_wait = 0.01
     updater.ask_again_after = (0.01,)
     updater.patience = 5
-    updater.log = lambda text: None
-    updater.tickets = {} if cached is None else {b"n" * 16: cached}
+    if cached is not None:
+        updater.tickets[b"n" * 16] = cached
     updater._node = lambda address, timeout: "node"
     updater.refresh_path = lambda address: None
-    pending = []
 
     def send(_, data):
+        before = node.status()
         status = node.take(data)
         if node.lose_answers:
             node.lose_answers -= 1
             return
-        updater.tickets[b"n" * 16] = status.ticket
-        pending.append(status)
+        if node.late and data[0] != update.STATUS_REQUEST:
+            answer(updater, before)
+        while node.stale:
+            answer(updater, node.stale.pop(0))
+        answer(updater, status)
     updater.send = send
-    updater.wait_answer = lambda address, since, seconds, kind=update.Status: pending.pop(0) if pending else None
     return updater
 
 
@@ -420,10 +493,82 @@ def ticket_checks():
     check("an answer lost: the copy sent again is not taken, and its answer shows the first was",
           status.state == update.RESTARTING and status.reason == update.OLD_TICKET and node.taken == 1)
 
+    node = CommandNode(lose_answers=1, falls_back=True)
+    said = refused(lambda: command_updater(node, cached=node.ticket).activate(b"n" * 16, bundle))
+    check("an answer lost, and the copy finds the trial over: the image is not started a second time",
+          said is not None and "fell back" in said and node.taken == 1, said or "no error")
+
     node = CommandNode()
-    node.take = lambda data: node.status(update.OLD_TICKET) if data[0] != update.STATUS_REQUEST else node.status()
+    node.flags = update.FLAG_FELL_BACK
+    status = command_updater(node, cached=0x10).activate(b"n" * 16, bundle)
+    check("a node whose last update fell back, sent an old ticket once: the command goes again with the new one",
+          status.state == update.RESTARTING and node.taken == 1)
+
+    node = CommandNode(late=True)
+    updater = command_updater(node, cached=node.ticket)
+    status = outcome(lambda: updater.activate(b"n" * 16, bundle))
+    check("a late status that still carries the command's ticket is not taken for its answer",
+          is_state(status, update.RESTARTING) and node.taken == 1, str(status))
+    node.state = update.TRIAL
+    status = outcome(lambda: updater.confirm(b"n" * 16, bundle))
+    check("and the same for a confirmation", is_state(status, update.IDLE) and node.taken == 2, str(status))
+
+    node = CommandNode()
+    updater = command_updater(node, cached=node.ticket)
+    before = node.status()
+    updater.activate(b"n" * 16, bundle)
+    node.state, node.flags = update.TRIAL, update.FLAG_SELF_TEST
+    node.stale.append(before)
+    status = outcome(lambda: updater.await_trial(b"n" * 16, bundle))
+    check("a status from before an activation, overtaken by its answer, is not taken later", is_state(status, update.TRIAL),
+          str(status))
+
+    node = CommandNode()
+
+    def never(data):
+        # Each command finds a ticket newer than the one it carries.
+        if data[0] == update.STATUS_REQUEST:
+            return node.status()
+        node.ticket += 1
+        return node.status(update.OLD_TICKET)
+    node.take = never
     said = refused(lambda: command_updater(node, cached=1).activate(b"n" * 16, bundle))
     check("a node that never takes the ticket ends in an error, not a loop", said is not None and "ticket" in said, said or "no error")
+
+
+def wait_checks():
+    updater = bare_updater()
+    updater.answer_wait = update.ANSWER_WAIT
+    check("with no answer yet, the first wait is 15 s", updater.first_wait() == 15)
+    updater.took(20, True)
+    check("answers that take 20 s: twice that", updater.first_wait() == 40)
+    updater.took(400, True)
+    check("five minutes at most", updater.first_wait() == update.LONGEST_FIRST_WAIT)
+    updater.learn_answers()
+    updater.took(20, False)
+    check("an answer that may be to an earlier copy tells nothing", updater.first_wait() == 15 and updater.round_trips == [])
+
+    node = CommandNode(lose_answers=1)
+    updater = command_updater(node)
+    updater.ask_again_after = (0.05,)
+    updater.status(b"n" * 16)
+    check("an answer that came after a copy: no round trip, and the next first wait is the one that brought it",
+          updater.copies == 2 and updater.round_trips == [] and updater.first_wait() == 0.05,
+          "%d copies, %s, %s" % (updater.copies, updater.round_trips, updater.first_wait()))
+
+    # A node that restarts is silent for a while, not slow: the waits are the short ones,
+    # and the wait that brought the answer is not kept.
+    node = CommandNode(lose_answers=1)
+    updater = command_updater(node)
+    updater.ask_again_after = (0.2,)
+    updater.waited_long = 0.1
+    sent = []
+    send = updater.send
+    updater.send = lambda to, data: (sent.append(time.time()), send(to, data))
+    updater.status(b"n" * 16, restarting=True)
+    check("while the node restarts, the first wait is the short one, and teaches nothing",
+          updater.copies == 2 and sent[1] - sent[0] < 0.08 and updater.waited_long == 0.1,
+          "%d copies, %.2f s apart, %s" % (updater.copies, sent[1] - sent[0], updater.waited_long))
 
 
 with tempfile.TemporaryDirectory() as work:
@@ -431,5 +576,6 @@ with tempfile.TemporaryDirectory() as work:
 message_checks()
 transfer_checks(delta)
 ticket_checks()
+wait_checks()
 print("%d not as they should be" % len(failed) if failed else "all as they should be")
 sys.exit(1 if failed else 0)
