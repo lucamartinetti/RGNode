@@ -2726,12 +2726,15 @@ static uint32_t ingress_dropped = 0;
 						AnnounceEntry& announce_entry = (*_announce_table.find(packet.destination_hash())).second;
 
 						// announce_entry refers into the table: once the entry
-						// is erased it is not read again.
+						// is erased it is not read again. Copies heard before
+						// the node's own first send end nothing, as in
+						// Reticulum: they count, and end the retry once it
+						// has sent (RETICULUM_BEHAVIOUR.md §3).
 						bool erased = false;
 						if ((packet.hops() - 1) == announce_entry._hops) {
 							DEBUG("Heard a local rebroadcast of announce for " + packet.destination_hash().toHex());
 							announce_entry._local_rebroadcasts += 1;
-							if (announce_entry._local_rebroadcasts >= LOCAL_REBROADCASTS_MAX) {
+							if (announce_entry._retries > 0 && announce_entry._local_rebroadcasts >= LOCAL_REBROADCASTS_MAX) {
 								DEBUG("Max local rebroadcasts of announce for " + packet.destination_hash().toHex() + " reached, dropping announce from our table");
 								_announce_table.erase(packet.destination_hash());
 								erased = true;

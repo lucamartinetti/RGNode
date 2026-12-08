@@ -1,10 +1,17 @@
 // Copies of an announce that neighbours pass on with the node's own hop
-// count. The node counts them against its own pending rebroadcast: once it
-// has sent the announce, two such copies say the neighbours have it, and
-// the retry is not needed.
+// count (RETICULUM_BEHAVIOUR.md §3, "An announce passed on by neighbours").
+// The node counts them against its own pending rebroadcast: once it has
+// sent the announce, two such copies say the neighbours have it, and the
+// retry is not needed.
 //
-// Transport::inbound() read the pending entry after erasing it, at the
-// second copy: a use after free, which AddressSanitizer reports here.
+// Two such copies heard before the node's own first send ended it too, so
+// the node never passed the announce on, on any interface: not on the
+// channel the neighbours share, where they have it, and not on its others
+// (the backbone, BLE, the AP), where nobody else may. Reticulum counts
+// them, and ends only the retry.
+//
+// Transport::inbound() also read the pending entry after erasing it, at
+// the second copy: a use after free, which AddressSanitizer reports here.
 #include "harness.h"
 #include <Cryptography/Random.h>
 
@@ -59,6 +66,21 @@ int main() {
     node.run_for(15);
     CHECK(sends(wan, what) == 1 && sends(lora, what) == 1, "two neighbours have it: it is not sent again");
     CHECK(RNS::Transport::announce_table_size() == 0, "and nothing waits to be passed on");
+
+    // ── Heard twice before its own first send: it still sends ─────────────
+    RNS::Identity quick_identity;
+    RNS::Destination quick({RNS::Type::NONE});
+    const Bytes quick_announce = host::announce_raw(quick_identity, "test", "quick", &quick);
+    const Bytes quick_what = payload(quick_announce);
+    lora.receive(quick_announce);
+    // Both neighbours are quicker than this node: their copies come before
+    // its own random delay is over.
+    lora.receive(relayed(quick_announce, neighbour_1, 1));
+    lora.receive(relayed(quick_announce, neighbour_2, 1));
+    CHECK(RNS::Transport::announce_table_size() == 1, "the copies heard before its first send leave it waiting");
+    node.run_for(2);
+    CHECK(sends(wan, quick_what) == 1, "it passes the announce on to the backbone, where the neighbours did not");
+    CHECK(sends(lora, quick_what) == 1, "and once on the shared channel, as Reticulum does");
 
     return host::report("test_local_rebroadcast");
 }

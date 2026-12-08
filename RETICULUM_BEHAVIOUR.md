@@ -142,6 +142,19 @@ double the airtime of every announce on LoRa.
   On a board, a Heltec V4 gateway with the 2.0.4 code held a route of 3 hops
   by radio and one of 5 hops on the backbone to the same node, and sent a
   local client's request for that node to the backbone.
+- **An announce passed on by neighbours.** While the node waits to pass an
+  announce on, it counts the copies it hears from other transport nodes with
+  its own hop count: they have passed it on too. Once the node has sent the
+  announce, the second such copy ends the retry. Copies heard before the
+  node's own first send end nothing, as in Reticulum. Up to 2.0.4 they did:
+  two neighbours quicker than the node, or one neighbour's send and its
+  retry, ended the pending entry, and the node never passed the announce
+  on, on any interface. Its other interfaces (the backbone, BLE, the AP)
+  then never heard it from this node, and nobody else may serve them.
+
+  Found with a model of the node's routing and reproduced in
+  `tests/host/test_local_rebroadcast.cpp`, as is a use after free at the
+  second copy: the erased entry was read again.
 - **A packet travelling a link back towards its initiator** is relayed only
   when its hop count equals exactly the hop count recorded for that direction
   of the link.
