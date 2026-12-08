@@ -276,6 +276,8 @@ namespace RNS {
 		}
 		inline void cached(bool cached) { assert(_object); _object->_cached = cached; }
 		inline void transport_id(const Bytes& transport_id) { assert(_object); _object->_transport_id = transport_id; }
+		// The data alone, not the raw packet (a link request's MTU, clamped in Transport::inbound()).
+		inline void data(const Bytes& data) { assert(_object); _object->_data = data; }
 		//CBA Following method is only used by Link to provide Resource access to decrypted resource advertisement. Consider a better way.
 		inline void plaintext(const Bytes& plaintext) { assert(_object); _object->_plaintext = plaintext; }
 

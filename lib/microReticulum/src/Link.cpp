@@ -296,10 +296,13 @@ void Link::handshake() {
 void Link::prove() {
 	assert(_object);
 	DEBUGF("Link %s requesting proof", link_id().toHex().c_str());
-	Bytes signed_data =_object->_link_id + _object->_pub_bytes + _object->_sig_pub_bytes;
+	// The proof confirms the link's MTU and mode, signed with the rest, as
+	// Reticulum's does (upstream microReticulum 5864a3c).
+	Bytes signalling_bytes = Link::signalling_bytes(_object->_mtu, _object->_mode);
+	Bytes signed_data =_object->_link_id + _object->_pub_bytes + _object->_sig_pub_bytes + signalling_bytes;
 	const Bytes signature(_object->_owner.identity().sign(signed_data));
 
-	Bytes proof_data = signature + _object->_pub_bytes;
+	Bytes proof_data = signature + _object->_pub_bytes + signalling_bytes;
 	// CBA LINK
 	// CBA TODO: Determine which approach is better, passing liunk to packet or passing _link_destination
 	Packet proof(*this, proof_data, Type::Packet::PROOF, Type::Packet::LRPROOF);

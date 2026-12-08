@@ -3129,6 +3129,29 @@ static uint32_t ingress_dropped = 0;
 					if (destination.type() == packet.destination_type()) {
 #endif
 						TRACE("Transport::inbound: Found local destination for LINKREQUEST");
+						// The link MTU asked for, no more than this interface
+						// carries (an interface that does not set its MTU,
+						// Reticulum's 500 bytes), as Reticulum's
+						// Transport.inbound has it (upstream microReticulum
+						// c6ad560). The link's proof confirms it.
+						const uint16_t path_mtu = Link::mtu_from_lr_packet(packet);
+						if (path_mtu > 0) {
+							const Interface& arrived_on = packet.receiving_interface();
+							const uint16_t nh_mtu = (arrived_on.AUTOCONFIGURE_MTU() || arrived_on.FIXED_MTU()) ? arrived_on.HW_MTU() : Type::Reticulum::MTU;
+							const Bytes& data = packet.data();
+							if (arrived_on.HW_MTU() == 0) {
+								packet.data(data.left(data.size() - Type::Link::LINK_MTU_SIZE));
+							}
+							else if (nh_mtu < path_mtu) {
+								try {
+									packet.data(data.left(data.size() - Type::Link::LINK_MTU_SIZE) + Link::signalling_bytes(nh_mtu, Link::mode_from_lr_packet(packet)));
+								}
+								catch (std::exception& e) {
+									DEBUGF("Dropping link request to local destination: %s", e.what());
+									return;
+								}
+							}
+						}
 						packet.destination(destination);
 #if defined(DESTINATIONS_SET)
 						const_cast<Destination&>(destination).receive(packet);
