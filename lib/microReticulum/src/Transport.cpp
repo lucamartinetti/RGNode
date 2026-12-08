@@ -1412,7 +1412,13 @@ static uint32_t ingress_dropped = 0;
 						TRACE("Transport::outbound: Pscket destination is link-closed, not transmitting");
 						should_transmit = false;
 					}
-					// CBA Bug? Destination has no member attached_interface
+					// A link's packets go out on its interface only, as in
+					// Reticulum: they went out on every one (upstream
+					// microReticulum 3153a00).
+					else if (packet.destination_link().attached_interface() && interface != packet.destination_link().attached_interface()) {
+						TRACE("Transport::outbound: Packet destination link has different attached interface, not transmitting");
+						should_transmit = false;
+					}
 				}
 				
 				if (packet.attached_interface() && interface != packet.attached_interface()) {
