@@ -1273,9 +1273,13 @@ const Bytes Link::sign(const Bytes& message) {
 
 bool Link::validate(const Bytes& signature, const Bytes& message) {
 	assert(_object);
+	if (!_object->_peer_sig_pub) {
+		return false;
+	}
 	try {
-		_object->_peer_sig_pub->verify(signature, message);
-		return true;
+		// verify() answers, where Python's raises (upstream microReticulum
+		// 69f94e3).
+		return _object->_peer_sig_pub->verify(signature, message);
 	}
 	catch (std::exception& e) {
 		return false;
@@ -1516,6 +1520,11 @@ void Link::last_inbound(double time) {
 void Link::last_outbound(double time) {
 	assert(_object);
 	_object->_last_outbound = time;
+}
+
+void Link::last_proof(double time) {
+	assert(_object);
+	_object->_last_proof = time;
 }
 
 void Link::increment_tx() {
