@@ -2808,7 +2808,7 @@ static uint32_t ingress_dropped = 0;
 						should_add = false;
 					} else if (!announce_is_fresh(packet.destination_hash(), random_blob, announce_emitted(packet), packet.hops(),
 					                              packet.context() != Type::Packet::PATH_RESPONSE)) {
-						DEBUG("Announce for " + packet.destination_hash().toHex() + " heard before, or older than one heard, with more hops: ignored");
+						DEBUG("Announce for " + packet.destination_hash().toHex() + " heard before, or older than the newest heard: ignored");
 						should_add = false;
 					} else {
 						should_add = true;
