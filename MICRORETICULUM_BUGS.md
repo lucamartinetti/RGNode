@@ -463,6 +463,18 @@ allocation when the buffer held just this file (after an empty file was
 read). **Fix:** the length is passed (also to `deserializeMsgPack()`). Test:
 `test_persist_damaged`.
 
+### Bug 9e — Emission time read from a cut cached announce
+
+`Transport::announce_emitted()` read the 5 bytes of the emission time
+inside the random blob without checking that the packet's data holds them.
+Inbound announces are checked whole before it is called; cached announces
+read back at boot (`read_path_table()`, which takes each restored route's
+emission time from its announce) are not, and one cut short was read past
+its end. **Fix:** the blob must be whole, and a restored route whose
+cached announce is not a whole announce is dropped like one whose announce
+is missing. Test: `test_persist_damaged`; fuzz input
+`regressions/persist/d4-short-announce`.
+
 ### Bug 9d — A second's wait at the end of every path table read
 
 `Stream::timedRead()` waits up to the stream's timeout (1 s by default) for

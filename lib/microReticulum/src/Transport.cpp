@@ -4792,7 +4792,8 @@ static bool search_for_a_slice(NetStamp::Search& search) {
 
 /*static*/ uint64_t Transport::announce_emitted(const Packet& packet) {
 	Bytes random_blob = packet.data().mid(RNS::Type::Identity::KEYSIZE/8+RNS::Type::Identity::NAME_HASH_LENGTH/8, 10);
-	if (random_blob) {
+	// A cached announce read back from flash may be cut short.
+	if (random_blob.size() == 10) {
 		return OS::from_bytes_big_endian(random_blob.data() + 5, 5);
 	}
 	return 0;
@@ -4935,6 +4936,12 @@ TRACEF("Transport::start: buffer size %d bytes", Persistence::_buffer.size());
 								Packet pkt = get_cached_packet(entry.packet_hash);
 								if (!iface || !pkt) {
 									return true; // remove — interface or cache missing
+								}
+								// A damaged cached announce (a file cut short, or
+								// worn flash) cannot answer a path request either.
+								if (pkt.data().size() < (size_t)(Type::Identity::KEYSIZE/8 + Type::Identity::NAME_HASH_LENGTH/8 +
+								                                 Type::Identity::RANDOM_HASH_LENGTH/8 + Type::Identity::SIGLENGTH/8)) {
+									return true; // remove — not a whole announce
 								}
 								// Drop paths through interfaces that have no connected
 								// clients at boot.  TCP client connections don't survive

@@ -88,6 +88,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   and so does every answer to a path request from the cache. The reader is
   now given the length; the path behind such a file is dropped, as for a
   missing announce.
+- A path restored at boot reads when its announce was emitted from the
+  cached announce (since the route choice above); one cut short, though
+  whole as a file, was read past its end, and its path restored on an
+  announce that could not answer a path request. Such a path is now
+  dropped, as for a missing announce.
 - Reading the path table at boot waited a second for bytes past the end of
   the file (a Stream's timeout). Files no longer wait.
 

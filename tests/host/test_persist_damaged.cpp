@@ -97,6 +97,23 @@ int main() {
     CHECK(!RNS::Transport::has_path(da.hash()), "its path is not restored");
     CHECK(RNS::Transport::has_path(db.hash()), "the other one is");
 
+    // One whole as a file but cut as a packet (its raw bytes end early): the
+    // route's emission time was read from it past its end, and it could not
+    // answer a path request either.
+    {
+        std::string text(announce_a.begin(), announce_a.end());
+        const size_t raw = text.find("\"raw\":\"");
+        CHECK(raw != std::string::npos, "the cached announce keeps its raw bytes");
+        const size_t from = raw + 7, to = text.find('"', from);
+        text.replace(from, to - from, text.substr(from, 120));
+        RNS::Transport::clear_cached_packet(packet_a);
+        files[cache_a] = bytes_of(text);
+        restart(table);
+        CHECK(!RNS::Transport::has_path(da.hash()), "an announce cut to 60 bytes: its path is not restored");
+        CHECK(RNS::Transport::has_path(db.hash()), "the other one is");
+    }
+
+    RNS::Transport::clear_cached_packet(packet_a);
     files[cache_a] = announce_a;
     restart(table);
     CHECK(RNS::Transport::has_path(da.hash()), "with the announce as written, it is again");
