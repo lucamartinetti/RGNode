@@ -8,6 +8,55 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Fixed
+
+- An announce that ingress control held during a flood
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §1) came back one hop
+  farther than it was when it was let in: it was held with the node's own
+  hop already counted, and the hop was counted again. So it was passed on
+  one hop too far. If a path response for its destination had been taken
+  while it was held, it was refused as older and farther, and not passed
+  on. One held from 4 hops away on LoRa, the distance limit (§10), came
+  back as 5 and was dropped. It is now held with the hop count it came
+  with. Interfaces with an access code (IFAC) were not affected. Found by
+  replaying counterexamples from a model of Reticulum's routing
+  ([reticulum-model](https://github.com/lucamartinetti/reticulum-model)) on
+  the node's stack.
+- After a neighbour moved out of range, the node kept passing packets for
+  a destination through it for up to a day: of its up to three routes it
+  used the one with the best link speed over hops, and the gone
+  neighbour's was a hop shorter than the way the destination's newer
+  announces came. The node now uses the route of the newest announce, as
+  Reticulum does, also when it is longer; link speed over hops decides
+  only between announces emitted in the same second. The other routes are
+  kept behind it. While a reply is unacknowledged the node keeps the route
+  it uses ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9); that was
+  the route taken last, which after a late copy of an older announce was
+  the older's. Routes saved for a restart come back with their announce's
+  time, and a copy of an announce heard before the restart is still a
+  replay (§16). Found with a model of the node's routing and replayed on
+  the node's stack, as were the next two.
+- An older announce, heard after a newer one over no more hops, was taken,
+  and replaced the newer one waiting to be passed on: the nodes behind got
+  the older announce. As in Reticulum, while a destination has a route only
+  an announce emitted after the newest heard is taken. A broadcast that
+  waited while its destination answered a path request is still taken and
+  passed on: Reticulum drops it, though a path response is never passed on
+  (§16).
+- Two copies of an announce passed on by neighbours with the node's own
+  hop count, heard before the node's own first send, ended it: the node
+  never passed the announce on, on any interface, so its backbone, BLE or
+  AP side did not hear it from this node. As in Reticulum, such copies now
+  end only the retry, once the node has sent (§3). Reading the pending
+  entry after it was erased at the second copy was a use after free; it is
+  no longer read.
+- A destination heard both by radio and on the backbone: what the
+  backbone's server sent through a gateway for its radio side was dropped
+  as leading back where it came from, and the server's path request went
+  unanswered, the gateway's backbone route being the one used. Both now
+  take the gateway's route that is not on the backbone, if there is one
+  (§3). Seen on a gateway with 2.0.4.
+
 ### Changed
 
 - The telemetry collector (`tools/rgnode_telemetry.py serve`) keeps a

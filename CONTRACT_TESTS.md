@@ -290,16 +290,16 @@ host_node --- air --- far --- far-uplink --- core --- collector
 tests/host_node/run_telemetry.sh --python <python> --only moved
 ```
 
-About five minutes. What should come out, and did on 2026-12-07 (rns 1.6.1,
+About five minutes. What should come out, and did on 2026-12-08 (rns 1.6.1,
 lxmf 1.3.1):
 
 | Check | The node |
 |---|---|
 | answered, answered-again, answer-acknowledged | in reach of the near neighbour only, is asked and answers through it |
 | sees-acknowledgement | counts its answers as acknowledged: the proof Python LXMF sends for each is the one its receipt waits for |
-| moved-first-answer-lost | out of reach of the near neighbour and in reach of the far one, with the collector's next announce heard through the far one: acknowledges the request and sends the answer by the old route, which has fewer hops. It is lost |
+| moved-first-answer | out of reach of the near neighbour and in reach of the far one, with the collector's next announce heard through the far one: answers by the far neighbour, the route of the newest announce, though the old route has fewer hops |
 | moved-next-answer | answers the next request by the far neighbour |
-| moved-without-asking | having a newer announce's route, asked nobody |
+| moved-without-asking | has no answer go unacknowledged, and asks nobody |
 | far-answer-acknowledged | goes on answering that way |
 | uplink-gone-first-answer-lost | the far neighbour's uplink is gone, which the neighbour does not know, and a new neighbour is in reach that holds the collector's announce, the one the node has heard: the answer goes to the far neighbour and is lost |
 | uplink-gone-next-answer | at the next request asks its neighbours, takes the new neighbour's path response and answers through it within the ten seconds |
@@ -309,7 +309,9 @@ lxmf 1.3.1):
 The same run with the node built from 2.0.3 (its tree, this `host_node.cpp`):
 the answer after the move is lost, and so is the next one and every one
 after it, while each request is acknowledged. That is what the board
-described in §9 did.
+described in §9 did. Built from 2.0.4, the first answer after the move
+went by the old route, which has fewer hops, and was lost; the next went
+by the route of the newest announce, without asking.
 
 This is the node's code and nothing a board adds: no radio, no frames, no
 NVS, no heap limits, no ESP32 doing signatures. Those are in "Open".

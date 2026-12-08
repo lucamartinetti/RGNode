@@ -123,6 +123,37 @@ double the airtime of every announce on LoRa.
   believes the destination is in range. If the node's path to that
   destination leads back out of the same interface, the two are in range of
   each other and the node does not relay the packet.
+- **What the backbone hands to the node goes out by radio.** A destination
+  can be heard both ways: by radio through a relay, and on the backbone
+  because another gateway, out of this node's reach, puts its announces on
+  the wider network. The node uses the route of the newest announce (§16),
+  and when that came on the backbone, the backbone route is the one used.
+  That is right for what the node's radio side sends. A packet the
+  backbone's server sends through this node, and a path request that comes
+  from there, are meant for the radio side, though, and both get the route
+  the node would choose among those not on the backbone, if there is one.
+  Up to 2.0.4 they got the backbone route: the packet was dropped as
+  leading back where it came from, and the request went unanswered, the
+  requester being the next hop. The radio route was never used. A
+  destination heard on the backbone alone is treated as before.
+
+  Read from the code and reproduced in `tests/host/test_backbone_route.cpp`.
+  On a board, a Heltec V4 gateway with the 2.0.4 code held a route of 3 hops
+  by radio and one of 5 hops on the backbone to the same node, and sent a
+  local client's request for that node to the backbone.
+- **An announce passed on by neighbours.** While the node waits to pass an
+  announce on, it counts the copies it hears from other transport nodes with
+  its own hop count: they have passed it on too. Once the node has sent the
+  announce, the second such copy ends the retry. Copies heard before the
+  node's own first send end nothing, as in Reticulum. Up to 2.0.4 they did:
+  two neighbours quicker than the node, or one neighbour's send and its
+  retry, ended the pending entry, and the node never passed the announce
+  on, on any interface. Its other interfaces (the backbone, BLE, the AP)
+  then never heard it from this node, and nobody else may serve them.
+
+  Found with a model of the node's routing and reproduced in
+  `tests/host/test_local_rebroadcast.cpp`, as is a use after free at the
+  second copy: the erased entry was read again.
 - **A packet travelling a link back towards its initiator** is relayed only
   when its hop count equals exactly the hop count recorded for that direction
   of the link.
@@ -597,11 +628,12 @@ the neighbour the route goes through is gone, and the requests come in
 through another neighbour. Nothing in a request says which neighbour passed
 it on, so the node cannot answer the way the request came.
 
-The node keeps up to three routes to a destination and sends on the one
-with the fewest hops, where Reticulum keeps one, the route of the newest
-announce it took. After a move the route with the fewest hops is the old
-one. Up to 2.0.3 every request made the old route count as fresh too, and
-the replies went along it until it ran out, a day after its announce.
+The node keeps up to three routes to a destination. Up to 2.0.4 it sent on
+the best by link speed over hops, which among radio routes is the one with
+the fewest hops, and after a move that is the old one. Up to 2.0.3 every
+request made the old route count as fresh too, and the replies went along
+it until it ran out, a day after its announce. Now it sends on the route of
+the newest announce, as Reticulum does (§16).
 
 - Seen on a Heltec V4.2 that was moved out of direct reach of its
   collector, with 2.0.2: over eight hours 14 of the collector's 70 requests
@@ -615,9 +647,9 @@ within the receipt's time: 6 seconds, 6 more for each hop, and what a full
 packet takes on the first hop):
 
 - the node keeps only the route of the requester's newest announce
-  (`Transport::keep_newest_path()`), and drops the others. If that is
-  another route than the reply took, or a newer announce has come since,
-  the next reply goes by it and nobody is asked;
+  (`Transport::keep_newest_path()`), the one it uses, and drops the others.
+  If a newer announce has come since the reply, the next reply goes by its
+  route and nobody is asked;
 - otherwise the route left is the one that failed. The node asks its
   neighbours for the requester's path, no more than once in 10 minutes, and
   holds the reply up to 10 seconds for what they say. A neighbour answers
@@ -626,7 +658,9 @@ packet takes on the first hop):
   node would keep the failed route until the requester's next announce. For
   two minutes from asking (`Transport::doubt_path()`) such a path response
   is taken all the same, from any neighbour but the failed route's, and the
-  first one taken is the route from then on. A neighbour whose answer
+  first one taken is the route from then on: the failed route goes. Its
+  announce is often no newer than the failed route's, which would
+  otherwise still be the one used. A neighbour whose answer
   arrives is one that hears the node and that the node hears.
 
 The neighbour of the failed route answers as well, from what it holds, and
@@ -671,7 +705,7 @@ among Python transport nodes):
 
 | | Reticulum and LXMF | RGNode |
 |---|---|---|
-| Routes to a destination | one, that of the newest announce taken; a newer announce replaces it, also over more hops | up to three, the one with the fewest hops used; while a reply is unacknowledged, only the newest |
+| Routes to a destination | one, that of the newest announce taken; a newer announce replaces it, also over more hops | up to three, that of the newest announce used; while a reply is unacknowledged, only that one is kept |
 | A request arrives | changes no route | the routes through that interface count as fresh (`heard_from()`), which stops the node sending on every route older than 72 seconds and asking for each |
 | A message nobody acknowledges | LXMF sends it again, up to five times, 10 seconds apart | not sent again: the requester asks again, and airtime is what a node has least of |
 | The route of that message | dropped after the second try, and asked for; whatever answers first is taken | kept until a neighbour other than its own answers; asked for at the next request, not at once |
@@ -679,10 +713,10 @@ among Python transport nodes):
 | The failed route's own neighbour answers first | its answer is the route again | its answer is not taken |
 | No path | the first try goes out on every interface, then the path is asked for | nothing is sent: the node asks, waits up to 20 seconds, then drops the request |
 
-Packets the node passes on for others take the route with the fewest hops
-too, and nothing there watches for acknowledgements: a transport node sees
-no proof of what it forwards unless the proof comes back through it. That
-is as it was.
+Packets the node passes on for others take the route of the newest
+announce too (up to 2.0.4 the one with the fewest hops), and nothing there
+watches for acknowledgements: a transport node sees no proof of what it
+forwards unless the proof comes back through it. That is as it was.
 
 The firmware updates' answers to an updater go the same way
 ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Taking the messages").
@@ -776,13 +810,19 @@ go first however busy they were.
 **Route slots.** A destination keeps up to three routes. When a fourth is
 taken, the one with the largest staleness among the other three goes,
 rather than the oldest, so that newer emissions heard first over far
-routes do not push out the near one.
+routes do not push out the near one. The route used is the newest
+announce's (§16); the others are kept behind it, for the node's own
+packets when that one has not been heard from for a while, and for what
+the backbone hands over (§3).
 
 **Saved for a restart.** The node saves only a few routes to flash (12):
 the destinations with the least staleness, those a full table would keep
 longest. It used to save those with the best bitrate over hops, so a
 neighbour unheard for most of a day was saved over one just heard a hop
-further away.
+further away. A route comes back with the time its announce was emitted
+and its random blob, read from the announce saved with it: the route of
+the newest is still the one used, and a copy of an announce heard before
+the restart is still a replay (§16).
 
 **Identities.** The identities learnt from announces are kept for at least
 as many destinations as the table holds. When there are more, those of
@@ -1053,3 +1093,71 @@ far`; `Transport::announces_type_filtered()` counts them all.
 
 PlatformIO passes build flags through a shell: a `<name hash>` in them
 needs quoting, or the shell takes `<` for a redirection.
+
+## 16. Which announces are taken, and which route is used
+
+*Code: `Transport::announce_is_fresh()` and the replay checks in
+`Transport::inbound()`; `Transport::select_path()`, `select_path_for()`,
+`select_all_paths()` and `keep_newest_path()`. Tests:
+`tests/host/test_older_announce.cpp`, `tests/host/test_route_choice.cpp`.*
+
+An announce carries the time its destination emitted it, to the second, in
+its random part. For a destination it has a live route to, the node takes
+an announce as Reticulum does: never one it has heard before, and otherwise
+only one emitted after the newest it has heard, over any number of hops.
+For a destination with no live route, any announce not heard before is
+taken.
+
+Two differences are kept, both for announces that Reticulum drops after a
+path response, which is never passed on:
+
+- An announce emitted in the same second as the newest, over no more hops
+  than the nearest route, is taken: Reticulum drops it as not newer. A
+  destination that answers a path request and announces in the same second
+  would otherwise reach the requester as the answer only.
+- A broadcast is held against the broadcasts taken only. One that waited
+  (held by ingress control, §1, or in a queue) while a device asked for its
+  destination and the destination answered is older than the answer.
+  Reticulum drops it, and nodes further on hear of the destination only at
+  its next announce. The node takes it and passes it on. The route used is
+  still the answer's, the newer.
+
+Up to 2.0.4 an older announce over no more hops than the nearest route was
+taken too. Taking an announce replaces the rebroadcast waiting for its
+destination, so a node about to pass on the newer announce passed on the
+older one instead, and the nodes behind it got the older one: its
+application data and its ratchet. It took an older announce arriving late,
+held in a queue or by ingress control. Found with a model of the node's
+routing.
+
+**Which route is used.** Reticulum keeps one path to a destination, that of
+the newest announce it took, and replaces it with the next one taken, also
+over more hops. The node keeps up to three routes (§10) and uses the route
+of the newest announce, by the time it was emitted. Between routes of
+announces emitted in the same second it uses the one with the best link
+speed over hops: two announces from the same second, or one taken again as
+a path response in doubt (§9). That is where the link's speed still
+decides, as Reticulum's interface "gravity" lets the same announce heard
+again on a preferred interface replace the path. A copy of an announce
+heard before is a replay as ever, so a route over the backbone does not
+win over a newer one by radio because its link is faster.
+
+The other routes are kept behind it, in the same order: the node's own
+packets also go out on the next when the one in use has not been heard
+from or used for 72 seconds (outbound hedging), and what the backbone hands
+over takes the first that is not on the backbone (§3).
+
+Up to 2.0.4 the node used the route with the best link speed over hops,
+whatever announce it came with. After a neighbour moved out of range, its
+route over fewer hops stayed the one used, though the destination's newer
+announces came another way: packets passed on for others went to where it
+was, until that route expired, a day after its announce. The node never
+marks a route unresponsive when something sent along it fails, so nothing
+else ended it. It took a neighbour that moved, a radio moved or a link
+that faded. RGNode's own LXMF replies had been covered since 2.0.4 (§9),
+transit traffic was not.
+
+While a reply is unacknowledged the node keeps only the route it uses
+(`keep_newest_path()`, §9). That was the route taken last, which after a
+late copy of an older announce was the older's: the newer announce's
+route went. Both found with a model of the node's routing.
