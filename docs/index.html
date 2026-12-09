@@ -482,7 +482,7 @@
 </footer>
 
 <script type="module">
-  import { ESPLoader, Transport } from 'https://unpkg.com/esptool-js@0.4.6/bundle.js';
+  import { ESPLoader, Transport } from 'https://unpkg.com/esptool-js@0.7.1/bundle.js';
 
   // ── Firmware config ────────────────────────────────────────────────────────
   const FIRMWARE = {
@@ -630,7 +630,7 @@
     record.set([0x01, 0x00, 0x00, 0x00], 0);          // the first slot, chosen once
     record.set([0x9a, 0x98, 0x43, 0x47], 28);         // that entry's checksum
     record.set([0x00, 0x00, 0x00, 0x00], 4096);       // the second entry: none
-    return Array.from(record, b => String.fromCharCode(b)).join('');
+    return record;
   }
 
   const UPDATE_DESC = 'Writes the application (0x10000) and the record that says which app slot starts (0xe000). ' +
@@ -700,7 +700,8 @@
 
       const chipName    = loader.chip.CHIP_NAME;
       const features    = await loader.chip.getChipFeatures(loader);
-      const flashSizeKb = await loader.getFlashSize();
+      const flashSizeStr = await loader.detectFlashSize();   // "16MB", or undefined
+      const flashSizeKb = flashSizeStr ? parseInt(flashSizeStr, 10) * (flashSizeStr.endsWith('MB') ? 1024 : 1) : 0;
       const flashSize   = flashSizeKb >= 1024 ? (flashSizeKb / 1024) + 'MB' : flashSizeKb + 'KB';
       const boardKey    = detectBoard(chipName, features);
       detectedR8        = boardKey === 'v4' && hasPsram8(chipName, features);
@@ -784,17 +785,16 @@
       const resp = await fetch(binUrl);
       if (!resp.ok) throw new Error(`Failed to fetch firmware: ${resp.status} ${resp.statusText}`);
 
-      // esptool-js writeFlash requires a binary string, not Uint8Array
+      // esptool-js 0.7 takes the image as bytes (a Uint8Array)
       const bytes   = new Uint8Array(await resp.arrayBuffer());
-      const binData = Array.from(bytes, b => String.fromCharCode(b)).join('');
       log(`Size:     ${bytes.length.toLocaleString()} bytes`);
 
       log('Flashing...');
       setProgress(0);
       await loader.writeFlash({
         fileArray: currentIsUpdate
-          ? [{ data: bootSlotRecord(), address: BOOT_SLOT_ADDR }, { data: binData, address: addr }]
-          : [{ data: binData, address: addr }],
+          ? [{ data: bootSlotRecord(), address: BOOT_SLOT_ADDR }, { data: bytes, address: addr }]
+          : [{ data: bytes, address: addr }],
         flashSize: 'keep',
         flashMode: 'keep',
         flashFreq: 'keep',
@@ -807,7 +807,7 @@
 
       setProgress(100);
       log('Flash complete. Rebooting...');
-      await loader.hardReset();
+      await loader.after('hard_reset');
       setBadge('ok', '&#10003; Done! Device is rebooting.');
       await doDisconnect();
     } catch (err) {
