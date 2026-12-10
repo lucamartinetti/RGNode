@@ -11,7 +11,7 @@
 namespace portal_admin {
 
 enum class Mode : uint8_t { Off, Random, Fixed };
-enum class Action : uint8_t { Enroll = 1, Login, Save };
+enum class Action : uint8_t { Enroll = 1, Login, Save, Touch };
 constexpr size_t MIN_FIXED = 6, MAX_FIXED = 64;
 constexpr uint8_t DEFAULT_RANDOM = 6;
 constexpr uint8_t CODE_CELL_WIDTH = 6;  // Adafruit GFX classic 5x7 font plus spacing.
@@ -120,6 +120,7 @@ struct Session {
     uint8_t secret[crypto_box_SECRETKEYBYTES] = {};
     char public_hex[2 * crypto_box_PUBLICKEYBYTES + 1] = {};
     LoginBackoff backoff;
+    uint64_t last_touch = 0;
 
     bool protected_mode() const { return settings.mode != Mode::Off; }
     void start(const Settings& saved, uint8_t display_limit = MAX_RANDOM) {
@@ -215,6 +216,26 @@ struct Session {
             server.read_form((const char*)plain.get()+1) && server.arg("portal_token") == form_token) return true;
         server.send(403, "text/plain", "Sign in again before saving.");
         return false;
+    }
+
+    // A signed-in browser reports that its user is still there. The packet
+    // holds the form token and a number that must grow, so a copy of an
+    // earlier packet taken from the open WiFi is refused.
+    bool touch(const String& packet) {
+        size_t length;
+        std::unique_ptr<uint8_t[]> plain;
+        if (!protected_mode() || !open(packet, Action::Touch, sizeof(form_token) + 20, nullptr, plain, length)) return false;
+        const char* text = (const char*)plain.get() + 1;
+        const size_t token = strlen(form_token);
+        if (length < token + 2 || sodium_memcmp(text, form_token, token) != 0 || text[token] != ':') return false;
+        uint64_t stamp = 0;
+        for (const char* digit = text + token + 1; *digit; ++digit) {
+            if (*digit < '0' || *digit > '9' || stamp > (UINT64_MAX - 9) / 10) return false;
+            stamp = stamp * 10 + (*digit - '0');
+        }
+        if (stamp <= last_touch) return false;
+        last_touch = stamp;
+        return true;
     }
 
     bool save_choice(Server& server) const {

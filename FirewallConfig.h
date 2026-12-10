@@ -82,7 +82,7 @@ const char* reset_reason_label(uint8_t reason);
 
 // ─── Config Portal State ─────────────────────────────────────────────────────
 static bool config_portal_active = false;
-static uint32_t config_portal_used_ms = 0;   // last request, or a station on the AP
+static uint32_t config_portal_used_ms = 0;   // last request, or a station on the AP (open portal); last sign-in, save or touch (admin login)
 static portal_admin::Server* config_server = nullptr;
 static portal_admin::Session config_admin;
 static DNSServer* config_dns    = nullptr;
@@ -219,6 +219,17 @@ static void config_send_html(const uint8_t* peer) {
         ".row{display:flex;gap:10px;}.row>div{flex:1;}"
         ".note{font-size:0.8em;color:#666;margin:2px 0 8px;}"
         "#fixed-fields .note,#random-note,#off-note{color:#a7afc2;}"
+        "#idle-pin{height:0;display:flex;flex-direction:column;align-items:flex-end;position:relative;z-index:2;}"
+        "#idle-pin.near{position:sticky;top:8px;}"
+        "#idle-time{font-family:monospace;font-size:0.85em;padding:4px 8px;border-radius:4px;"
+        "background:#16213e;border:1px solid #0f3460;color:#a7afc2;white-space:nowrap;}"
+        "#idle-pin.near #idle-time{background:#241d12;border-color:#6b4f1d;color:#f4c87a;}"
+        "#idle-pin.last #idle-time{background:#2e1420;border-color:#e94560;color:#ffabb9;}"
+        "#idle-ask{background:#241d12;border:1px solid #6b4f1d;border-radius:6px;padding:12px 14px;"
+        "margin-top:8px;width:100%;max-width:480px;box-sizing:border-box;}"
+        "#idle-ask b{display:block;color:#f4c87a;margin-bottom:4px;}"
+        "#idle-ask p{font-size:0.8em;color:#b8a98b;margin:0 0 10px;}"
+        "#idle-ask button{width:auto;margin:0;padding:9px 12px;font-size:0.9em;}"
         "button{width:100%;padding:12px;margin:20px 0;background:#e94560;color:#fff;"
         "border:none;border-radius:4px;font-size:1.1em;cursor:pointer;}"
         "button:hover{background:#c73e54;}"
@@ -307,6 +318,9 @@ static void config_send_html(const uint8_t* peer) {
     if (peer) {
         html += F("<form method='POST' action='/save' onsubmit='event.preventDefault()' data-token='");
         html += config_admin.form_token;
+        // A node with no configuration keeps its portal open (PortalPolicy.h).
+        html += F("' data-idle='");
+        html += String(firewall_needs_config() ? 0UL : (unsigned long)(portal::IDLE_MS / 1000UL));
         html += F("'>");
     } else {
         html += F("<form method='POST' action='/save'>");
@@ -1394,6 +1408,15 @@ void config_portal_start() {
         uint8_t peer[crypto_box_PUBLICKEYBYTES];
         if (!config_admin.protected_mode()) { config_server->send(409, "text/plain", "Reopen setup."); return; }
         if (config_admin.login(*config_server, peer)) config_send_html(peer);
+    });
+    config_server->on("/touch", HTTP_POST, [] {
+        config_server->sendHeader("Cache-Control", "no-store");
+        if (!config_admin.touch(config_server->arg("packet"))) {
+            config_server->send(403, "text/plain", "Sign in again.");
+            return;
+        }
+        config_portal_used_ms = millis();
+        config_server->send(204, "text/plain", "");
     });
     config_server->on("/admin-box.js", HTTP_GET, [] {
         config_server->send_P(200, "application/javascript", portal_nacl_js);

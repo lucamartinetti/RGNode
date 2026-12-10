@@ -11,7 +11,7 @@
 using namespace portal_admin;
 static Session session;
 static portal_admin::Server server(8080);
-static unsigned failures, saves;
+static unsigned failures, saves, touches;
 static uint8_t client_public[32], client_secret[32], node_public[32];
 
 static void check(bool passed, const char* message) {
@@ -83,6 +83,10 @@ static int save(const String& token, const char* mode, const String& packed = ""
     String fields = "portal_token=" + token + "&portal_login=" + mode + "&portal_box=" + packed + "&portal_complete=1";
     if (length.length()) fields += "&portal_length=" + length;
     return request("POST","/save","packet="+box(Action::Save,fields)).status;
+}
+
+static int touch(const String& token, const char* stamp, Action action = Action::Touch) {
+    return request("POST","/touch","packet="+box(action,token+":"+stamp)).status;
 }
 
 static void emit_screen(GFXcanvas1& screen, const char* name, Mode mode, const char* code) {
@@ -179,6 +183,11 @@ static void browser(void*) {
     delay(1100);
     String token = read_token(login(session.local_code));
     check(token.length() == 24, "authenticated browser decrypts the settings");
+    check(touch("incorrect","1") == 403 && touch(token,"") == 403 && touch(token,"5x") == 403 &&
+          touch(token,"5",Action::Save) == 403 && touches == 0, "activity report needs the form token and a number");
+    check(touch(token,"1700000000000") == 204 && touch(token,"1700000000000") == 403 &&
+          touch(token,"1699999999999") == 403 && touch(token,"1700000000001") == 204 && touches == 2,
+          "signed-in activity is accepted once and a repeated report is refused");
     denied = login("Wrong password");
     check(denied.status == 401 && denied.headers.indexOf("Retry-After: 1\r") >= 0,
           "successful sign-in resets the progression");
@@ -251,6 +260,11 @@ void setup() {
             ++saves;
             server.send(200,"text/plain","saved");
         }
+    });
+    server.on("/touch",HTTP_POST,[] {
+        if (!session.touch(server.arg("packet"))) { server.send(403,"text/plain","Sign in again."); return; }
+        ++touches;
+        server.send(204,"text/plain","");
     });
     server.begin();
     xTaskCreate(browser,"browser",12288,nullptr,1,nullptr);

@@ -91,5 +91,67 @@ inline void append_admin_form(String& html, const portal_admin::Session& session
     } finally { button.disabled = false; }
   });
 })();
+// Signed in on a portal that closes when unused: show the time left, and tell
+// the node about scrolling, taps and typing so that it keeps the portal open.
+(() => {
+  const form = document.querySelector('form[data-token]');
+  const idle = form ? Number(form.dataset.idle) * 1000 : 0;
+  if (!idle) return;
+  // The page's deadline is a little earlier than the node's.
+  const MARGIN = 5000, NEAR = 120000, LAST = 30000, GAP = 10000;
+  const pin = document.createElement('div');
+  pin.id = 'idle-pin';
+  pin.innerHTML = "<span id='idle-time'></span><div id='idle-ask' role='alert' hidden><b></b>" +
+    "<p>Unsaved changes will be lost and the node will start normally.</p>" +
+    "<button type='button'>Keep editing</button></div>";
+  document.body.prepend(pin);
+  const time = pin.firstChild, ask = pin.lastChild, title = ask.firstChild;
+  let deadline = Date.now() + idle - MARGIN, sent = 0, stamp = 0, busy = false, later = 0, tick = 0;
+  const clock = ms => {
+    const s = Math.ceil(ms / 1000);
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  };
+  function stop() { clearInterval(tick); clearTimeout(later); tick = 0; }
+  function draw() {
+    if (!pin.isConnected) { stop(); return; }  // The saved page replaced this one.
+    const left = deadline - Date.now();
+    if (left <= 0) {
+      stop();
+      document.body.innerHTML = "<div class='ok' style='max-width:400px;margin:40px auto'>" +
+        "<h1 style='color:#f4c87a'>\u23f1 Setup closed</h1><p>No activity for " + Math.round(idle / 60000) +
+        " minutes. The node is starting normally.</p>" +
+        "<p class='note'>Hold the button for 5+ seconds to re-enter setup.</p></div>";
+      return;
+    }
+    time.textContent = '\u23f1 Setup closes in ' + clock(left);
+    title.textContent = '\u26a0 Setup closes in ' + clock(left);
+    pin.classList.toggle('near', left <= NEAR);
+    pin.classList.toggle('last', left <= LAST);
+    ask.hidden = left > NEAR;
+  }
+  async function touch() {
+    later = 0;
+    if (!tick || busy) return;
+    busy = true;
+    const at = sent = Date.now();
+    stamp = Math.max(at, stamp + 1);
+    try {
+      const key = portal.key(document.getElementById('portal-box').dataset.key);
+      await portal.post('/touch', {packet: portal.seal(4, form.dataset.token + ':' + stamp, key)});
+      deadline = at + idle - MARGIN;
+      draw();
+    } catch {} finally { busy = false; }
+  }
+  // At most one request every GAP; activity inside it is reported at its end.
+  function active() {
+    if (!tick || later) return;
+    const wait = sent + GAP - Date.now();
+    if (wait <= 0 && !busy) touch(); else later = setTimeout(touch, Math.max(wait, 1000));
+  }
+  for (const type of ['scroll', 'pointerdown', 'keydown', 'input'])
+    addEventListener(type, active, {capture: true, passive: true});
+  tick = setInterval(draw, 1000);
+  draw();
+})();
 </script>)JS");
 }
