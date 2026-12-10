@@ -200,7 +200,23 @@ The config portal activates automatically on:
 - **First boot** — when no saved configuration exists
 - **Button hold >5 seconds** — hold the PRG button for 5+ seconds, the device reboots into config mode
 
-When active, the device creates a WiFi access point named **`RGNode-Setup`** (open network). A captive portal should appear automatically when you connect; if not, browse to `http://192.168.4.1`.
+When active, the device creates an open WiFi access point named **`RGNode-Setup`**. Join it and open `http://10.0.0.1/` in your browser if the captive portal does not appear.
+
+Under **Setup access → Admin login**, choose a mode and select **Save & Reboot**. The choice applies the next time setup opens.
+
+| Mode | How to sign in |
+|------|----------------|
+| **Off** (default) | Anyone connected to the setup WiFi can open and save settings. |
+| **Fixed password** | Choose and confirm a dedicated password (6–64 printable ASCII characters). Sign in with that password on subsequent visits. Leave both fields empty to keep it. |
+| **Random password each setup** | Choose **Random password length** (default 6). Enter the new code shown on the display each time setup starts. |
+
+Scan the OLED QR to join the open `RGNode-Setup` WiFi network, or select the network manually. For random login, type the admin code beneath the QR in the captive portal or at `http://10.0.0.1/`. The QR contains only the network information. In fixed mode, enter your own password in the portal. The Heltec V4 OLED fits 10 characters on one line in portrait and 21 in landscape. The length selector follows the current display orientation. A longer password saved before rotating the display appears on multiple lines. Nodes without a display support up to 21 characters.
+
+After consecutive failed sign-ins, the node waits 1, 2, 4, 8, 16, 32, then 60 seconds between attempts. Further failures keep the wait at 60 seconds. All browsers share this limit. Attempts during the countdown leave its deadline unchanged. A successful sign-in or a new setup session resets the wait.
+
+Without a display, type `?` in the wired serial console (115200 baud) during setup to read a code valid until setup closes. This also allows physical recovery of a forgotten fixed password. The fixed password is never printed. If the captive portal window cannot run JavaScript, open the portal address in a full browser.
+
+The node serves its own HTML sign-in page and bundled JavaScript. The browser encrypts the password to a temporary node key. After sign-in, the node encrypts the settings page for that browser, and the browser encrypts the form and its save token when saving. The node retains a salted PBKDF2-SHA256 verifier for a fixed password. The open WiFi and HTTP page do not authenticate the node to the browser. Use a dedicated password and configure the node in a trusted location.
 
 ### Config Page Options
 
