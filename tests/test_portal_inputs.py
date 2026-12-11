@@ -49,3 +49,32 @@ def test_telemetry_fields_are_saved_under_the_names_they_are_shown_with():
     choices = re.search(r"static const uint8_t choices\[\] = \{([^}]*)\};", source)
     assert choices, "the announce interval choices are not where they were"
     assert all(1 <= int(hours) <= 24 for hours in choices.group(1).split(","))
+
+
+def _save_handler_source(source: str) -> str:
+    match = re.search(r"static void config_handle_save\(\) \{\n(.*?)\n\}\n", source, re.DOTALL)
+    assert match, f"config_handle_save not found in {PORTAL_SOURCE.name}"
+    return match.group(1)
+
+
+def check_frequency_is_refused_before_anything_is_saved(source: str):
+    # A save with a frequency the node refuses must leave every setting as it
+    # was. The handler runs top to bottom, so the refusal has to come before
+    # the first thing that stores: the EEPROM, the firewall settings, the
+    # battery guard, and the admin login's own setting where the portal has one.
+    handler = _save_handler_source(source)
+    parse = handler.find("frequency::parse(")
+    assert parse >= 0, "the save handler does not check the frequency"
+    refused = handler.find("return;", parse)
+    assert refused >= 0, "the save handler does not stop at a frequency it refuses"
+    stores = ("EEPROM.write(", "EEPROM.commit(", "eeprom_update(", "firewall_save_config(",
+              "power_guard_settings_store(", "save_choice(")
+    first = min((at, name) for name in stores if (at := handler.find(name)) >= 0)
+    assert refused < first[0], f"{first[1]}...) runs before the frequency is checked: a refused save would still store"
+    # Where the portal asks for a sign-in, only a signed-in save gets as far as being checked.
+    allowed = handler.find("allow_save(")
+    assert allowed < parse, "the frequency is checked before the save is known to be allowed"
+
+
+def test_frequency_is_refused_before_anything_is_saved():
+    check_frequency_is_refused_before_anything_is_saved(PORTAL_SOURCE.read_text())
