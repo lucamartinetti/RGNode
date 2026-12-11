@@ -179,6 +179,9 @@ relevant interfaces. Application specific data can be added to the announce.
 //Packet Destination::announce(const Bytes& app_data /*= {}*/, bool path_response /*= false*/, const Interface& attached_interface /*= {Type::NONE}*/, const Bytes& tag /*= {}*/, bool send /*= true*/) {
 Packet Destination::announce(const Bytes& app_data, bool path_response, const Interface& attached_interface, const Bytes& tag /*= {}*/, bool send /*= true*/) {
 	assert(_object);
+	if (_object->_muted) {
+		return {Type::NONE};
+	}
 	TRACE("Destination::announce: announcing destination...");
 
 	if (_object->_type != SINGLE) {

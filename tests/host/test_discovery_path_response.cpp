@@ -18,6 +18,16 @@ static size_t check_announces(const host::Port& port, const Bytes& hash,
     return matches;
 }
 
+// Announces of `hash` sent on the port, of any kind.
+static size_t any_announce(const host::Port& port, const Bytes& hash) {
+    size_t matches = 0;
+    for (const Bytes& raw : port.sent) {
+        RNS::Packet packet(RNS::Destination(RNS::Type::NONE), raw);
+        if (packet.unpack() && packet.packet_type() == RNS::Type::Packet::ANNOUNCE && packet.destination_hash() == hash) ++matches;
+    }
+    return matches;
+}
+
 int main() {
     host::Node node;
     auto& local = node.add("local");
@@ -25,8 +35,15 @@ int main() {
     node.start();
     RNS::Transport::stamp_announces(false);
 
+    // An advertisement this node made before (say, before a restart), as a
+    // neighbour still holds it.
+    RNS::Identity own = RNS::Transport::identity();
+    const Bytes earlier = host::announce_raw(own, "rnstransport", "discovery.interface", nullptr,
+                                             host::hex("008204a34f6c6409ce33d3e608"));
+
     DiscoveryDestination discovery;
     const Bytes hash = discovery.hash();
+    discovery.start();
     const auto request = [&](host::Port& port, const Bytes& expected) {
         port.sent.clear();
         port.receive(host::plain_raw("rnstransport", "path.request", hash + RNS::Cryptography::random(16)));
@@ -47,8 +64,43 @@ int main() {
     }
     discovery.withdraw();
     CHECK(request(local, {}) == 0, "no stale metadata after settings change");
+
+    // The earlier advertisement, repeated by a LoRa neighbour while the node
+    // says nothing: the address is the node's own, so it is not taken in as a
+    // path, and no request is answered with it.
+    node.advance(2);
+    local.receive(earlier);
+    node.run_for(3);
+    CHECK(!RNS::Transport::has_path(hash), "the node's own earlier advertisement is not taken in as a path");
+    backbone.sent.clear();
+    backbone.receive(host::plain_raw("rnstransport", "path.request", hash + RNS::Cryptography::random(16)));
+    node.run_for(3);
+    CHECK(any_announce(backbone, hash) == 0, "nor served to a path request");
+
     node.advance(2);
     discovery.publish(first);
     CHECK(request(local, first) == 1, "republishing restores the same discovery address");
+
+    // An advertisement in the second of a path response is put off 2.5 s. One
+    // withdrawn meanwhile is not sent after all.
+    local.sent.clear();
+    backbone.sent.clear();
+    discovery.publish(second);
+    CHECK(any_announce(backbone, hash) == 0, "an advertisement in the second of a response is put off");
+    discovery.withdraw();
+    node.run_for(4);
+    CHECK(any_announce(backbone, hash) == 0 && any_announce(local, hash) == 0,
+          "a withdrawn advertisement that was put off is not sent");
+    CHECK(request(local, {}) == 0, "and no request is answered");
+
+    // Put off and not withdrawn, it goes out with the current bytes.
+    node.advance(5);
+    discovery.publish(first);
+    CHECK(request(local, first) == 1, "answers again once published");
+    backbone.sent.clear();
+    discovery.publish(second);
+    node.run_for(4);
+    CHECK(check_announces(backbone, hash, RNS::Type::Packet::CONTEXT_NONE, second) == 1,
+          "an advertisement put off is sent with the current bytes");
     return host::report("test_discovery_path_response");
 }

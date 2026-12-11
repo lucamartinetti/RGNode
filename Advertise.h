@@ -355,12 +355,15 @@ static void advertise_send(const RNS::Bytes& packed, const RNS::Bytes& stamp) {
 
 // ─── Public API ─────────────────────────────────────────────────────────────
 
-// Schedule the first advertisement. Call once after RNS has been started
-// and Transport::identity() is available. Safe to call multiple times — only
+// Register the discovery address, silent until the first advertisement, and
+// schedule that advertisement. Call once after RNS has been started and
+// Transport::identity() is available. Safe to call multiple times — only
 // the first call has any effect.
 inline void advertise_init() {
     if (advertise_initialised) return;
     if (!RNS::Transport::identity()) return;
+
+    advertise_destination.start();
 
     advertise_initialised    = true;
     advertise_first_announce = true;
@@ -380,7 +383,8 @@ inline void advertise_init() {
 }
 
 // A settings update changes the live values before its scheduled restart.
-// Stop answering with the previous name, radio settings or IFAC credentials.
+// Stop answering with the previous name, radio settings or IFAC credentials:
+// the address stays the node's own, silent until the next advertisement.
 inline void advertise_settings_changed() {
     advertise_destination.withdraw();
     adv_stamp.phase = ADV_PHASE_IDLE;

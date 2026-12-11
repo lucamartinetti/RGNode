@@ -3,29 +3,38 @@
 #include <Destination.h>
 #include <Transport.h>
 
-// Register the discovery address once a stamped advertisement is available.
-// A path response uses the destination's default application data.
+// The discovery address is registered from the start, muted: the node knows
+// it as its own (an earlier announce of it, repeated by a neighbour, is not
+// taken in as a path) and says nothing for it. A stamped advertisement
+// unmutes it; a path response then uses the destination's default
+// application data. Withdrawing mutes it again, with nothing left to send.
 class DiscoveryDestination {
 public:
     RNS::Bytes hash() const {
         return RNS::Destination::hash(RNS::Transport::identity(), "rnstransport", "discovery.interface");
     }
 
+    void start() {
+        if (_destination) return;
+        _destination = RNS::Destination(RNS::Transport::identity(), RNS::Type::Destination::IN,
+            RNS::Type::Destination::SINGLE, "rnstransport", "discovery.interface");
+        // It only announces; a link to it would never be closed (see
+        // rnstransport.local in RNode_Firmware.ino).
+        _destination.accepts_links(false);
+        _destination.muted(true);
+    }
+
     void publish(const RNS::Bytes& payload) {
-        if (!_destination) {
-            _destination = RNS::Destination(RNS::Transport::identity(), RNS::Type::Destination::IN,
-                RNS::Type::Destination::SINGLE, "rnstransport", "discovery.interface");
-            _destination.accepts_links(false);
-        }
+        start();
         _destination.set_default_app_data(payload);
+        _destination.muted(false);
         _destination.announce();
     }
 
     void withdraw() {
-        if (_destination) {
-            RNS::Transport::deregister_destination(_destination);
-            _destination = RNS::Destination(RNS::Type::NONE);
-        }
+        if (!_destination) return;
+        _destination.muted(true);
+        _destination.set_default_app_data(RNS::Bytes());
     }
 
 private:
