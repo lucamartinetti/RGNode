@@ -34,6 +34,7 @@
 #include <string.h>
 
 #include "DiscoveryPack.h"
+#include "DiscoveryDestination.h"
 #include <stdint.h>
 
 #include "FirewallMode.h"
@@ -85,7 +86,7 @@ extern char     rtc_node_hash_hex[33];
 #define ADV_JITTER_RADIUS_METERS 800.0
 
 // ─── Module state ────────────────────────────────────────────────────────────
-static RNS::Destination advertise_destination = {RNS::Type::NONE};
+static DiscoveryDestination advertise_destination;
 static bool     advertise_initialised      = false;
 static bool     advertise_first_announce   = true;
 static uint32_t advertise_next_run_ms      = 0;
@@ -303,7 +304,7 @@ static RNS::Bytes advertise_build_info() {
     {
         double adv_lat = firewall_state.advert_lat;
         double adv_lon = firewall_state.advert_lon;
-        if (firewall_state.advert_jitter && advertise_destination) {
+        if (firewall_state.advert_jitter) {
             advertise_apply_jitter(adv_lat, adv_lon, advertise_destination.hash());
         }
         adv_mp_key(packed, ADV_FIELD_LATITUDE);
@@ -346,7 +347,7 @@ static void advertise_send(const RNS::Bytes& packed, const RNS::Bytes& stamp) {
 
     RNS::verbose("[Advertise] Sending interface discovery announce, payload size: " +
                  std::to_string((int)app_data.size()) + " bytes");
-    advertise_destination.announce(app_data);
+    advertise_destination.publish(app_data);
 
     advertise_first_announce = false;
     advertise_next_run_ms    = millis() + advertise_announce_interval_ms;
@@ -354,26 +355,12 @@ static void advertise_send(const RNS::Bytes& packed, const RNS::Bytes& stamp) {
 
 // ─── Public API ─────────────────────────────────────────────────────────────
 
-// Initialise the advertise destination. Call once after RNS has been started
+// Schedule the first advertisement. Call once after RNS has been started
 // and Transport::identity() is available. Safe to call multiple times — only
 // the first call has any effect.
 inline void advertise_init() {
     if (advertise_initialised) return;
     if (!RNS::Transport::identity()) return;
-
-    // Reticulum's discovery destination uses the network identity when one is
-    // configured, otherwise the transport identity. We have no concept of a
-    // separate network identity in the firmware, so use the transport identity.
-    advertise_destination = RNS::Destination(
-        RNS::Transport::identity(),
-        RNS::Type::Destination::IN,
-        RNS::Type::Destination::SINGLE,
-        "rnstransport",
-        "discovery.interface"
-    );
-    // It only announces; a link to it would never be closed (see
-    // rnstransport.local in RNode_Firmware.ino).
-    advertise_destination.accepts_links(false);
 
     advertise_initialised    = true;
     advertise_first_announce = true;
@@ -390,6 +377,14 @@ inline void advertise_init() {
     } else {
         RNS::verbose("[Advertise] Device advertisement disabled (configure in portal to enable)");
     }
+}
+
+// A settings update changes the live values before its scheduled restart.
+// Stop answering with the previous name, radio settings or IFAC credentials.
+inline void advertise_settings_changed() {
+    advertise_destination.withdraw();
+    adv_stamp.phase = ADV_PHASE_IDLE;
+    advertise_next_run_ms = millis() + ADV_INITIAL_DELAY_MS;
 }
 
 // Periodic loop hook — call from the main loop(). Each call does one small

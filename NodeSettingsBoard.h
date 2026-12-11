@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "FirewallMode.h"
+#include "Advertise.h"
 #include "NodeSettings.h"
 #include "TransitCap.h"
 
@@ -186,6 +187,7 @@ public:
             if (firewall_state.backbones[slot].host[0] == '\0') { firewall_state.backbones[slot].enabled = false; }
         }
         if (firewall_state.ifac_netname[0] == '\0' && firewall_state.ifac_passphrase[0] == '\0') { firewall_state.ifac_enabled = false; }
+        advertise_settings_changed();
         firewall_save_config();
         if (_lora) {
             EEPROM.write(eeprom_addr(ADDR_CONF_SF), (uint8_t)lora_sf);
