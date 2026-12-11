@@ -93,64 +93,90 @@ inline void append_admin_form(String& html, const portal_admin::Session& session
 })();
 // Signed in on a portal that closes when unused: show the time left, and tell
 // the node about scrolling, taps and typing so that it keeps the portal open.
-(() => {
+(function setupIdleTimer() {
   const form = document.querySelector('form[data-token]');
   const idle = form ? Number(form.dataset.idle) * 1000 : 0;
   if (!idle) return;
-  // The page's deadline is a little earlier than the node's.
-  const MARGIN = 5000, NEAR = 120000, LAST = 30000, GAP = 10000;
+  const NEAR = 120000, LAST = 30000, GAP = 10000;
   const pin = document.createElement('div');
   pin.id = 'idle-pin';
   pin.innerHTML = "<span id='idle-time'></span><div id='idle-ask' role='alert' hidden><b></b>" +
-    "<p>Unsaved changes will be lost and the node will start normally.</p>" +
-    "<button type='button'>Keep editing</button></div>";
+    "<p></p><button type='button'>Keep editing</button></div>";
   document.body.prepend(pin);
   const time = pin.firstChild, ask = pin.lastChild, title = ask.firstChild;
-  let deadline = Date.now() + idle - MARGIN, sent = 0, stamp = 0, busy = false, later = 0, tick = 0;
-  const clock = ms => {
-    const s = Math.ceil(ms / 1000);
-    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
-  };
-  function stop() { clearInterval(tick); clearTimeout(later); tick = 0; }
+  const note = ask.querySelector('p'), button = ask.querySelector('button');
+  const page = form.dataset.token + ':' + form.dataset.slot;
+  let ticket = form.dataset.ticket, deadline = performance.now() + idle;
+  let nextTouch = 0, nextCheck = 0, pendingTouch = false, busy = false, ended = false, warning = '';
   function draw() {
-    if (!pin.isConnected) { stop(); return; }  // The saved page replaced this one.
-    const left = deadline - Date.now();
-    if (left <= 0) {
-      stop();
-      document.body.innerHTML = "<div class='ok' style='max-width:400px;margin:40px auto'>" +
-        "<h1 style='color:#f4c87a'>\u23f1 Setup closed</h1><p>No activity for " + Math.round(idle / 60000) +
-        " minutes. The node is starting normally.</p>" +
-        "<p class='note'>Hold the button for 5+ seconds to re-enter setup.</p></div>";
-      return;
-    }
-    time.textContent = '\u23f1 Setup closes in ' + clock(left);
-    title.textContent = '\u26a0 Setup closes in ' + clock(left);
-    pin.classList.toggle('near', left <= NEAR);
-    pin.classList.toggle('last', left <= LAST);
-    ask.hidden = left > NEAR;
+    if (!pin.isConnected) { clearInterval(tick); return; }
+    const now = performance.now(), left = deadline - now;
+    const seconds = Math.ceil(Math.max(left, 0) / 1000);
+    const clock = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    const message = warning || (left > 0 ? 'Setup closes in ' + clock : 'Checking setup status…');
+    time.textContent = title.textContent = message;
+    pin.classList.toggle('near', !!warning || left <= NEAR);
+    pin.classList.toggle('last', !!warning || left <= LAST);
+    ask.hidden = !warning && left > NEAR;
+    note.textContent = warning || left <= 0 ? 'Your edits are still on this page.' : 'Save your changes before setup closes.';
+    button.hidden = ended;
+    if (busy || ended) return;
+    if (pendingTouch && now >= nextTouch) update(true);
+    else if (left <= 0 && now >= nextCheck) update(false);
   }
-  async function touch() {
-    later = 0;
-    if (!tick || busy) return;
+  async function request(renew, signal) {
+    const key = portal.key(document.getElementById('portal-box').dataset.key);
+    const packet = portal.seal(renew ? 4 : 5, renew ? page + ':' + ticket : page, key);
+    const start = performance.now();
+    const response = await portal.post(renew ? '/touch' : '/status', {packet}, signal);
+    const state = await response.json();
+    if (!Number.isFinite(state.remaining) || state.remaining < 0 || !/^[A-Z2-9]{16}$/.test(state.ticket))
+      throw new Error('Invalid setup status');
+    ticket = state.ticket;
+    deadline = start + state.remaining;
+  }
+  async function update(renew) {
+    if (busy || ended || !pin.isConnected) return;
     busy = true;
-    const at = sent = Date.now();
-    stamp = Math.max(at, stamp + 1);
+    if (renew) { pendingTouch = false; nextTouch = performance.now() + GAP; }
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), GAP);
     try {
-      const key = portal.key(document.getElementById('portal-box').dataset.key);
-      await portal.post('/touch', {packet: portal.seal(4, form.dataset.token + ':' + stamp, key)});
-      deadline = at + idle - MARGIN;
+      try { await request(renew, controller.signal); }
+      catch (e) {
+        if (!renew || e.status !== 409) throw e;
+        // A lost response or another tab using this slot advanced the ticket.
+        await request(false, controller.signal);
+        await request(true, controller.signal);
+      }
+      warning = '';
+    } catch (e) {
+      ended = e.status === 403 || e.status === 410;
+      if (e.status === 410) warning = 'Setup has closed.';
+      else if (e.status === 403) warning = 'Sign in again to continue.';
+      else warning = 'Could not confirm setup status.';
+    } finally {
+      clearTimeout(timeout);
+      busy = false;
+      nextCheck = performance.now() + GAP;
       draw();
-    } catch {} finally { busy = false; }
+    }
   }
-  // At most one request every GAP; activity inside it is reported at its end.
   function active() {
-    if (!tick || later) return;
-    const wait = sent + GAP - Date.now();
-    if (wait <= 0 && !busy) touch(); else later = setTimeout(touch, Math.max(wait, 1000));
+    if (ended || !pin.isConnected) return;
+    pendingTouch = true;
+    draw();
   }
-  for (const type of ['scroll', 'pointerdown', 'keydown', 'input'])
-    addEventListener(type, active, {capture: true, passive: true});
-  tick = setInterval(draw, 1000);
+  button.addEventListener('click', active);
+  for (const type of ['scroll', 'pointerdown', 'keydown', 'input']) {
+    addEventListener(type, event => {
+      if (event.target !== button) active();
+    }, {capture:true, passive:true});
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') update(false);
+  });
+  const tick = setInterval(draw, 1000);
   draw();
 })();
 </script>)JS");

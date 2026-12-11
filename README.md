@@ -214,7 +214,7 @@ Scan the OLED QR to join the open `RGNode-Setup` WiFi network, or select the net
 
 After consecutive failed sign-ins, the node waits 1, 2, 4, 8, 16, 32, then 60 seconds between attempts. Further failures keep the wait at 60 seconds. All browsers share this limit. Attempts during the countdown leave its deadline unchanged. A successful sign-in or a new setup session resets the wait.
 
-With admin login on, a portal opened by the button or after a boot loop closes after 10 minutes without activity, and the node starts normally. After sign-in the settings page shows the time left at the top right. Scrolling, tapping or typing on the page restarts the 10 minutes. In the last 2 minutes the timer stays visible while scrolling and the page offers **Keep editing**. A node with no configuration keeps its portal open and shows no timer.
+With admin login on, a portal opened by the button or after a boot loop closes after 10 minutes without activity, and the node starts normally. After sign-in the settings page shows the time left at the top right. Scrolling, tapping or typing on the page restarts the 10 minutes. In the last 2 minutes the timer stays visible while scrolling and the page offers **Keep editing**. At the end of the countdown the page checks the node. If setup has closed or the connection is lost, the form keeps your unsaved edits on screen. A node with no configuration keeps its portal open and shows no timer.
 
 Without a display, type `?` in the wired serial console (115200 baud) during setup to read a code valid until setup closes. This also allows physical recovery of a forgotten fixed password. The fixed password is never printed. If the captive portal window cannot run JavaScript, open the portal address in a full browser.
 

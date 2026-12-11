@@ -53,6 +53,7 @@ jobs:
         run: |
           python tests/collector_checks.py
           python -m pytest -q tests/test_portal_inputs.py
+          python tests/portal_timer.py
       - name: Firmware update tools (bundles, the release key's file, the updater's parts)
         run: python tests/update_checks.py
       - name: LXMF reads the node's firmware update messages

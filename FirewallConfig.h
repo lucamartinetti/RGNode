@@ -318,6 +318,11 @@ static void config_send_html(const uint8_t* peer) {
     if (peer) {
         html += F("<form method='POST' action='/save' onsubmit='event.preventDefault()' data-token='");
         html += config_admin.form_token;
+        const uint8_t slot = config_admin.open_touch_slot();
+        html += F("' data-slot='");
+        html += String(slot);
+        html += F("' data-ticket='");
+        html += config_admin.touch_tickets[slot];
         // A node with no configuration keeps its portal open (PortalPolicy.h).
         html += F("' data-idle='");
         html += String(firewall_needs_config() ? 0UL : (unsigned long)(portal::IDLE_MS / 1000UL));
@@ -1410,13 +1415,12 @@ void config_portal_start() {
         if (config_admin.login(*config_server, peer)) config_send_html(peer);
     });
     config_server->on("/touch", HTTP_POST, [] {
-        config_server->sendHeader("Cache-Control", "no-store");
-        if (!config_admin.touch(config_server->arg("packet"))) {
-            config_server->send(403, "text/plain", "Sign in again.");
-            return;
-        }
-        config_portal_used_ms = millis();
-        config_server->send(204, "text/plain", "");
+        config_admin.serve_activity(*config_server, portal_admin::Action::Touch, config_portal_used_ms,
+                                    firewall_needs_config() ? 0 : portal::IDLE_MS);
+    });
+    config_server->on("/status", HTTP_POST, [] {
+        config_admin.serve_activity(*config_server, portal_admin::Action::Status, config_portal_used_ms,
+                                    firewall_needs_config() ? 0 : portal::IDLE_MS);
     });
     config_server->on("/admin-box.js", HTTP_GET, [] {
         config_server->send_P(200, "application/javascript", portal_nacl_js);

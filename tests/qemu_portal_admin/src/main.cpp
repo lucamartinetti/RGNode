@@ -11,7 +11,10 @@
 using namespace portal_admin;
 static Session session;
 static portal_admin::Server server(8080);
-static unsigned failures, saves, touches;
+static unsigned failures, saves;
+static uint32_t last_use;
+static uint8_t login_slot;
+static constexpr uint32_t idle_ms = 600000;
 static uint8_t client_public[32], client_secret[32], node_public[32];
 
 static void check(bool passed, const char* message) {
@@ -85,8 +88,17 @@ static int save(const String& token, const char* mode, const String& packed = ""
     return request("POST","/save","packet="+box(Action::Save,fields)).status;
 }
 
-static int touch(const String& token, const char* stamp, Action action = Action::Touch) {
-    return request("POST","/touch","packet="+box(action,token+":"+stamp)).status;
+static Reply activity(const String& page, const String& ticket = "") {
+    if (ticket.isEmpty()) return request("POST","/status","packet="+box(Action::Status,page));
+    return request("POST","/touch","packet="+box(Action::Touch,page+":"+ticket));
+}
+
+static String ticket_from(const Reply& reply) {
+    if (reply.status != 200) return "";
+    const String json((const char*)reply.body.data(), reply.body.size());
+    const String marker = "\"ticket\":\"";
+    const int pos = json.indexOf(marker);
+    return pos < 0 ? String("") : json.substring(pos + marker.length(), json.lastIndexOf('"'));
 }
 
 static void emit_screen(GFXcanvas1& screen, const char* name, Mode mode, const char* code) {
@@ -183,11 +195,29 @@ static void browser(void*) {
     delay(1100);
     String token = read_token(login(session.local_code));
     check(token.length() == 24, "authenticated browser decrypts the settings");
-    check(touch("incorrect","1") == 403 && touch(token,"") == 403 && touch(token,"5x") == 403 &&
-          touch(token,"5",Action::Save) == 403 && touches == 0, "activity report needs the form token and a number");
-    check(touch(token,"1700000000000") == 204 && touch(token,"1700000000000") == 403 &&
-          touch(token,"1699999999999") == 403 && touch(token,"1700000000001") == 204 && touches == 2,
-          "signed-in activity is accepted once and a repeated report is refused");
+    const String first = token + ":" + String(login_slot);
+    const String first_ticket = ticket_from(activity(first));
+    crypto_box_keypair(client_public,client_secret);
+    check(read_token(login(session.local_code)) == token, "second browser signs in");
+    const String second = token + ":" + String(login_slot);
+    const uint32_t before_status = last_use;
+    const String second_ticket = ticket_from(activity(second));
+    check(first != second && first_ticket.length() == 16 && second_ticket.length() == 16 &&
+          last_use == before_status, "each page has its own ticket and status leaves expiry unchanged");
+    check(activity("incorrect:0",first_ticket).status == 403 &&
+          request("POST","/touch","packet="+box(Action::Status,first)).status == 403,
+          "only an authenticated renewal can extend setup");
+    const String next_first = ticket_from(activity(first, first_ticket));
+    const String next_second = ticket_from(activity(second, second_ticket));
+    check(next_first.length() == 16 && next_second.length() == 16 && next_first != first_ticket &&
+          next_second != second_ticket, "two pages renew independently without client clocks");
+    const uint32_t before_duplicate = last_use;
+    check(activity(first,first_ticket).status == 409 && last_use == before_duplicate &&
+          ticket_from(activity(first)) == next_first && last_use == before_duplicate,
+          "used ticket stays spent and the current ticket can be read without renewal");
+    last_use = millis() - idle_ms;
+    check(activity(first).status == 410 && activity(second,next_second).status == 410,
+          "status confirms expiry and a late renewal cannot reopen setup");
     denied = login("Wrong password");
     check(denied.status == 401 && denied.headers.indexOf("Retry-After: 1\r") >= 0,
           "successful sign-in resets the progression");
@@ -252,8 +282,11 @@ void setup() {
     });
     server.on("/login",HTTP_POST,[] {
         uint8_t peer[32];
-        if (session.protected_mode() && session.login(server,peer))
+        if (session.protected_mode() && session.login(server,peer)) {
+            login_slot = session.open_touch_slot();
+            last_use = millis();
             session.send_form(server,session.form_token,peer);
+        }
     });
     server.on("/save",HTTP_POST,[] {
         if (session.allow_save(server) && session.save_choice(server)) {
@@ -262,9 +295,10 @@ void setup() {
         }
     });
     server.on("/touch",HTTP_POST,[] {
-        if (!session.touch(server.arg("packet"))) { server.send(403,"text/plain","Sign in again."); return; }
-        ++touches;
-        server.send(204,"text/plain","");
+        session.serve_activity(server,Action::Touch,last_use,idle_ms);
+    });
+    server.on("/status",HTTP_POST,[] {
+        session.serve_activity(server,Action::Status,last_use,idle_ms);
     });
     server.begin();
     xTaskCreate(browser,"browser",12288,nullptr,1,nullptr);

@@ -14,10 +14,11 @@ window.portal = {
     const cipher = nacl.box(message, nonce, key, sender.secretKey);
     return [...sender.publicKey, ...nonce, ...cipher].map(b => b.toString(16).padStart(2, '0')).join('');
   },
-  async post(path, fields) {
-    const r = await fetch(path, {method:'POST', body:new URLSearchParams(fields), cache:'no-store'});
+  async post(path, fields, signal) {
+    const r = await fetch(path, {method:'POST', body:new URLSearchParams(fields), cache:'no-store', signal});
     if (!r.ok) {
       const error = new Error(await r.text() || 'The node did not accept the request.');
+      error.status = r.status;
       error.retryAfter = Number(r.headers.get('Retry-After'));
       throw error;
     }

@@ -11,7 +11,7 @@
 namespace portal_admin {
 
 enum class Mode : uint8_t { Off, Random, Fixed };
-enum class Action : uint8_t { Enroll = 1, Login, Save, Touch };
+enum class Action : uint8_t { Enroll = 1, Login, Save, Touch, Status };
 constexpr size_t MIN_FIXED = 6, MAX_FIXED = 64;
 constexpr uint8_t DEFAULT_RANDOM = 6;
 constexpr uint8_t CODE_CELL_WIDTH = 6;  // Adafruit GFX classic 5x7 font plus spacing.
@@ -120,7 +120,17 @@ struct Session {
     uint8_t secret[crypto_box_SECRETKEYBYTES] = {};
     char public_hex[2 * crypto_box_PUBLICKEYBYTES + 1] = {};
     LoginBackoff backoff;
-    uint64_t last_touch = 0;
+    // Eight independent tickets. If two pages share a slot, either can read
+    // its current ticket without extending setup. Reading never revives a used ticket.
+    char touch_tickets[8][17] = {};
+    uint8_t next_slot = 0;
+
+    uint8_t open_touch_slot() {
+        const uint8_t slot = next_slot;
+        next_slot = (slot + 1) % (sizeof(touch_tickets) / sizeof(touch_tickets[0]));
+        if (!touch_tickets[slot][0]) random_text(touch_tickets[slot]);
+        return slot;
+    }
 
     bool protected_mode() const { return settings.mode != Mode::Off; }
     void start(const Settings& saved, uint8_t display_limit = MAX_RANDOM) {
@@ -218,24 +228,48 @@ struct Session {
         return false;
     }
 
-    // A signed-in browser reports that its user is still there. The packet
-    // holds the form token and a number that must grow, so a copy of an
-    // earlier packet taken from the open WiFi is refused.
-    bool touch(const String& packet) {
+    void serve_activity(Server& server, Action action, uint32_t& last_use, uint32_t idle_ms) {
+        server.sendHeader("Cache-Control", "no-store");
         size_t length;
         std::unique_ptr<uint8_t[]> plain;
-        if (!protected_mode() || !open(packet, Action::Touch, sizeof(form_token) + 20, nullptr, plain, length)) return false;
-        const char* text = (const char*)plain.get() + 1;
-        const size_t token = strlen(form_token);
-        if (length < token + 2 || sodium_memcmp(text, form_token, token) != 0 || text[token] != ':') return false;
-        uint64_t stamp = 0;
-        for (const char* digit = text + token + 1; *digit; ++digit) {
-            if (*digit < '0' || *digit > '9' || stamp > (UINT64_MAX - 9) / 10) return false;
-            stamp = stamp * 10 + (*digit - '0');
+        const size_t token_length = sizeof(form_token) - 1;
+        const size_t prefix = token_length + 2;  // form token, colon, slot digit
+        const size_t ticket_length = sizeof(touch_tickets[0]) - 1;
+        const bool renew = action == Action::Touch;
+        const size_t expected = renew ? prefix + 1 + ticket_length : prefix;
+        if (!protected_mode() || !open(server.arg("packet"), action, expected, nullptr, plain, length) ||
+            length != expected || sodium_memcmp(plain.get() + 1, form_token, token_length) != 0 ||
+            plain[1 + token_length] != ':') {
+            server.send(403, "text/plain", "Sign in again.");
+            return;
         }
-        if (stamp <= last_touch) return false;
-        last_touch = stamp;
-        return true;
+        const unsigned slot = plain[prefix] - '0';
+        if (slot >= sizeof(touch_tickets) / sizeof(touch_tickets[0]) || !touch_tickets[slot][0]) {
+            server.send(403, "text/plain", "Sign in again.");
+            return;
+        }
+        const uint32_t now = millis();
+        const uint32_t elapsed = now - last_use;
+        if (idle_ms && elapsed >= idle_ms) {
+            server.send(410, "text/plain", "Setup has closed.");
+            return;
+        }
+        if (renew) {
+            if (plain[prefix + 1] != ':' ||
+                sodium_memcmp(plain.get() + prefix + 2, touch_tickets[slot], ticket_length) != 0) {
+                server.send(409, "text/plain", "The activity ticket has changed.");
+                return;
+            }
+            random_text(touch_tickets[slot]);
+            last_use = now;
+        }
+        const uint32_t remaining = !idle_ms || renew ? idle_ms : idle_ms - elapsed;
+        String reply = F("{\"remaining\":");
+        reply += String(remaining);
+        reply += F(",\"ticket\":\"");
+        reply += touch_tickets[slot];
+        reply += F("\"}");
+        server.send(200, "application/json", reply);
     }
 
     bool save_choice(Server& server) const {
