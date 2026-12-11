@@ -24,6 +24,14 @@
 #include "MdnsService.h"
 #include "CoordinateInput.h"
 #include "PortalPolicy.h"
+#include "PortalAdmin.h"
+#include "PortalWifiQr.h"
+#include "PortalAdminForm.h"
+#include "PortalLogin.h"
+#if HAS_DISPLAY
+#include "PortalDisplay.h"
+#endif
+#include "Console/tweetnacl/NaclScript.h"
 #include "LxmfLite.h"
 
 // ─── Node hash (cached in RTC by normal boot, read here without starting RNS) ─
@@ -74,11 +82,11 @@ const char* reset_reason_label(uint8_t reason);
 
 // ─── Config Portal State ─────────────────────────────────────────────────────
 static bool config_portal_active = false;
-static uint32_t config_portal_used_ms = 0;   // last request, or a station on the AP
-static WebServer* config_server = nullptr;
+static uint32_t config_portal_used_ms = 0;   // last request, or a station on the AP (open portal); last sign-in, save or touch (admin login)
+static portal_admin::Server* config_server = nullptr;
+static portal_admin::Session config_admin;
 static DNSServer* config_dns    = nullptr;
 
-static const char CONFIG_AP_SSID[] = "RGNode-Setup";
 static const uint16_t DNS_PORT = 53;
 static const uint16_t HTTP_PORT = 80;
 
@@ -162,7 +170,7 @@ static bool firewall_read_hex(const char* text, uint8_t* out, size_t length) {
     return true;
 }
 
-static void config_send_html() {
+static void config_send_html(const uint8_t* peer) {
     config_portal_used_ms = millis();
     // Read current values from EEPROM/globals for pre-population
     char cur_ssid[33] = "";
@@ -210,6 +218,18 @@ static void config_send_html() {
         "input:focus,select:focus{border-color:#e94560;outline:none;}"
         ".row{display:flex;gap:10px;}.row>div{flex:1;}"
         ".note{font-size:0.8em;color:#666;margin:2px 0 8px;}"
+        "#fixed-fields .note,#random-note,#off-note{color:#a7afc2;}"
+        "#idle-pin{height:0;display:flex;flex-direction:column;align-items:flex-end;position:relative;z-index:2;}"
+        "#idle-pin.near{position:sticky;top:8px;}"
+        "#idle-time{font-family:monospace;font-size:0.85em;padding:4px 8px;border-radius:4px;"
+        "background:#16213e;border:1px solid #0f3460;color:#a7afc2;white-space:nowrap;}"
+        "#idle-pin.near #idle-time{background:#241d12;border-color:#6b4f1d;color:#f4c87a;}"
+        "#idle-pin.last #idle-time{background:#2e1420;border-color:#e94560;color:#ffabb9;}"
+        "#idle-ask{background:#241d12;border:1px solid #6b4f1d;border-radius:6px;padding:12px 14px;"
+        "margin-top:8px;width:100%;max-width:480px;box-sizing:border-box;}"
+        "#idle-ask b{display:block;color:#f4c87a;margin-bottom:4px;}"
+        "#idle-ask p{font-size:0.8em;color:#b8a98b;margin:0 0 10px;}"
+        "#idle-ask button{width:auto;margin:0;padding:9px 12px;font-size:0.9em;}"
         "button{width:100%;padding:12px;margin:20px 0;background:#e94560;color:#fff;"
         "border:none;border-radius:4px;font-size:1.1em;cursor:pointer;}"
         "button:hover{background:#c73e54;}"
@@ -295,7 +315,22 @@ static void config_send_html() {
         html += F("</div><div class='rr-note'>Captured before an automatic reboot. Clears on power cycle.</div></div>");
     }
 
-    html += F("<form method='POST' action='/save'>");
+    if (peer) {
+        html += F("<form method='POST' action='/save' onsubmit='event.preventDefault()' data-token='");
+        html += config_admin.form_token;
+        const uint8_t slot = config_admin.open_touch_slot();
+        html += F("' data-slot='");
+        html += String(slot);
+        html += F("' data-ticket='");
+        html += config_admin.touch_tickets[slot];
+        // A node with no configuration keeps its portal open (PortalPolicy.h).
+        html += F("' data-idle='");
+        html += String(firewall_needs_config() ? 0UL : (unsigned long)(portal::IDLE_MS / 1000UL));
+        html += F("'>");
+    } else {
+        html += F("<form method='POST' action='/save'>");
+    }
+    append_admin_form(html, config_admin);
 
     // ── Node Name Section ──
     html += F(
@@ -934,13 +969,15 @@ static void config_send_html() {
         "</form></body></html>"
     );
 
-    config_server->send(200, "text/html", html);
+    config_admin.send_form(*config_server, html, peer);
 }
 
 // ─── Handle POST /save ──────────────────────────────────────────────────────
 
 static void config_handle_save() {
+    if (!config_admin.allow_save(*config_server)) return;
     config_portal_used_ms = millis();
+    if (!config_admin.save_choice(*config_server)) return;
     // ── WiFi STA credentials ──
     String ssid = config_server->arg("ssid");
     String psk  = config_server->arg("psk");
@@ -1287,7 +1324,7 @@ static void config_handle_save() {
 
 // ─── Captive Portal redirect ─────────────────────────────────────────────────
 static void config_handle_redirect() {
-    config_portal_used_ms = millis();
+    if (config_admin.settings.mode == portal_admin::Mode::Off) config_portal_used_ms = millis();
     config_server->sendHeader("Location", "http://10.0.0.1/", true);
     config_server->send(302, "text/plain", "Redirecting to setup...");
 }
@@ -1340,7 +1377,12 @@ void config_portal_start() {
 
     // Start AP
     WiFi.mode(WIFI_AP);
-    WiFi.softAP(CONFIG_AP_SSID, NULL);  // Open AP for easy setup
+    WiFi.softAP(portal_wifi::ssid, NULL);  // Open AP for easy setup
+    uint8_t code_limit = portal_admin::MAX_RANDOM;
+    #if HAS_DISPLAY
+    if (disp_ready) code_limit = portal_display::line_capacity(display.width());
+    #endif
+    config_admin.start(portal_admin::read_settings(), code_limit);
     delay(150);
 
     IPAddress ap_addr(10, 0, 0, 1);
@@ -1348,7 +1390,7 @@ void config_portal_start() {
     WiFi.softAPConfig(ap_addr, ap_addr, ap_mask);
 
     Serial.print("[Config] AP started: ");
-    Serial.println(CONFIG_AP_SSID);
+    Serial.println(portal_wifi::ssid);
     Serial.print("[Config] IP: ");
     Serial.println(WiFi.softAPIP());
 
@@ -1357,8 +1399,35 @@ void config_portal_start() {
     config_dns->start(DNS_PORT, "*", ap_addr);
 
     // Start web server
-    config_server = new WebServer(HTTP_PORT);
-    config_server->on("/", HTTP_GET, config_send_html);
+    config_server = new portal_admin::Server(HTTP_PORT);
+    config_server->on("/", HTTP_GET, [] {
+        config_server->sendHeader("Cache-Control", "no-store");
+        config_server->sendHeader("X-Frame-Options", "DENY");
+        if (!config_admin.protected_mode()) { config_send_html(nullptr); return; }
+        const String host = config_server->hostHeader();
+        if (host != "10.0.0.1" && host != "10.0.0.1:80") { config_handle_redirect(); return; }
+        send_admin_login(*config_server, config_admin);
+    });
+    config_server->on("/login", HTTP_POST, [] {
+        config_server->sendHeader("Cache-Control", "no-store");
+        uint8_t peer[crypto_box_PUBLICKEYBYTES];
+        if (!config_admin.protected_mode()) { config_server->send(409, "text/plain", "Reopen setup."); return; }
+        if (config_admin.login(*config_server, peer)) config_send_html(peer);
+    });
+    config_server->on("/touch", HTTP_POST, [] {
+        config_admin.serve_activity(*config_server, portal_admin::Action::Touch, config_portal_used_ms,
+                                    firewall_needs_config() ? 0 : portal::IDLE_MS);
+    });
+    config_server->on("/status", HTTP_POST, [] {
+        config_admin.serve_activity(*config_server, portal_admin::Action::Status, config_portal_used_ms,
+                                    firewall_needs_config() ? 0 : portal::IDLE_MS);
+    });
+    config_server->on("/admin-box.js", HTTP_GET, [] {
+        config_server->send_P(200, "application/javascript", portal_nacl_js);
+    });
+    config_server->on("/portal-client.js", HTTP_GET, [] {
+        config_server->send_P(200, "application/javascript", portal_client_js);
+    });
     config_server->on("/save", HTTP_POST, config_handle_save);
     config_server->onNotFound(config_handle_redirect);  // Captive portal catch-all
     config_server->begin();
@@ -1372,32 +1441,14 @@ void config_portal_start() {
     config_portal_active = true;
     config_portal_used_ms = millis();
 
-    Serial.println("[Config] Portal ready — connect to WiFi: " + String(CONFIG_AP_SSID));
+    Serial.println("[Config] Portal ready — connect to WiFi: " + String(portal_wifi::ssid));
+    if (config_admin.settings.mode != portal_admin::Mode::Off) Serial.println("[Config] Type ? for this setup's admin password.");
 
     #if HAS_DISPLAY
     if (disp_ready) {
-        // Show config mode on display
-        stat_area.fillScreen(SSD1306_BLACK);
-        stat_area.setTextColor(SSD1306_WHITE);
-        stat_area.setTextSize(1);
-        stat_area.setTextWrap(false);
-
-        stat_area.setCursor((64 - (6 * 6)) / 2, 0);
-        stat_area.print("CONFIG");
-        stat_area.setCursor((64 - (4 * 6)) / 2, 8);
-        stat_area.print("MODE");
-
-        stat_area.setCursor((64 - (10 * 6)) / 2, 24);
-        stat_area.print("Connect to");
-        stat_area.setCursor((64 - (10 * 6)) / 2, 32);
-        stat_area.print("Wifi SSID:");
-        stat_area.setCursor((64 - (7 * 6)) / 2, 40);
-        stat_area.print("RGNode-");
-        stat_area.setCursor((64 - (5 * 6)) / 2, 48);
-        stat_area.print("Setup");
-
         display.clearDisplay();
-        display.drawBitmap(0, 0, stat_area.getBuffer(), stat_area.width(), stat_area.height(), SSD1306_WHITE, SSD1306_BLACK);
+        portal_display::draw(display, config_admin.settings.mode, config_admin.local_code,
+                             SSD1306_WHITE, SSD1306_BLACK);
         display.display();
     }
     #endif
@@ -1428,19 +1479,24 @@ void config_portal_stop() {
 
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_MODE_NULL);
+    config_admin = {};
     config_portal_active = false;
 }
 
 // ─── Portal Loop — call from main loop() ─────────────────────────────────────
 void config_portal_loop() {
     if (!config_portal_active) return;
+    if (config_admin.settings.mode != portal_admin::Mode::Off && Serial.available() && Serial.read() == '?') {
+        Serial.print("[Config] Admin code for this setup: ");
+        Serial.println(config_admin.wired_code());
+    }
     if (config_dns)    config_dns->processNextRequest();
     if (config_server) config_server->handleClient();
-    // A station on the AP counts as use even between requests.
+    // On an open portal, a station counts as use even between requests.
     static uint32_t stations_checked_ms = 0;
     if (millis() - stations_checked_ms >= 1000) {
         stations_checked_ms = millis();
-        if (WiFi.softAPgetStationNum() > 0) config_portal_used_ms = millis();
+        if (config_admin.settings.mode == portal_admin::Mode::Off && WiFi.softAPgetStationNum() > 0) config_portal_used_ms = millis();
     }
 }
 

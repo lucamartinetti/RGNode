@@ -1,0 +1,93 @@
+<!doctype html><meta charset="utf-8"><body><pre id="result">RUNNING</pre>
+<script>
+const script = /* TIMER_SOURCE */;
+(async () => {
+  let now, lastUse, tickets, offline, loseReply, calls;
+  const checks = [];
+  function check(name, value) {
+    if (!value) throw new Error(name);
+    checks.push(name);
+  }
+  function reset() {
+    now = lastUse = 0;
+    tickets = Array.from({length: 8}, () => 0);
+    calls = [];
+    offline = loseReply = false;
+  }
+  const ticket = slot => String.fromCharCode(65 + tickets[slot]).repeat(16);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+  function page(slot, skew = 0, idle = 600) {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    const w = frame.contentWindow, d = w.document;
+    d.body.innerHTML = '<form data-token="demo" data-idle="' + idle + '" data-slot="' + slot +
+      '" data-ticket="' + ticket(slot) + '"><input id="draft"><input id="portal-box" data-key="demo"></form>';
+    w.performance.now = () => now;
+    w.Date.now = () => 1700000000000 + now + skew;
+    let tick = () => {};
+    w.setInterval = fn => { tick = fn; return 1; };
+    w.portal = {
+      key: () => ({}), seal: (_action, text) => text,
+      post: async (route, fields) => {
+        calls.push(route);
+        if (offline) throw new Error('Offline');
+        if (now - lastUse >= 600000) throw Object.assign(new Error(), {status:410});
+        const [, id, value] = fields.packet.split(':');
+        if (route === '/touch') {
+          if (value !== ticket(id)) throw Object.assign(new Error(), {status:409});
+          tickets[id]++;
+          lastUse = now;
+          if (loseReply) { loseReply = false; throw new Error('Disconnected'); }
+        }
+        return {json: async () => ({remaining:600000 - (now - lastUse), ticket:ticket(id)})};
+      }
+    };
+    w.eval(script);
+    const draft = d.getElementById('draft'), ask = d.getElementById('idle-ask');
+    return {d, draft, ask, tick: () => tick(),
+      input: () => draft.dispatchEvent(new w.Event('input', {bubbles:true})),
+      click: () => ask.querySelector('button').click()};
+  }
+  reset();
+  const a = page(0, 1200000), b = page(1);
+  a.draft.value = 'unsaved radio setting';
+  a.input(); await settle();
+  now = 540000;
+  b.input(); await settle();
+  check('a second device with a slower wall clock renews', calls.join() === '/touch,/touch' && lastUse === now);
+  now = 600000;
+  a.tick(); await settle();
+  check('local expiry reads shared time without a renewal', calls.join() === '/touch,/touch,/status' && lastUse === 540000);
+  check('draft survives and page shows nine more minutes', a.draft.isConnected && a.draft.value === 'unsaved radio setting' && a.d.getElementById('idle-time').textContent.includes('9:00'));
+  now = 1020000;
+  a.tick(); check('two-minute warning is visible', !a.ask.hidden);
+  a.click(); await settle();
+  check('a standalone accessible click renews', lastUse === now && a.ask.hidden && calls.at(-1) === '/touch');
+  reset();
+  const c = page(0);
+  c.draft.value = 'still here';
+  now = 600000;
+  offline = true;
+  c.tick(); await settle();
+  check('disconnection preserves the form and reports uncertainty', c.ask.textContent.includes('Could not confirm') && c.draft.isConnected && c.draft.value === 'still here');
+  now += 11000;
+  offline = false;
+  c.tick(); await settle();
+  check('confirmed expiry preserves the draft and stops renewing', c.ask.textContent.includes('Setup has closed') && c.draft.value === 'still here' && c.draft.isConnected && c.ask.querySelector('button').hidden);
+  reset();
+  const d = page(0), e = page(0);
+  d.input(); await settle();
+  now = 15000;
+  e.input(); await settle();
+  check('two tabs sharing a ticket slot can both renew', calls.join() === '/touch,/touch,/status,/touch' && lastUse === now && tickets[0] === 2);
+  now += 15000;
+  loseReply = true;
+  e.input(); await settle();
+  now += 15000;
+  e.click(); await settle();
+  check('lost renewal response recovers on the next click', calls.slice(-3).join() === '/touch,/status,/touch' && tickets[0] === 4 && lastUse === now);
+  reset();
+  check('first-time setup has no timer', !page(0,0,0).ask && calls.length === 0);
+  document.getElementById('result').textContent = 'PASS ' + checks.length;
+})().catch(err => document.getElementById('result').textContent = 'FAIL ' + err.message);
+</script>

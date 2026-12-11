@@ -53,6 +53,7 @@ jobs:
         run: |
           python tests/collector_checks.py
           python -m pytest -q tests/test_portal_inputs.py
+          python tests/portal_timer.py
       - name: Firmware update tools (bundles, the release key's file, the updater's parts)
         run: python tests/update_checks.py
       - name: LXMF reads the node's firmware update messages
@@ -113,6 +114,10 @@ jobs:
         run: tests/qemu_whitelist/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
       - name: The whole V4 firmware starts (tests/qemu_firmware)
         run: tests/qemu_firmware/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
+      - name: Optional browser login on the setup portal
+        run: |
+          python -m pip install zxing-cpp==3.2.2
+          python tests/qemu_portal_admin/run.py --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
       - name: The cryptography against Reticulum's vectors, on the board's libraries
         run: tests/qemu_crypto/run.sh --pio pio --qemu "$RUNNER_TEMP/qemu/bin/qemu-system-xtensa"
       - name: Python packages for the firmware update test (bundles signed and made as the tools make them)
