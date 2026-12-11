@@ -958,6 +958,8 @@ static void config_send_html() {
 
 static void config_handle_save() {
     config_portal_used_ms = millis();
+    // Every refusal comes before the first thing that stores, so that a
+    // refused save changes nothing (tests/test_portal_inputs.py checks it).
     uint32_t frequency_hz = lora_freq;
     if (config_server->hasArg("freq")) {
         const String input = config_server->arg("freq");
