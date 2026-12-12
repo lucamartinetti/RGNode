@@ -6,7 +6,7 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.6 (2026-12-13)
 
 ### Added
 
@@ -61,6 +61,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **The LoRa frequency in the setup page.** A frequency pasted with a
+  space after it could be saved as another one (`869.525 ` as
+  869000525 Hz), and the page showed the saved frequency rounded to three
+  decimals, so that saving any other setting could move the radio's
+  channel. The field takes MHz with a point or a comma and up to six
+  decimals, or whole Hz, with spaces around it ignored; it is checked in
+  the browser and on the node, and a frequency the node refuses is
+  refused before anything is stored. The page shows six decimals. The
+  range is the one the update channel's `set` has, 137 to 1020 MHz.
 - `tools/rgnode_update.py`, left to choose how it sends (`--delivery auto`,
   the default): after a link that did not come up, the message that
   followed could be lost, and the ones after it were sent again late.
@@ -71,7 +80,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with a node on firmware up to 2.0.5, which takes no link: every ten
   minutes, when the updater tries one again. The updater now waits for
   the path to be back, and starts its clock after the link.
-
 - A path request for the node's interface discovery address was answered
   with an announce without app data, and a receiver that had the node's
   name and radio settings from an advertisement lost them. The answer is
