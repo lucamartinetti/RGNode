@@ -28,6 +28,12 @@ static size_t any_announce(const host::Port& port, const Bytes& hash) {
     return matches;
 }
 
+// Moves the clock to just after the start of a second, so that what follows
+// at once is in that second.
+static void start_of_a_second(host::Node& node) {
+    node.advance(1.05 - (RNS::Utilities::OS::time() - (double)(uint64_t)RNS::Utilities::OS::time()));
+}
+
 int main() {
     host::Node node;
     auto& local = node.add("local");
@@ -78,6 +84,7 @@ int main() {
     CHECK(any_announce(backbone, hash) == 0, "nor served to a path request");
 
     node.advance(2);
+    start_of_a_second(node);
     discovery.publish(first);
     CHECK(request(local, first) == 1, "republishing restores the same discovery address");
 
@@ -93,14 +100,20 @@ int main() {
           "a withdrawn advertisement that was put off is not sent");
     CHECK(request(local, {}) == 0, "and no request is answered");
 
-    // Put off and not withdrawn, it goes out with the current bytes.
+    // Put off and not withdrawn, it goes out with the bytes that are current
+    // when it goes: here a third advertisement's, published while it waited.
     node.advance(5);
+    start_of_a_second(node);
     discovery.publish(first);
     CHECK(request(local, first) == 1, "answers again once published");
     backbone.sent.clear();
     discovery.publish(second);
+    CHECK(any_announce(backbone, hash) == 0, "an advertisement in the second of a response is put off again");
+    const Bytes third = host::hex("008204a54e6f64653309ce33cbe54d");
+    discovery.publish(third);
+    CHECK(any_announce(backbone, hash) == 0, "and so is one published while it waits");
     node.run_for(4);
-    CHECK(check_announces(backbone, hash, RNS::Type::Packet::CONTEXT_NONE, second) == 1,
-          "an advertisement put off is sent with the current bytes");
+    CHECK(check_announces(backbone, hash, RNS::Type::Packet::CONTEXT_NONE, third) == 1,
+          "an advertisement put off is sent once, with the current bytes");
     return host::report("test_discovery_path_response");
 }
