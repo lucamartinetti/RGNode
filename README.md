@@ -391,6 +391,7 @@ The ESP32-S3 has limited RAM compared to a desktop Reticulum node. Several custo
 | Path table (`_destination_table`) | Unbounded | **24 entries**; **512** with the Reticulum heap in PSRAM (V4) | Prevents unbounded growth. When full, the destination longest unheard and unused, weighted by the square of its hops, goes first; announces from more than 4 hops away on LoRa are not taken unless asked for ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §10) |
 | Hash list (`_hashlist`) | 1,000,000 | **100** | Packet dedup list; small is fine for low-throughput LoRa |
 | Path request tags (`_max_pr_tags`) | 32,000 | **32** | Pending path requests rarely exceed a few dozen |
+| Answers to path requests a destination keeps (`PR_RESPONSES_MAX`) | Unbounded | **8** | Kept until the destination next announces, which can be hours after a burst of requests ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §7) |
 | Known destinations | 100 | **24** | Identity cache; rarely need more on a transport node |
 | Max queued announces | 16 | **4** | Outbound announce queue; LoRa is slow, no point queuing many |
 | Max receipts | 1,024 | **20** | Packet receipt tracking |

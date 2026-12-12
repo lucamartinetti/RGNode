@@ -6,6 +6,28 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- A path request for the node's interface discovery address was answered
+  with an announce without app data, and a receiver that had the node's
+  name and radio settings from an advertisement lost them. The answer is
+  now the advertisement as last sent. The address is the node's own from
+  the start and silent until the first advertisement is ready, and it goes
+  silent again when an updater changes the settings, until the restart
+  ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §5).
+- A destination of the node's kept every answer it gave to a path request
+  until its next announce, which for the discovery address can be six
+  hours later: a burst of requests could use up the heap. It keeps the
+  last 8 now, and lets them go under heap pressure.
+
+### Changed
+
+- On a slow interface (LoRa) the discovery address answers path requests
+  only within the announce cap: its answer is the whole advertisement, two
+  LoRa frames ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §7).
+
 ## 2.0.5 (2026-12-08)
 
 ### Fixed

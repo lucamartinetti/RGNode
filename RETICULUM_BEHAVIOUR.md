@@ -189,7 +189,7 @@ into a connection that no longer exists.
 
 ## 5. Interface discovery announces
 
-*Code: `Advertise.h`, `DiscoveryPack.h`.*
+*Code: `Advertise.h`, `DiscoveryDestination.h`, `DiscoveryPack.h`.*
 
 The announce format follows the description in the Reticulum manual
 (https://reticulum.network/manual/interfaces.html). It is sent on the
@@ -232,6 +232,32 @@ These are RGNode's own choices, made to match other nodes:
 Like every announce the node makes, this one also ends in the node's network
 stamp once it has one (§8, "Announces"), after the discovery stamp.
 
+**Path requests for the discovery address.** Reticulum 1.6.2 answers one
+with an announce without app data: its announcer gives the app data to each
+advertisement it makes and sets none for answers. A receiver that keeps the
+app data of the last announce it took then loses the name and the radio
+settings it had learnt. RGNode answers with the advertisement as it last
+sent it, discovery stamp included. What follows from that:
+
+- The address is the node's own from the start, and silent until the first
+  advertisement is ready: a path request before then gets no answer rather
+  than an empty one, and an earlier advertisement of the node's, repeated
+  by a neighbour, is not taken in as a path. With advertising off it stays
+  silent.
+- When an updater changes the node's settings (FIRMWARE_UPDATE.md, "Settings
+  and a restart"), the address goes silent again and the advertisement is
+  forgotten, from the moment the new values are stored until the restart:
+  the name, radio settings or access code the node is leaving are no longer
+  given out. So too when a change on trial is cancelled. A change the node
+  refuses leaves the advertisement as it is.
+- The answer is about 350 bytes, two LoRa frames, where an announce without
+  app data is one. On a slow interface the address therefore answers only
+  within the announce cap (§7, "Answers kept to the cap").
+
+`tests/host/test_discovery_path_response.cpp` checks the address's part of
+these on the stack, and `tests/native/test_node_settings.cpp` when the board
+is told of a change of settings.
+
 ## 6. The link MTU in a relayed link request
 
 *Code: `fit_link_request_mtu()` in `Transport.cpp`.*
@@ -264,8 +290,9 @@ it, 2% (`Type::Reticulum::ANNOUNCE_CAP`).
 
 **What is capped.** Only relayed announces sent to every interface. An
 announce this node makes (0 hops), one sent to a single interface (a path
-response), and anything on an interface whose bitrate is unknown (0) or at
-least 50 kbps go out at once.
+response; the discovery address's are the exception, below), and anything
+on an interface whose bitrate is unknown (0) or at least 50 kbps go out at
+once.
 
 **When one may go.** Each interface keeps the time its next capped announce
 may go. An announce goes at once if nothing is queued and that time has
@@ -295,7 +322,23 @@ announce. One passed on for a LAN-side device always goes out, and leaves the
 cap alone: the firewall protects LAN-side devices from the backbone, never
 from each other.
 
-Under heap pressure the node empties every announce queue.
+**Answers kept to the cap.** The discovery address answers a path request
+with its whole advertisement (§5), twice the airtime of other answers. On an
+interface with a cap that answer is not sent while the cap is in force
+(announces queued, or its time not yet come), and sending one moves the time
+on like a relayed announce. A request that gets no answer is not kept: who
+asked asks again, or takes the next advertisement. Every other destination
+of the node's answers at once, as before, and so does this one on an
+interface without a cap.
+
+**Kept answers.** As on Reticulum, a destination of the node's keeps each
+answer it gave to a path request, to give the same one should the request's
+tag come again, and lets those older than 30 seconds go when it next
+announces. That can be hours after a burst of requests, so RGNode keeps the
+last 8 per destination only; Reticulum sets no limit.
+
+Under heap pressure the node empties every announce queue, and lets the
+kept answers go.
 
 ## 8. Network stamps
 
