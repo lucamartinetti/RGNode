@@ -18,14 +18,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   acknowledged its collector's requests across a public network and whose
   replies never came back can be asked that way. `rgnode_telemetry.py` and
   `rgnode_update.py` have `--delivery auto|packet|link`. Left to choose,
-  the collector asks the way a node last answered and the other way after
-  an unanswered request, and the updater uses a link when one comes up.
+  the collector asks the way a node last answered, over a link after a
+  request in a packet left unanswered, and in a packet again only a node
+  that has answered one; the updater uses a link when one comes up.
   Messages in a packet of their own work as before, both ways round: older
   tools with this firmware, these tools with older firmware. The node
   answers four link requests at once and then one a minute, keeps three
   links, closes one whose other end has not shown within 30 seconds that
   it is a listed requester or updater, and answers on a link only when its
-  other end has shown that it is the peer the answer is for. The collector
+  other end has shown that it is the peer the answer is for. A link that is
+  being set up keeps its place against new link requests. The collector
   has a new gauge, `rgnode_telemetry_reply_over_link`. Run against Python
   Reticulum 1.6.2 and LXMF 1.3.2 on a host, not on a board
   ([LXMF_LINKS.md](LXMF_LINKS.md)).
@@ -46,6 +48,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the node's took links before this release, so it could not be reached;
   found by fuzzing once the LXMF address did
   (`tests/host/test_link_mtu.cpp`).
+- A telemetry request or an update message under a listed address whose
+  announce the node has not heard waits up to 20 seconds for the key.
+  Meanwhile a telemetry request the node could have checked was turned
+  away as "busy", and an update message waited behind it, up to eight
+  deep. Anybody who knows a listed address can send such messages. One
+  whose key is at hand now goes first: the waiting request gives way, and
+  in the update queue the head does, and a full queue gives the place of
+  the first message that cannot be checked
+  (`tests/host/test_lxmf_links.cpp`; `not-kept-out` in
+  `tests/host_node/update_interop.py`).
+- The LXMF address's own upkeep (its announce, the firewall mentions) ran
+  only in a pass of the main loop with no message in hand, so messages
+  arriving at every pass, as they can over a backbone, held it up. It now
+  runs on every pass; a pass that announces does no step of a message.
 
 ## 2.0.5 (2026-12-08)
 

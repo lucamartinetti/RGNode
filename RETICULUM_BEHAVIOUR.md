@@ -669,8 +669,9 @@ pass holds more than one signature or key agreement:
    whether its way back to the requester works.
 
 **Over a link.** *Code: "Links" and "Answering on a link" in
-`LxmfEndpoint.h`. Tests: `tests/host/test_link_gate.cpp`, and the runs
-`links` and `links-off` of `tests/host_node/telemetry_interop.py`.
+`LxmfEndpoint.h`. Tests: `tests/host/test_link_gate.cpp`,
+`tests/host/test_lxmf_links.cpp`, and the runs `links` and `links-off` of
+`tests/host_node/telemetry_interop.py`.
 [LXMF_LINKS.md](LXMF_LINKS.md) has the reasons and the costs.*
 
 A message can also come over a Reticulum link to the address, which is
@@ -679,14 +680,16 @@ is otherwise the same message, held to the same eight checks.
 
 - **Link requests** are answered four at once, then one a minute. Three
   links are kept, those being set up among them; for a fourth, one goes: a
-  link not yet up, else one whose other end has not said who it is, else one
-  of a known peer that has been quiet for a minute. If none can, the request
-  is not answered.
+  link that has not come up 30 seconds after its request, else one of a
+  known peer that has been quiet for a minute. A link that is being set up,
+  or is up and has not yet said whose it is, keeps its place. If none can
+  go, the request is not answered.
 - **A link's other end** shows who it is with Reticulum's `LINKIDENTIFY`:
   its public key and its signature over the link's id. The node closes a
   link whose other end is nobody it answers, one whose other end has said
   nothing 30 seconds after the link came up, and one nothing but keepalives
-  has come over for five minutes.
+  has come over for five minutes. It looks at its links on every pass of
+  the main loop, also with a request in hand.
 - **The key** for check 8 is the one the link's other end has shown to be
   its own, when it has and it is the sender's. The sender's announce is
   then not needed. Otherwise the key comes from the announce, as for a
@@ -695,10 +698,14 @@ is otherwise the same message, held to the same eight checks.
   end has shown that it is the requester. The node waits up to 20 seconds
   for that: LXMF identifies after its first message on a link was
   acknowledged. Without it, or with the link gone, the reply goes in a
-  packet as in step 3, by a route. A request that somebody recorded and
-  sends over a link of their own so gets no reply on that link.
-- A request in a packet that waits for its requester's key gives way to one
-  of the same requester's that comes over a link.
+  packet as in step 3, by a route; a request whose link went before step 2
+  is not acknowledged, and answered the same way. A request that somebody
+  recorded and sends over a link of their own so gets no reply on that
+  link.
+- A request that waits for its requester's key (check 8) gives way to one
+  whose key is at hand, from any listed requester, over a link or in a
+  packet: whoever knows a listed address can send requests nobody can
+  check, and they hold up nothing but each other.
 
 Differences from Reticulum and LXMF: LXMF acknowledges every packet on a
 link before it reads it, and the node only what it could check, as it does

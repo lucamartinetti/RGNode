@@ -690,6 +690,13 @@ listed updaters and its custom type is `rgfw`. Nobody else is answered.
 - If the updater's announce has not been heard, the node asks for it and
   keeps the message for up to 20 seconds. A status is never sent without a
   path to the updater.
+- A message that waits for its updater's key holds up none whose key is at
+  hand: it is dropped once such a message is in the queue, and when the
+  queue is full, a message that can be checked takes the place of the
+  first that cannot. With two updaters listed, messages under the address
+  of one the node has never heard, which anybody can send, would otherwise
+  keep the other's waiting twenty seconds each, eight deep
+  ([LXMF_LINKS.md](LXMF_LINKS.md)).
 - An answer is sent with a receipt, and is not sent again. While the last
   answer to an updater went unacknowledged, the node keeps to the route of
   the updater's newest announce. If that is the route the answer took, it
@@ -948,7 +955,9 @@ No board is needed for any of these.
   `tools/rgnode_update.py` against it over Python Reticulum and LXMF
   (`update_interop.py`), through a transport node that requires stamps: a
   transfer with pieces lost and the node restarted half way; start, trial and
-  confirmation; a stranger and a forged sender; a recorded activation played
+  confirmation; a stranger and a forged sender; ten messages under the
+  address of a listed updater the node has not heard, which do not keep
+  the other updater waiting; a recorded activation played
   back, which its used-up ticket makes count for nothing; an image that restarts on trial, and one nobody confirms, each going
   back to the old image; and a node with LoRa only, updated through a node
   with a backbone. Then the settings (`--only settings`): read, all of them

@@ -77,9 +77,13 @@ its own.
 can know who asks: a key agreement, a signature, and 118 bytes on the air.
 So the node answers few of them: four at once, then one a minute. It keeps
 three links at once, those still being set up among them. When a fourth is
-asked for, one goes: a link not yet up first, then one whose other end has
-not said who it is, then one of somebody known that has been quiet for a
-minute or more. If none can go, the request is not answered. A request not
+asked for, one goes: a link that has not come up 30 seconds after it was
+asked for first, then one of somebody known that has been quiet for a
+minute or more. A link that is being set up, and one that is up and has
+not yet said whose it is, keep their place for the 30 seconds each of them
+has: a listed peer's link is in both states on its way, and whoever sends
+three link requests would otherwise have it closed before it could ask
+anything. If none can go, the request is not answered. A request not
 answered is counted, and one in sixteen logged.
 
 **Who is at the other end.** Reticulum lets the initiator of a link show
@@ -94,6 +98,9 @@ node takes the identity for an LXMF address, and
 - closes a link nothing has come over for five minutes. Keepalives do not
   count.
 
+It looks at its links on every pass of the main loop, also while a message
+is in hand.
+
 **A message on a link** is LXMF's: the address it is for, the sender's
 address, the signature, the list. The node checks that it is for its own
 address and then treats it exactly as a message in a packet of its own: the
@@ -107,8 +114,23 @@ of the link has shown that it is the sender, that key is used, and the
 sender's announce is not needed. Otherwise the key comes from the announce,
 as before, and is asked for when it has not been heard.
 
-A telemetry request in a packet that waits for its requester's key gives
-way to a request of the same requester's that comes over a link.
+**A message that cannot be checked yet.** A message under a listed address
+whose key the node does not have waits up to 20 seconds for it; the node
+asks for the sender's announce meanwhile. Whoever knows a listed address
+can send such messages, signed by anybody. A message whose key is at hand
+does not wait behind them:
+
+- the telemetry responder has one request in hand. One that waits for a
+  key is dropped for a request that can be checked at once, from the same
+  requester or another;
+- the update responder queues eight messages. A message at the head of the
+  queue that waits for a key is dropped as soon as one that can be checked
+  is in the queue, and when the queue is full, a message that can be
+  checked takes the place of the first that cannot.
+
+A genuine message that waits for its sender's announce can so lose its
+place to another. Its sender asks again; over a link it would not have
+waited.
 
 **The answer** goes on the link only when the other end has shown that it
 is the peer the answer is for. A signed request says who wrote it, not who
@@ -123,7 +145,9 @@ it can do that. The rule does not rest on it.) Then:
   LXMF identifies first and starts listening on the link right after.
 - If the identification does not come, or the link has gone meanwhile, the
   answer goes in a packet of its own, by a route, as an answer to a message
-  in a packet does. Nothing is lost against before.
+  in a packet does. Nothing is lost against before. A message whose link
+  went before it was acknowledged is not acknowledged, and answered the
+  same way.
 
 An answer on a link is not sent again, and what the node keeps about the
 way back to a peer (§9, "The way back") is neither used nor changed by it.
@@ -138,10 +162,10 @@ As [PERFORMANCE_STRATEGY.md](PERFORMANCE_STRATEGY.md) asks of every change.
 
 | | |
 |---|---|
-| Flash | 5.6 KB (V4: 1,929,231 to 1,934,843 bytes) |
+| Flash | 6.4 KB (V4: 1,929,231 to 1,935,623 bytes) |
 | Static RAM | none (V4: 91,980 bytes before and after) |
 | Heap | Reticulum's object for each link, three at most, freed when the link closes. Not measured |
-| Loop time | nothing per forwarded packet. A link request answered: one key agreement and one signature, in the pass it arrives in. An identification: one signature check. Per pass of the main loop: a look at three slots |
+| Loop time | nothing per forwarded packet. A link request answered: one key agreement and one signature, in the pass it arrives in. An identification: one signature check. Per pass of the main loop: a look at three slots, also with a message in hand; a pass in which the address announces does no step of a message |
 | Flash writes | none |
 | Airtime | per request over a link, the node's link proof (118 bytes) more than in packets; per link closed by the node, a link close (99 bytes). On a link nothing comes over, the other end sends a keepalive, which the node answers with one, about 20 bytes each: every six minutes where the round trip takes 1.75 s or more, and more often the faster the link. The collector's link does not last that long; an updater's, while it waits, can |
 
@@ -162,14 +186,18 @@ comes, and can answer at once.
 
 **The collector** (`rgnode_telemetry.py`) sets up a link for one request
 and closes it when the request is done with. With `auto` it asks a node the
-way the node last answered, starting with a packet, and the other way after
-a request the node left unanswered. A node near its collector so stays on
-packets, which cost less; one that acknowledges and cannot answer is asked
-over a link at the next retry, two minutes later, and from then on. When
-the link does not come up, as to a node on firmware up to 2.0.5, the same
-request goes in a packet in what is left of its time. The log says which
-way a request went, and `rgnode_telemetry_reply_over_link` which way the
-last answer came.
+way the node last answered, starting with a packet. After a request in a
+packet that the node left unanswered, the next goes over a link. After one
+over a link left unanswered, the next goes in a packet again only if the
+node has answered a packet since the collector started; a node that never
+has is asked over a link again. So a node whose packets are answered stays
+on packets, which cost less, until one request is lost; from then on it is
+asked over a link for as long as that is answered. One that acknowledges
+and cannot answer is asked over a link at the next retry, two minutes
+later, and from then on. When the link does not come up, as to a node on
+firmware up to 2.0.5, the same request goes in a packet in what is left of
+its time. The log says which way a request went, and
+`rgnode_telemetry_reply_over_link` which way the last answer came.
 
 **The updater** (`rgnode_update.py`) keeps one link to the node for a run
 and closes it at the end. With `auto` it sends over a link when one comes
@@ -213,12 +241,26 @@ message has changed. A build with `-DLXMF_LINKS=0` takes no links, as up to
 - **LXMF as Sideband uses it still needs the node to have heard its
   announce.** It identifies only after its first message was acknowledged,
   and the node acknowledges only what it could check.
+- **A request that was acknowledged counts as answered**, also when its
+  reply then found no route. The same requester's next request inside a
+  minute, over a link too, is turned away as too soon. The collector asks
+  again two minutes later.
+- **A message that waits for its sender's key can lose its place** to one
+  whose key is at hand (above), also to one that then fails its check.
 
 ## Tests
 
 - `tests/host/test_link_gate.cpp`: a link request the destination says no
   to gets no proof; a link's packets pass the firewall from the backbone,
   and those of a link the node does not have do not.
+- `tests/host/test_lxmf_links.cpp`: the node's own code for the address
+  and for telemetry, with the test as every peer: a link that is being set
+  up, and one that has not yet said whose it is, keep their place against
+  a stranger's requests; one that never came up gives it; a message that
+  cannot be checked holds up no request that can, on a link or in a
+  packet; the links are closed on time with a request in hand at every
+  pass; a request whose link closed before its acknowledgement is answered
+  in a packet. Six of the seven fail on the feature as first written.
 - `tests/fuzz/fuzz_link.cpp`: the fuzzer plays the other end of real links
   to the address and sends what it likes over them, encrypted with the
   link's key: every kind of packet Reticulum has on a link, identifications
@@ -233,6 +275,16 @@ message has changed. A build with `-DLXMF_LINKS=0` takes no links, as up to
   and `over-a-link` in the run `lora-only`: the node's code against Python
   Reticulum and LXMF ([CONTRACT_TESTS.md](CONTRACT_TESTS.md)).
 - `tests/host_node/update_interop.py --delivery link`: every run of the
-  update tests with the updater sending over a link.
+  update tests with the updater sending over a link. `not-kept-out`, in
+  the run `gateway`, either way: ten messages under the address of a
+  listed updater the node has never heard, and the other updater's status
+  request right after them is answered at once.
+
+The rules for links, and for what a message may wait for, were also written
+as a model (TLA+) and checked with TLC, and the node's own code was run
+beside the model over random sequences of what peers can do, step by step.
+The places kept for links being set up, the rule for messages that cannot
+be checked, the links looked at on every pass and the answer to a request
+whose link closed early come from that.
 
 Not run on a board.

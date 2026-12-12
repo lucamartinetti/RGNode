@@ -121,10 +121,12 @@ the node's code and the collector are also tested on a host against LXMF
    and needs no route. A link costs five frames more a request
    ([LXMF_LINKS.md](LXMF_LINKS.md)), and firmware up to 2.0.5 takes none.
    Left to choose (`auto`, the default), the collector asks a node the way
-   the node last answered, in a packet to begin with, and the other way
-   after a request the node left unanswered; when a link does not come up,
-   the request goes in a packet after all. `packet` and `link` keep it to
-   the one. The log says which way each request went.
+   the node last answered, in a packet to begin with, and over a link
+   after a request in a packet the node left unanswered. After one over a
+   link left unanswered it goes back to a packet only for a node that has
+   answered a packet since the collector started. When a link does not
+   come up, the request goes in a packet after all. `packet` and `link`
+   keep it to the one. The log says which way each request went.
 
    Before a request the collector makes sure it has a path to the node, and
    asks for one if not. LXMF would send its first copy without a path, look
