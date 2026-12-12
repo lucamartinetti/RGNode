@@ -6,6 +6,21 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- An image on trial that opened the setup portal was never given up. The
+  trial's end was looked at in the main loop only, and the portal runs
+  before it: a new image that found no configuration (one that read the
+  saved settings wrongly, say) waited in its portal for good, on trial,
+  with the old image never started again. The portal's loop now ends the
+  trial, of an image and of a change of settings, and an image the update
+  code is not watching is given up after the trial its activation set
+  (it was the default of six hours). Seen and checked in the emulator
+  (`tests/qemu_update`, where the emulated portal now runs its loop
+  without an access point); not run on a board.
+
 ## 2.0.5 (2026-12-08)
 
 ### Fixed

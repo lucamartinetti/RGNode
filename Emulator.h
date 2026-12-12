@@ -12,8 +12,9 @@
 //
 //  WiFi does not start in QEMU on ESP-IDF 6: the radio's PHY calibration
 //  reads the ADC too, and with that skipped the WiFi driver crashes later
-//  (it has no radio to set up). So the emulator build gets as far as the
-//  setup portal starting WiFi (tests/qemu_firmware).
+//  (it has no radio to set up). So the emulator build's setup portal starts
+//  no access point (FirewallConfig.h): it gets as far as the portal's loop
+//  (tests/qemu_firmware, tests/qemu_update).
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
