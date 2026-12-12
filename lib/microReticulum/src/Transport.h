@@ -537,7 +537,7 @@ namespace RNS {
 		static void release_held_announces();
 		static size_t ingress_held_count();
 		static uint32_t ingress_dropped_count();
-		static void clear_caches_in_memory();   // heap pressure: half the reverse table, unproven link requests (keeps the duplicate filter)
+		static void clear_caches_in_memory();   // heap pressure: half the reverse table, unproven link requests, kept path answers (keeps the duplicate filter)
 		static void dump_stats();
 		// The path table by distance and age, every 10 minutes, and every
 		// route in it every 30 (called from dump_stats()).

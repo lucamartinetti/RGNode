@@ -143,6 +143,9 @@ namespace RNS {
 		inline void muted(bool muted) { if (_object) { _object->_muted = muted; if (muted) { _object->_path_responses.clear(); } } }
 		inline bool muted() const { return _object && _object->_muted; }
 
+		// Drops the answers to path requests kept (see announce()).
+		inline void clear_path_responses() { if (_object) { _object->_path_responses.clear(); } }
+
 		/*
 			Registers a function to be called when a link has been established to
 			this destination.

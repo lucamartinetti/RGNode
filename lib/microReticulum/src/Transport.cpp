@@ -5408,6 +5408,13 @@ TRACE("Transport::write_path_table: buffer size " + std::to_string(Persistence::
 		DEBUGF("Transport::clear_caches_in_memory: cleared %d discovery PR tags", before);
 	}
 
+	// The answers to path requests the node's own destinations keep
+#if defined(DESTINATIONS_SET)
+	for (auto& destination : _destinations) { Destination(destination).clear_path_responses(); }
+#elif defined(DESTINATIONS_MAP)
+	for (auto& [hash, destination] : _destinations) { destination.clear_path_responses(); }
+#endif
+
 	cull_path_table();
 }
 
