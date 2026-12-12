@@ -391,9 +391,11 @@ inline void mention(const RNS::Bytes& address) {
     state->mentions[state->mention_count++] = address;
 }
 
-// Call from the main loop: an announce that is due, or the firewall mentions.
-inline void loop() {
-    if (!started()) { return; }
+// Call from the main loop, on every pass: the links' upkeep, the firewall
+// mentions, an announce that is due. True when it announced: that is a
+// signature, and the caller leaves its own work to the next pass.
+inline bool loop() {
+    if (!started()) { return false; }
     const double now = RNS::Utilities::OS::time();
     tend_links();
     if (now >= state->next_mention) {
@@ -406,7 +408,9 @@ inline void loop() {
         state->next_announce = now + state->announce_interval_s;
         RNS::verbose("[LXMF] Announcing " + state->destination.hash().toHex().substr(0, 8));
         state->destination.announce(state->announce_data);
+        return true;
     }
+    return false;
 }
 
 // ─── Writing back to somebody ───────────────────────────────────────────────

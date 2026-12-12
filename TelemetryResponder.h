@@ -448,11 +448,16 @@ inline bool begin(const Settings& settings, Collect collect) {
     return true;
 }
 
-// Call from the main loop. Does one small thing: a step of the request in
-// hand, or what the node's LXMF address needs (an announce that is due, the
-// firewall mentions).
+// Call from the main loop. Looks after the node's LXMF address (its links,
+// the firewall mentions, an announce that is due) and does one step of the
+// request in hand; in a pass that announced, nothing more.
 inline void loop() {
     if (!started()) { return; }
+    // The address's upkeep on every pass, not only between requests: a
+    // request in hand can wait twenty seconds for a key or for a path, and
+    // whoever knows a requester's address can send one that does. The links
+    // are closed on time, and the announce goes out, all the same.
+    if (lxmf_endpoint::loop()) { return; }
 
     if (state->step != Step::Idle) {
         const uint64_t began = RNS::Utilities::OS::ltime();
@@ -471,10 +476,7 @@ inline void loop() {
             done();
         }
         if (took) { *took += (uint32_t)(RNS::Utilities::OS::ltime() - began); }
-        return;
     }
-
-    lxmf_endpoint::loop();
 }
 
 } // namespace telemetry

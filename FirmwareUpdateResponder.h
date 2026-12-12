@@ -493,6 +493,9 @@ inline bool begin(const Settings& settings, FwUpdate::Platform& platform,
 inline void loop() {
     if (!started()) { return; }
     state->receiver.loop(uptime_s());
+    // The address's upkeep on every pass, not only between messages
+    // (TelemetryResponder.h, loop()); in a pass that announced, nothing more.
+    if (lxmf_endpoint::loop()) { return; }
 
     if (state->step == Step::Idle && state->queue_count > 0) {
         state->current = state->queue[state->queue_head];
@@ -515,9 +518,7 @@ inline void loop() {
             RNS::error(std::string("[Update] Message dropped: ") + e.what());
             done();
         }
-        return;
     }
-    lxmf_endpoint::loop();
 }
 
 } // namespace fw_update
