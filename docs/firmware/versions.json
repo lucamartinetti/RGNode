@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.6",
+    "name": "v2.0.6 \u2014 telemetry and updates over a link, a passphrase for the setup WiFi, and setup page fixes",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-12T23:32:45Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v2.0.5",
     "name": "v2.0.5 \u2014 network stamps required, as in Reticulum 1.6.2, and routing, updater and boot-read fixes",
     "stability": "beta",
