@@ -115,6 +115,7 @@ COLLECTOR_METRICS = [
     ("rgnode_telemetry_reply_duration_seconds", "gauge", "How long the last answer took, from request to reply."),
     ("rgnode_telemetry_requests_total", "counter", "Requests the collector has sent to the node."),
     ("rgnode_telemetry_answers_total", "counter", "Requests the node answered."),
+    ("rgnode_telemetry_confirmed_total", "counter", "Requests the node confirmed receiving, answered or not."),
 ]
 
 # LXMF and Sideband's numbers (RETICULUM_BEHAVIOUR.md §9 in the RGNode repository).
@@ -224,6 +225,8 @@ class Node:
         self.duration = None
         self.requests = 0
         self.answers = 0
+        self.confirmed = 0        # requests it confirmed receiving (LXMF's delivery proof)
+        self.confirmed_after = None   # seconds its last request took to be confirmed; None: not confirmed
 
 
 def parse_nodes(arguments):
@@ -312,6 +315,7 @@ def exposition(nodes, stale_after=None, now=None):
             add("rgnode_telemetry_last_reply_timestamp_seconds", *helps["rgnode_telemetry_last_reply_timestamp_seconds"], label, node.last_reply)
         add("rgnode_telemetry_requests_total", *helps["rgnode_telemetry_requests_total"], label, node.requests)
         add("rgnode_telemetry_answers_total", *helps["rgnode_telemetry_answers_total"], label, node.answers)
+        add("rgnode_telemetry_confirmed_total", *helps["rgnode_telemetry_confirmed_total"], label, node.confirmed)
 
     lines = []
     for name in sorted(families):
@@ -387,8 +391,15 @@ class Collector:
             return
         self.log("a message from %s that answers no request: ignored" % message.source_hash.hex())
 
-    def request(self, address, timeout=120):
-        """Asks the node at `address` for its telemetry. Returns the telemetry's bytes, or None when no reply came in `timeout` seconds."""
+    def request(self, address, timeout=120, confirmed=None):
+        """Asks the node at `address` for its telemetry. Returns the telemetry's bytes, or None when no reply came in `timeout` seconds.
+
+        `confirmed`, when given, is called once the node confirms that the
+        request arrived: with LXMF's delivery proof, which comes back the way
+        the request went and needs no route of the node's to the collector.
+        It is called on another thread, and can be after request() has
+        returned. Reticulum waits for the proof of each copy LXMF sends for
+        some seconds a hop only: a later one is not seen."""
         LXMF, RNS = self.LXMF, self.RNS
         deadline = time.time() + timeout
 
@@ -409,6 +420,8 @@ class Collector:
         node = RNS.Destination(RNS.Identity.recall(address), RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
         fields = {FIELD_COMMANDS: [{COMMAND_TELEMETRY_REQUEST: [time.time(), False]}]}
         message = LXMF.LXMessage(node, self.destination, "", fields=fields, desired_method=LXMF.LXMessage.OPPORTUNISTIC)
+        if confirmed is not None:
+            message.register_delivery_callback(lambda message: confirmed())
 
         waiting = [threading.Event(), None]
         with self.lock:
@@ -431,11 +444,29 @@ class Collector:
         """Asks a Node and records what came of it. True when it answered with telemetry the table can read."""
         started = time.time()
         node.requests += 1
-        telemetry = self.request(node.address, timeout)
-        if telemetry is None or not take_reply(node, telemetry, started, self.log):
+        node.confirmed_after = None
+        this = {"open": True, "answered": False}
+
+        def confirmed():
+            # Counted whenever it comes. It is the request's time while the
+            # request waits for its answer; after a request was given up it
+            # is said on its own.
+            after = time.time() - started
+            with self.lock:
+                node.confirmed += 1
+                late = not this["open"] and not this["answered"]
+                if this["open"]:
+                    node.confirmed_after = after
+            if late:
+                self.log("%s: confirmed a request late, %.0f s after it" % (node.name, after))
+
+        telemetry = self.request(node.address, timeout, confirmed)
+        answered = telemetry is not None and take_reply(node, telemetry, started, self.log)
+        with self.lock:
+            this["open"], this["answered"] = False, answered
+        if not answered:
             node.up = False
-            return False
-        return True
+        return answered
 
 
 def take_reply(node, telemetry, asked_at, log, now=None):
@@ -499,8 +530,13 @@ def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None,
         node.asked_at = clock()
         answered = collector.pull(node, timeout)
         node.late = False
-        collector.log("%s: %s%s" % (node.name, "answered in %.1f s" % node.duration if answered else "no answer",
-                                    "" if request == 1 else " (request %d of this round)" % request))
+        if answered:
+            outcome = "answered in %.1f s" % node.duration
+        elif node.confirmed_after is None:
+            outcome = "no answer, request not confirmed"
+        else:
+            outcome = "no answer, request confirmed after %.1f s" % node.confirmed_after
+        collector.log("%s: %s%s" % (node.name, outcome, "" if request == 1 else " (request %d of this round)" % request))
         settled(node, answered, answering)
         return answered
 

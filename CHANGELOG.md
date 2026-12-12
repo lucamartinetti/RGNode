@@ -6,6 +6,18 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- `tools/rgnode_telemetry.py` records whether a node confirmed receiving a
+  request (LXMF's delivery proof): the new counter
+  `rgnode_telemetry_confirmed_total`, and in the log of `serve` "no answer,
+  request confirmed after … s" or "no answer, request not confirmed". A
+  request confirmed and not answered arrived, and its reply did not come
+  back; before, the two could not be told apart
+  ([TELEMETRY.md](TELEMETRY.md)).
+
 ## 2.0.5 (2026-12-08)
 
 ### Fixed

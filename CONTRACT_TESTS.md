@@ -249,6 +249,7 @@ What should come out, and did on 2026-11-28 (rns 1.6.1, lxmf 1.3.1):
 | Check | The node |
 |---|---|
 | answered | answers the collector's first request, once its announce, with its stamp, has reached the collector through the server |
+| request-confirmed | acknowledges the request it answers, and the collector counts it as confirmed |
 | values | sends the values it was given, and the collector gives them out under their Prometheus names |
 | counts-its-replies | counts the replies it has sent |
 | too-soon | does not answer a second request that comes at once |

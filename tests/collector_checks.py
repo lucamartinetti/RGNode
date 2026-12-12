@@ -56,12 +56,14 @@ class FakeCollector:
     """Stands in for Collector: a node answers the requests of a round that `answers` lists for it.
 
     `answers` is one {node: requests answered} for every round, or a list of them, one a round
-    (the last one for the rounds after it). Its announces are the real collector's rule, on the
+    (the last one for the rounds after it). `confirms` is {node: requests it confirmed receiving,
+    3.5 s after each, and left unanswered}. Its announces are the real collector's rule, on the
     test's clock."""
 
-    def __init__(self, clock, answers, interval=1800):
+    def __init__(self, clock, answers, interval=1800, confirms=None):
         self.clock = clock
         self.answers = answers
+        self.confirms = confirms or {}
         self.interval = interval
         self.asked = []          # (seconds since the start, node)
         self.announced = []      # seconds since the start
@@ -85,6 +87,10 @@ class FakeCollector:
         answers = self.answers[min(this_round, len(self.answers) - 1)] if isinstance(self.answers, list) else self.answers
         self.in_round[this_round, node.name] = request = self.in_round.get((this_round, node.name), 0) + 1
         self.asked.append((round(self.clock.now - 1000), node.name))
+        node.confirmed_after = None
+        if request in self.confirms.get(node.name, ()):
+            node.confirmed += 1
+            node.confirmed_after = 3.5
         if request in answers.get(node.name, ()):
             self.clock.now += 2
             node.up, node.duration, node.last_reply = True, 2.0, self.clock.now
@@ -105,6 +111,10 @@ def exposition_checks():
     check("what the collector counts itself carries no time",
           'rgnode_up{node="a"} 1\n' in text and 'rgnode_telemetry_requests_total{node="a"} 1\n' in text
           and 'rgnode_telemetry_last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
+    node.confirmed = 3
+    check("the requests a node confirmed receiving are counted beside those it answered",
+          'rgnode_telemetry_confirmed_total{node="a"} 3\n' in collector.exposition([node], 2700, 1001.0)
+          and "# TYPE rgnode_telemetry_confirmed_total counter\n" in collector.exposition([node], 2700, 1001.0))
 
     node.up = False
     text = collector.exposition([node], 2700, 1100.0)
@@ -119,8 +129,8 @@ def exposition_checks():
 
     new = collector.Node("n", B)
     text = collector.exposition([new], 2700, 1000.0)
-    check("a node not asked yet has its two counters and nothing else",
-          text.count('{node="n"}') == 2 and "rgnode_up" not in text, text)
+    check("a node not asked yet has its three counters and nothing else",
+          text.count('{node="n"}') == 3 and "rgnode_up" not in text, text)
 
 
 def restart_checks(work):
@@ -180,7 +190,8 @@ def retry_checks(work):
           fake.asked == [(0, "a"), (2, "b"), (242, "b")] and nodes[1].up is True and nodes[1].requests == 2
           and round(clock.now - 1000) == 1800, (fake.asked, clock.now))
     check("the log says which request of the round it was",
-          fake.lines == ["a: answered in 2.0 s", "b: no answer", "b: answered in 2.0 s (request 2 of this round)"], fake.lines)
+          fake.lines == ["a: answered in 2.0 s", "b: no answer, request not confirmed",
+                         "b: answered in 2.0 s (request 2 of this round)"], fake.lines)
 
     fake, nodes, clock = run({"a": {1}})
     check("a silent node is asked 4 times in a round: at the start, then 2, 5 and 10 minutes after each failure",
@@ -194,6 +205,19 @@ def retry_checks(work):
 
     fake, nodes, clock = run({}, retry_after=())
     check("no waits given: no retries", fake.asked == [(0, "a"), (120, "b")] and round(clock.now - 1000) == 1800, fake.asked)
+
+    # A request the node confirmed receiving and did not answer: it arrived,
+    # and the answer did not come back.
+    clock = Clock()
+    fake = FakeCollector(clock, {"a": {1}}, confirms={"b": {1, 3}})
+    nodes = [collector.Node("a", A), collector.Node("b", B)]
+    collector.rounds(fake, nodes, 1800, 120, (120, 300), path, clock.time, clock.sleep, 1)
+    check("the log says whether an unanswered request was confirmed, each request for itself",
+          fake.lines == ["a: answered in 2.0 s", "b: no answer, request confirmed after 3.5 s",
+                         "b: no answer, request not confirmed (request 2 of this round)",
+                         "b: no answer, request confirmed after 3.5 s (request 3 of this round)"], fake.lines)
+    check("and the node counts them", nodes[1].confirmed == 2 and nodes[1].requests == 3 and nodes[1].answers == 0,
+          (nodes[1].confirmed, nodes[1].requests))
 
     fake, nodes, clock = run({"a": {1}, "b": {1}}, count=2)
     check("the second round begins one interval after the first",
@@ -215,7 +239,7 @@ def retry_checks(work):
           fake.announced == [0, 3600, 10800], fake.announced)
     check("and the log says why",
           fake.lines.count("announced sooner: b stopped answering") == 1
-          and fake.lines.index("announced sooner: b stopped answering") > fake.lines.index("b: no answer"), fake.lines)
+          and fake.lines.index("announced sooner: b stopped answering") > fake.lines.index("b: no answer, request not confirmed"), fake.lines)
 
     fake, nodes, clock = run([both, both, both, both, {"a": {1}}], count=9)
     check("a node that stops answering just after an announce: the next one waits until an hour after it",
@@ -315,6 +339,46 @@ def late_checks(work):
     never = collector.Node("c", C)
     collector.rounds(fake, [never], 1800, 120, (), None, fake.clock.time, lambda seconds: None, 0)
     check("a reply from a node that was not asked yet is not taken", fake.late(C, reading) is False and never.up is None)
+
+    # The collector's own part: a request's confirmation (LXMF's delivery
+    # proof), which comes on a thread of LXMF's, when it comes.
+    class Asker:
+        """As much of a Collector as pull() uses, with a request() that answers and confirms as told."""
+        def __init__(self):
+            self.lock, self.lines, self.confirm, self.plan = threading.Lock(), [], [], []
+
+        def log(self, text):
+            self.lines.append(text)
+
+        def request(self, address, timeout, confirmed):
+            telemetry, confirm_now = self.plan.pop(0)
+            self.confirm.append(confirmed)
+            if confirm_now:
+                confirmed()
+            return telemetry
+
+    def pull(asker, node, telemetry, confirm_now):
+        asker.plan.append((telemetry, confirm_now))
+        return collector.Collector.pull(asker, node, 120)
+
+    asker, node = Asker(), collector.Node("b", B)
+    check("a request confirmed and left unanswered: counted, with the time it took",
+          pull(asker, node, None, True) is False and node.confirmed == 1 and node.confirmed_after is not None
+          and node.up is False and node.requests == 1 and asker.lines == [], (node.confirmed, node.confirmed_after, asker.lines))
+    check("a request neither confirmed nor answered",
+          pull(asker, node, None, False) is False and node.confirmed == 1 and node.confirmed_after is None and asker.lines == [])
+    asker.confirm[1]()
+    check("its confirmation after it was given up is counted, and said on its own",
+          node.confirmed == 2 and node.confirmed_after is None and len(asker.lines) == 1
+          and asker.lines[0].startswith("b: confirmed a request late, "), (node.confirmed, asker.lines))
+    pull(asker, node, None, False)
+    asker.confirm[1]()
+    check("a late confirmation of an earlier request is not the last request's",
+          node.confirmed == 3 and node.confirmed_after is None and len(asker.lines) == 2, (node.confirmed_after, asker.lines))
+    asker.lines.clear()
+    check("an answered request whose confirmation comes after the answer: counted, nothing said",
+          pull(asker, node, reading, False) is True and node.up is True and (asker.confirm[3]() or True)
+          and node.confirmed == 4 and node.answers == 1 and asker.lines == [], (node.confirmed, asker.lines))
 
     # The collector's own part: what LXMF delivers.
     class Message:
