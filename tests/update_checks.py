@@ -277,6 +277,8 @@ def bare_updater():
     updater.path_asked = {}
     updater.hours = None
     updater.waited_for_hours = 0.0
+    updater.delivery = "packet"
+    updater.links = {}
     updater.learn_answers()
     return updater
 
@@ -304,7 +306,7 @@ def updater_for(node):
         updater.slowed += 1
     updater.slow_down = slow_down
 
-    def send(_, data):
+    def send(_, data, link=False):
         updater.sent += 1
         if node.take(data):
             if node.echo and node.last is not None:
@@ -463,7 +465,7 @@ def command_updater(node, cached=None):
     updater._node = lambda address, timeout: "node"
     updater.refresh_path = lambda address: None
 
-    def send(_, data):
+    def send(_, data, link=False):
         before = node.status()
         status = node.take(data)
         if node.lose_answers:
@@ -564,7 +566,7 @@ def wait_checks():
     updater.waited_long = 0.1
     sent = []
     send = updater.send
-    updater.send = lambda to, data: (sent.append(time.time()), send(to, data))
+    updater.send = lambda to, data, link=False: (sent.append(time.time()), send(to, data))
     updater.status(b"n" * 16, restarting=True)
     check("while the node restarts, the first wait is the short one, and teaches nothing",
           updater.copies == 2 and sent[1] - sent[0] < 0.08 and updater.waited_long == 0.1,
@@ -575,16 +577,41 @@ def link_checks():
     """Which way a message goes (--delivery): over a link to the node, or in a packet of its own."""
     sent = []        # ("link" or "packet", the bytes)
     links = []       # every link set up
+    with_path = []   # for each message sent, whether there was a path to the node
+
+    class Transport:
+        """The path to the node, as an instance that is no transport node holds it: gone a
+        moment after a link that did not come up, and back a moment after it is asked for."""
+        path, goes_at, back_at = True, None, None
+        asked = []
+
+        @staticmethod
+        def has_path(address):
+            now = time.time()
+            if Transport.goes_at is not None and now >= Transport.goes_at:
+                Transport.path, Transport.goes_at = False, None
+            if Transport.back_at is not None and now >= Transport.back_at:
+                Transport.path, Transport.back_at = True, None
+            return Transport.path
+
+        @staticmethod
+        def request_path(address):
+            Transport.asked.append(time.time())
+            Transport.back_at = time.time() + 0.1
 
     class Link:
         ACTIVE, CLOSED = 2, 4
         comes_up = True
+        takes = 0            # seconds until it is up, or closed
 
         def __init__(self, destination, established_callback=None, closed_callback=None):
+            time.sleep(Link.takes)
             self.status = Link.ACTIVE if Link.comes_up else Link.CLOSED
             self.identified = None
             self.torn_down = False
             links.append(self)
+            if not Link.comes_up and not Reticulum.transports and Transport.has_path(None):
+                Transport.goes_at = time.time() + 0.15
             (established_callback if Link.comes_up else closed_callback)(self)
 
         def set_packet_callback(self, callback):
@@ -604,11 +631,16 @@ def link_checks():
 
         def send(self):
             sent.append((self.way, self.data))
+            with_path.append(Transport.has_path(None))
             return True
 
     class Reticulum:
-        pass
-    Reticulum.Link, Reticulum.Packet = Link, Packet
+        transports = True    # a transport node keeps its paths
+
+        @staticmethod
+        def transport_enabled():
+            return Reticulum.transports
+    Reticulum.Link, Reticulum.Packet, Reticulum.Transport, Reticulum.Reticulum = Link, Packet, Transport, Reticulum
 
     class Destination:
         hash = b"n" * 16
@@ -622,7 +654,8 @@ def link_checks():
         updater.hours = None
         updater.sent = 0
         updater.log = lambda text: None
-        del sent[:], links[:]
+        del sent[:], links[:], with_path[:], Transport.asked[:]
+        Transport.path, Transport.goes_at, Transport.back_at = True, None, None
         return updater
 
     Link.comes_up = True
@@ -669,6 +702,36 @@ def link_checks():
     updater.send_raw(Destination, b"content")
     updater.close_links()
     check("the links are closed at the end of a run", links[0].torn_down and updater.links[Destination.hash]["link"] is None)
+
+    # After a link that did not come up, an instance that is no transport node
+    # drops the path, and asks again only if it has not just asked. Here it
+    # never asks: the message that follows waits for the path, and the updater
+    # asks for it.
+    Link.comes_up, Link.takes, Reticulum.transports = False, 0.3, False
+    gone_wait, update.PATH_GONE_WAIT = update.PATH_GONE_WAIT, 0.5
+    try:
+        updater = updater_with("auto")
+        for _ in range(3):
+            updater.send_raw(Destination, b"content")
+        check("after a link that did not come up, the message waits for the path Reticulum drops then, and the updater asks for it",
+              len(links) == 2 and [way for way, _ in sent] == ["packet"] * 3 and with_path == [True] * 3 and len(Transport.asked) == 2,
+              (len(links), with_path, len(Transport.asked)))
+
+        # The seconds a link takes to come up, or not to, are not the node's
+        # time to answer: the next wait would be twice as long for them.
+        node = CommandNode()
+        updater = command_updater(node)
+        updater.RNS, updater.delivery, updater.identity = Reticulum, "auto", "the updater's identity"
+        updater._node = lambda address, timeout: Destination
+        Reticulum.transports = True
+        del links[:]
+        updater.status(Destination.hash)
+        check("a link that took its time not to come up is not counted as the node's time to answer",
+              len(links) == 1 and updater.copies == 1 and updater.round_trips and max(updater.round_trips) < 0.15
+              and updater.first_wait() == updater.answer_wait, (len(links), updater.copies, updater.round_trips, updater.first_wait()))
+    finally:
+        Link.comes_up, Link.takes, Reticulum.transports = True, 0, True
+        update.PATH_GONE_WAIT = gone_wait
 
 
 with tempfile.TemporaryDirectory() as work:

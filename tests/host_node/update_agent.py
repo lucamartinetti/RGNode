@@ -39,6 +39,7 @@ import os
 import random
 import shutil
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -70,12 +71,12 @@ class TestUpdater(rgnode_update.Updater):
         # The pieces lost here are lost on purpose, not by a node that cannot keep up.
         pass
 
-    def send(self, node, data):
+    def send(self, node, data, link=False):
         if data[0] & 0x7F == rgnode_update.DATA and random.random() < self.lose:
             self.sent += 1
             self.lost += 1
             return None
-        return super().send(node, data)
+        return super().send(node, data, link)
 
 
 def status_fields(status):
@@ -163,7 +164,15 @@ def main():
             return dict(board=info.board, slot=info.slot, image_size=info.image_size, image_hash=info.image_hash.hex(),
                         hash_known=info.hash_known, sequence=info.sequence)
         if cmd == "status":
-            return status_fields(updater.status(address))
+            if command.get("link_again"):
+                # The ten minutes after which a node that took no link is tried
+                # again are over. And this instance asks for the node's path
+                # while the link is on its way: Reticulum, which drops the path
+                # after a link that did not come up, then does not ask for it
+                # again by itself (it asks once in 20 seconds).
+                updater.links[address]["packets_until"] = 0
+                threading.Timer(8, RNS.Transport.request_path, (address,)).start()
+            return dict(status_fields(updater.status(address)), copies=updater.copies, next_wait=updater.first_wait())
         if cmd == "raw":
             return raw(command, address)
         # Settings and a restart.

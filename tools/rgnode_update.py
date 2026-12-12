@@ -251,6 +251,8 @@ LINK_OPEN_WAIT = 60             # seconds a link gets to come up, at most (Retic
 LINK_OPEN_TRIES = 2             # auto: links to a node that did not come up, one after the other, and never one that did,
 LINK_TRY_AGAIN_AFTER = 600      # before its messages go in packets for this long
 LINK_MISSES = 2                 # answers that did not come over a link before it is set up anew
+PATH_GONE_WAIT = 2              # seconds Reticulum gets to drop the path after a link that did not come up,
+PATH_BACK_WAIT = 20             # and the path to come back, before the next message goes
 
 
 class UpdateError(Exception):
@@ -538,7 +540,31 @@ class Updater:
             held["packets_until"] = time.time() + LINK_TRY_AGAIN_AFTER
             self.log("%s: no link to it came up; its messages go in packets of their own for %d minutes"
                      % (node.hash.hex(), LINK_TRY_AGAIN_AFTER // 60))
+        self.path_back(node)
         return None
+
+    def path_back(self, node):
+        """After a link that did not come up, waits for the path to the node to be there again.
+
+        A Reticulum instance that is no transport node drops its path to a destination when
+        a link to it did not come up, within a second or so, and asks for the path again
+        unless it asked in the last 20 seconds. What is sent meanwhile has no path: it goes
+        out with no next hop, and no transport node passes it on. So the updater waits for
+        the path to go, and asks for it until it is back. A path that does not come in
+        PATH_BACK_WAIT seconds is left to the next message's own wait (_node())."""
+        RNS = self.RNS
+        if RNS.Reticulum.transport_enabled():
+            return
+        gone_by = time.time() + PATH_GONE_WAIT
+        while RNS.Transport.has_path(node.hash) and time.time() < gone_by:
+            time.sleep(0.1)
+        # Reticulum's own request, when it sent one, gets a second first.
+        deadline, ask_at = time.time() + PATH_BACK_WAIT, time.time() + 1
+        while not RNS.Transport.has_path(node.hash) and time.time() < deadline:
+            if time.time() >= ask_at:
+                RNS.Transport.request_path(node.hash)
+                ask_at = time.time() + PATH_REQUEST_EVERY
+            time.sleep(0.1)
 
     def _from_link(self, data, packet):
         # What comes over a link the updater set up: an LXMF message, with the
@@ -564,12 +590,14 @@ class Updater:
                 held["link"].teardown()
                 held["link"] = None
 
-    def send_raw(self, node, content):
+    def send_raw(self, node, content, link=False):
         """One packet, sent once. Whether it arrived shows in the node's next status. Over a
         link to the node when there is one (link_to()), with the node's address in front, as
-        LXMF has a message on a link; else in a packet of its own."""
+        LXMF has a message on a link; else in a packet of its own. `link`: what link_to()
+        said, from a caller that asked it already (ask()); left out, it is asked here."""
         self.wait_for_hours()
-        link = self.link_to(node)
+        if link is False:
+            link = self.link_to(node)
         if link is None and self.delivery == "link":
             return None
         self.sent += 1
@@ -583,8 +611,8 @@ class Updater:
                 return None
         return self.RNS.Packet(node, content).send()
 
-    def send(self, node, data):
-        return self.send_raw(node, self.message(node, data))
+    def send(self, node, data, link=False):
+        return self.send_raw(node, self.message(node, data), link)
 
     def in_hours(self, now=None):
         """Whether the updater may send now."""
@@ -667,10 +695,13 @@ class Updater:
             spent = lambda: time.time() - started - (self.waited_for_hours - waited_before)
             node = self._node(address, max(1, patience - spent()))
             self.wait_for_hours()
+            # A link is set up before the clock starts: the seconds it takes to
+            # come up, or not to, are not the node's time to answer.
+            link = self.link_to(node)
             since = time.time()
             earliest = since if earliest is None else earliest
             sure = self.copies == 0 and earliest == since and since >= self.late_until
-            self.send(node, data)
+            self.send(node, data, link)
             self.copies += 1
             answer = self.wait_answer(address, since, min(wait, max(0.1, patience - spent())), kind, skip)
             if answer is not None:

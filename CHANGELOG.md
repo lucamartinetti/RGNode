@@ -61,6 +61,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `tools/rgnode_update.py`, left to choose how it sends (`--delivery auto`,
+  the default): after a link that did not come up, the message that
+  followed could be lost, and the ones after it were sent again late.
+  Reticulum drops its path to a node when a link to it did not come up,
+  and what the updater sent next went out with no path. And the seconds
+  the link took were counted as the node's time to answer, so the updater
+  then waited twice that long before it sent a message again. It showed
+  with a node on firmware up to 2.0.5, which takes no link: every ten
+  minutes, when the updater tries one again. The updater now waits for
+  the path to be back, and starts its clock after the link.
+
 - A path request for the node's interface discovery address was answered
   with an announce without app data, and a receiver that had the node's
   name and radio settings from an advertisement lost them. The answer is

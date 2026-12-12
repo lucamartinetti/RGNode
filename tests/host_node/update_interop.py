@@ -291,6 +291,19 @@ def gateway(binary, python, work, port, report):
                      "ten messages nobody can check, then the updater's status request: %s"
                      % ("answered in %.1f s" % took if status["ok"] else status.get("error")))
 
+        # An updater left to choose (--delivery auto), and a node that takes no
+        # link (firmware up to 2.0.5): after ten minutes of packets the updater
+        # tries a link again, twice. Reticulum drops the path to the node after
+        # each: the message that follows waits for the path, and arrives as its
+        # first copy. And the seconds a link took not to come up are not the
+        # node's time to answer: the updater's next wait stays as it was.
+        if Updater.delivery == "auto" and updater.logged(work, "no link to it came up", 1):
+            tries = [updater.call("status", 120, address=address, link_again=again) for again in (True, False)]
+            said = open(os.path.join(work, updater.name, "updater.log")).read().count("no link to it came up")
+            report.check("link-tried-again", said == 2 and all(t["ok"] and t["copies"] == 1 and t["next_wait"] < 10 for t in tries),
+                         "said %d time(s); %s" % (said, "; ".join("%d copies, the next wait %.0f s" % (t["copies"], t["next_wait"])
+                                                                   if t["ok"] else t.get("error", "?") for t in tries)))
+
         # A bundle for another board is refused.
         answer = updater.call("send", 60, address=address, bundle=other_board)
         report.check("another-board", not answer["ok"] and "another board" in answer.get("error", ""), answer.get("error", "taken"))
