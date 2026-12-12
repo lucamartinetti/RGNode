@@ -90,6 +90,13 @@ struct Saved {
     uint8_t  fell_back;           // the last one was
 };
 
+// How long the trial of the image running lasts, by the record of its
+// activation: the default where there is none, or one that says nonsense.
+inline uint16_t trial_minutes_of(const Saved& saved) {
+    const uint16_t minutes = saved.activated ? saved.trial_minutes : TRIAL_MINUTES_DEFAULT;
+    return (minutes < TRIAL_MINUTES_MIN || minutes > TRIAL_MINUTES_MAX) ? TRIAL_MINUTES_DEFAULT : minutes;
+}
+
 // The record as a board stores it: always these bytes, so that a firmware
 // reads what the one before it wrote. A later version that needs more adds a
 // version of its own and still reads this one.
@@ -357,9 +364,7 @@ public:
         if (_platform->on_trial()) {
             // The image running was started by an activation and nobody has
             // confirmed it yet.
-            uint16_t minutes = _saved.activated ? _saved.trial_minutes : TRIAL_MINUTES_DEFAULT;
-            if (minutes < TRIAL_MINUTES_MIN || minutes > TRIAL_MINUTES_MAX) { minutes = TRIAL_MINUTES_DEFAULT; }
-            _trial_until = now_s + (uint32_t)minutes * 60;
+            _trial_until = now_s + (uint32_t)trial_minutes_of(_saved) * 60;
             _state = State::Trial;
             _self_test_due = true;
             return;
