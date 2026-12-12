@@ -364,7 +364,10 @@ static void verify() {
 }
 
 static void prove() {
-    state->current.packet.prove();
+    // A message whose link has gone since it came has nobody to acknowledge
+    // it to (Reticulum throws for a packet on a closed link). It was acted
+    // on already, and its answer goes in a packet (reply()).
+    if (!state->current.link || state->current.link.status() == RNS::Type::Link::ACTIVE) { state->current.packet.prove(); }
     if (state->reply_status || state->reply_info || state->reply_settings) { state->step = Step::Reply; }
     else { done(); }
 }

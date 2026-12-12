@@ -295,7 +295,10 @@ static void verify() {
 }
 
 static void prove() {
-    state->packet.prove();
+    // A request whose link has gone since it came has nobody to acknowledge
+    // it to (Reticulum throws for a packet on a closed link). It is counted
+    // as answered already, and its reply goes in a packet (build()).
+    if (!state->link || state->link.status() == RNS::Type::Link::ACTIVE) { state->packet.prove(); }
     state->packet = {RNS::Type::NONE};
     if (state->repeat) { done(); return; }
     state->step = Step::Build;
