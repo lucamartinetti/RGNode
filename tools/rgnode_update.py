@@ -241,6 +241,17 @@ LONGEST_FIRST_WAIT = 300        # and five minutes at most
 BACKBONE_GAP = 0.05             # seconds between messages where airtime is no matter
 SLOWEST_BACKBONE_GAP = 1.0      # how far the updater slows down by itself when pieces get lost
 
+# How the messages go to a node (--delivery). "packet": each in a packet of
+# its own, answered the same way, which needs the node to hold a route to the
+# updater. "link": over a Reticulum link to the node, as LXMF's direct
+# delivery, answered on the link; firmware up to 2.0.5 takes no links.
+# "auto": over a link when one comes up, else in packets.
+DELIVERIES = ("auto", "packet", "link")
+LINK_OPEN_WAIT = 60             # seconds a link gets to come up, at most (Reticulum gives it some seconds a hop)
+LINK_OPEN_TRIES = 2             # auto: links to a node that did not come up, one after the other, and never one that did,
+LINK_TRY_AGAIN_AFTER = 600      # before its messages go in packets for this long
+LINK_MISSES = 2                 # answers that did not come over a link before it is set up anew
+
 
 class UpdateError(Exception):
     pass
@@ -377,6 +388,8 @@ class Updater:
         # always. Outside them it waits, and that time counts for no patience. See --hours.
         self.hours = None
         self.waited_for_hours = 0.0
+        self.delivery = "auto"   # see DELIVERIES and --delivery
+        self.links = {}        # node address -> the link to it, and how the links to it fared
         self.gap = BACKBONE_GAP
         self.answer_wait = ANSWER_WAIT
         self.ask_again_after = ASK_AGAIN_AFTER
@@ -457,6 +470,16 @@ class Updater:
         after an update, or with new settings, then answered nobody until the next command
         was run (seen on two boards, 2026-12-05)."""
         now = time.time()
+        # Over a link: the node may have restarted, and know nothing of the
+        # link any more. After LINK_MISSES answers that did not come the link
+        # is closed, and the next message sets up a new one.
+        held = getattr(self, "links", {}).get(address)
+        if held is not None and held["link"] is not None:
+            held["misses"] += 1
+            if held["misses"] >= LINK_MISSES or held["link"].status != self.RNS.Link.ACTIVE:
+                self.log("%s: no answer over the link: it is closed, the next message sets up a new one" % address.hex())
+                held["link"].teardown()
+                held["link"] = None
         if now - self.path_asked.get(address, 0) >= PATH_REQUEST_EVERY:
             self.path_asked[address] = now
             self.RNS.Transport.request_path(address)
@@ -476,10 +499,88 @@ class Updater:
             raise UpdateError("a message of %d bytes does not fit one packet" % len(data))
         return lxm.packed[LXMF.LXMessage.DESTINATION_LENGTH:]
 
+    def link_to(self, node):
+        """The link to send to `node` over, set up when there is none. None when the message is
+        to go in a packet of its own.
+
+        The link is to the node's LXMF address, as LXMF's direct delivery has it. The updater
+        shows on it who it is (Reticulum's link identification, which LXMF does too) before it
+        says anything else, so the node can check a message's signature without the updater's
+        announce, and answers on the link: what goes over a link follows the trail the link's
+        request left, both ways, and the node needs no route to the updater."""
+        if self.delivery == "packet":
+            return None
+        RNS = self.RNS
+        held = self.links.setdefault(node.hash, {"link": None, "failed": 0, "worked": False, "packets_until": 0, "misses": 0})
+        if held["link"] is not None and held["link"].status == RNS.Link.ACTIVE:
+            return held["link"]
+        if held["link"] is not None:
+            # Gone, or gone quiet: the node keeps few links, so this one is
+            # not left for it to find out about.
+            held["link"].teardown()
+            held["link"] = None
+        if time.time() < held["packets_until"]:
+            return None
+        settled = threading.Event()
+        link = RNS.Link(node, established_callback=lambda link: settled.set(), closed_callback=lambda link: settled.set())
+        settled.wait(LINK_OPEN_WAIT)
+        if link.status == RNS.Link.ACTIVE:
+            link.set_packet_callback(self._from_link)
+            link.identify(self.identity)
+            held.update(link=link, failed=0, worked=True, misses=0)
+            self.log("%s: a link to it is up" % node.hash.hex())
+            return link
+        link.teardown()
+        held["failed"] += 1
+        if self.delivery == "auto" and not held["worked"] and held["failed"] >= LINK_OPEN_TRIES:
+            # Firmware up to 2.0.5, or a node set to take none.
+            held["failed"] = 0
+            held["packets_until"] = time.time() + LINK_TRY_AGAIN_AFTER
+            self.log("%s: no link to it came up; its messages go in packets of their own for %d minutes"
+                     % (node.hash.hex(), LINK_TRY_AGAIN_AFTER // 60))
+        return None
+
+    def _from_link(self, data, packet):
+        # What comes over a link the updater set up: an LXMF message, with the
+        # address it is for in front. LXMF reads it and checks its signature
+        # against the sender's announce.
+        packet.prove()
+        try:
+            message = self.LXMF.LXMessage.unpack_from_bytes(data)
+        except Exception as e:
+            self.log("something over a link that is no LXMF message: ignored (%s)" % e)
+            return
+        if message.destination_hash != self.address:
+            return
+        held = self.links.get(message.source_hash)
+        if held is not None:
+            held["misses"] = 0
+        self._delivered(message)
+
+    def close_links(self):
+        """Closes the links the updater set up: a node keeps few at once."""
+        for held in self.links.values():
+            if held["link"] is not None:
+                held["link"].teardown()
+                held["link"] = None
+
     def send_raw(self, node, content):
-        """One packet, sent once. Whether it arrived shows in the node's next status."""
+        """One packet, sent once. Whether it arrived shows in the node's next status. Over a
+        link to the node when there is one (link_to()), with the node's address in front, as
+        LXMF has a message on a link; else in a packet of its own."""
         self.wait_for_hours()
+        link = self.link_to(node)
+        if link is None and self.delivery == "link":
+            return None
         self.sent += 1
+        if link is not None:
+            try:
+                return self.RNS.Packet(link, node.hash + content).send()
+            except Exception as e:
+                # The link went while the message was on its way out.
+                self.log("%s: not sent over the link: %s" % (node.hash.hex(), e))
+                self.links[node.hash]["link"] = None
+                return None
         return self.RNS.Packet(node, content).send()
 
     def send(self, node, data):
@@ -934,6 +1035,10 @@ def main(argv=None):
     parser.add_argument("--gates", default=None, metavar="DIRECTORY",
                         help="update: wait for a go before each step, a file called ask, send or activate in "
                              "this directory")
+    parser.add_argument("--delivery", choices=DELIVERIES, default="auto",
+                        help="how the messages go to the node: each in a 'packet' of its own; over a 'link' to the node, answered "
+                             "on the link, which needs no route from the node back to the updater (firmware after 2.0.5); or "
+                             "'auto' (default): over a link when one comes up, else in packets")
     parser.add_argument("--patience", type=float, default=6 * 3600, metavar="SECONDS",
                         help="how long to keep asking a node that does not answer (default 6 hours)")
     args = parser.parse_args(argv)
@@ -941,6 +1046,7 @@ def main(argv=None):
     def log(text):
         print("%s %s" % (time.strftime("%H:%M:%S"), text), file=sys.stderr, flush=True)
 
+    updater = None
     try:
         gap = args.gap
         if args.airtime is not None:
@@ -989,6 +1095,7 @@ def main(argv=None):
         updater = Updater(args.storage, args.rns_config, log=log)
         updater.patience = args.patience
         updater.announcing = args.announce
+        updater.delivery = args.delivery
         updater.hours = hours
         if gap is not None:
             updater.gap = gap
@@ -1055,6 +1162,10 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("rgnode_update.py: interrupted; run it again to go on", file=sys.stderr)
         return 130
+    finally:
+        if updater is not None:
+            updater.close_links()
+            time.sleep(0.5)    # the links' closing packets going out
     return 0
 
 

@@ -116,7 +116,16 @@ COLLECTOR_METRICS = [
     ("rgnode_telemetry_requests_total", "counter", "Requests the collector has sent to the node."),
     ("rgnode_telemetry_answers_total", "counter", "Requests the node answered."),
     ("rgnode_telemetry_confirmed_total", "counter", "Requests the node confirmed receiving, answered or not."),
+    ("rgnode_telemetry_reply_over_link", "gauge", "Whether the last answer came over a link (1) or in a packet of its own (0)."),
 ]
+
+# How a request goes to a node (--delivery). "packet": in a packet of its own,
+# answered the same way, which needs the node to hold a route to the
+# collector. "link": over a Reticulum link to the node, as LXMF's direct
+# delivery, answered on the link; firmware up to 2.0.5 takes no links.
+# "auto": the way the node last answered, and the other way after a request
+# it left unanswered.
+DELIVERIES = ("auto", "packet", "link")
 
 # LXMF and Sideband's numbers (RETICULUM_BEHAVIOUR.md §9 in the RGNode repository).
 FIELD_TELEMETRY = 0x02
@@ -227,6 +236,10 @@ class Node:
         self.answers = 0
         self.confirmed = 0        # requests it confirmed receiving (LXMF's delivery proof)
         self.confirmed_after = None   # seconds its last request took to be confirmed; None: not confirmed
+        self.way = "packet"       # how its next request goes when the collector chooses ("auto")
+        self.asked_over = "packet"    # how its last request went
+        self.link_up = None       # whether the link of its last request came up; None: it went in a packet
+        self.over_link = False    # whether its last answer came over a link
 
 
 def parse_nodes(arguments):
@@ -316,6 +329,8 @@ def exposition(nodes, stale_after=None, now=None):
         add("rgnode_telemetry_requests_total", *helps["rgnode_telemetry_requests_total"], label, node.requests)
         add("rgnode_telemetry_answers_total", *helps["rgnode_telemetry_answers_total"], label, node.answers)
         add("rgnode_telemetry_confirmed_total", *helps["rgnode_telemetry_confirmed_total"], label, node.confirmed)
+        if node.last_reply is not None:
+            add("rgnode_telemetry_reply_over_link", *helps["rgnode_telemetry_reply_over_link"], label, 1 if node.over_link else 0)
 
     lines = []
     for name in sorted(families):
@@ -331,12 +346,13 @@ def exposition(nodes, stale_after=None, now=None):
 class Collector:
     """An LXMF address that asks nodes for telemetry and takes their replies."""
 
-    def __init__(self, storage, rns_config=None, name="RGNode telemetry collector", log=None, reticulum=None):
+    def __init__(self, storage, rns_config=None, name="RGNode telemetry collector", log=None, reticulum=None, delivery="auto"):
         import LXMF
         import RNS
         self.LXMF = LXMF
         self.RNS = RNS
         self.log = log or (lambda text: None)
+        self.delivery = delivery
         os.makedirs(storage, exist_ok=True)
         # A program that has started Reticulum itself hands it over.
         self.reticulum = reticulum or RNS.Reticulum(rns_config)
@@ -391,7 +407,7 @@ class Collector:
             return
         self.log("a message from %s that answers no request: ignored" % message.source_hash.hex())
 
-    def request(self, address, timeout=120, confirmed=None):
+    def request(self, address, timeout=120, confirmed=None, over="packet", link_up=None):
         """Asks the node at `address` for its telemetry. Returns the telemetry's bytes, or None when no reply came in `timeout` seconds.
 
         `confirmed`, when given, is called once the node confirms that the
@@ -399,7 +415,11 @@ class Collector:
         the request went and needs no route of the node's to the collector.
         It is called on another thread, and can be after request() has
         returned. Reticulum waits for the proof of each copy LXMF sends for
-        some seconds a hop only: a later one is not seen."""
+        some seconds a hop only: a later one is not seen.
+
+        `over` is "packet", or "link" for a request over a link to the node,
+        answered on the link; `link_up`, when given, is then called with
+        whether the link came up."""
         LXMF, RNS = self.LXMF, self.RNS
         deadline = time.time() + timeout
 
@@ -419,6 +439,8 @@ class Collector:
 
         node = RNS.Destination(RNS.Identity.recall(address), RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
         fields = {FIELD_COMMANDS: [{COMMAND_TELEMETRY_REQUEST: [time.time(), False]}]}
+        if over == "link":
+            return self._request_on_link(address, node, fields, deadline, confirmed, link_up)
         message = LXMF.LXMessage(node, self.destination, "", fields=fields, desired_method=LXMF.LXMessage.OPPORTUNISTIC)
         if confirmed is not None:
             message.register_delivery_callback(lambda message: confirmed())
@@ -440,12 +462,72 @@ class Collector:
                     pass
         return waiting[1]
 
+    def _request_on_link(self, address, node, fields, deadline, confirmed, link_up):
+        """The request as LXMF's direct delivery has it: over a Reticulum link to the node's
+        LXMF address, in one packet. The collector shows on the link who it is (Reticulum's
+        link identification, which LXMF does too) before it asks, so the node can check the
+        request's signature without the collector's announce, and answers on the link: what
+        goes over a link follows the trail the link's request left, both ways, and the node
+        needs no route to the collector. The link is closed when the request is done with."""
+        LXMF, RNS = self.LXMF, self.RNS
+        settled = threading.Event()
+        link = RNS.Link(node, established_callback=lambda link: settled.set(), closed_callback=lambda link: settled.set())
+        waiting = [threading.Event(), None]
+        try:
+            # Reticulum gives a link request some seconds a hop, then closes the link itself.
+            settled.wait(max(0, deadline - time.time()))
+            up = link.status == RNS.Link.ACTIVE
+            if link_up is not None:
+                link_up(up)
+            if not up:
+                return None
+            link.set_packet_callback(self._from_link)
+            link.identify(self.identity)
+            message = LXMF.LXMessage(node, self.destination, "", fields=fields, desired_method=LXMF.LXMessage.DIRECT)
+            message.defer_stamp = False
+            message.pack()
+            if message.representation != LXMF.LXMessage.PACKET:
+                return None
+            with self.lock:
+                self.waiting[address] = waiting
+            receipt = RNS.Packet(link, message.packed).send()
+            if receipt and confirmed is not None:
+                receipt.set_delivery_callback(lambda receipt: confirmed())
+            waiting[0].wait(max(0, deadline - time.time()))
+        finally:
+            with self.lock:
+                if self.waiting.get(address) is waiting:
+                    self.waiting.pop(address, None)
+            link.teardown()
+        return waiting[1]
+
+    def _from_link(self, data, packet):
+        # What comes over a link the collector set up: an LXMF message, with
+        # the address it is for in front. LXMF reads it and checks its
+        # signature against the sender's announce.
+        packet.prove()
+        try:
+            message = self.LXMF.LXMessage.unpack_from_bytes(data)
+        except Exception as e:
+            self.log("something over a link that is no LXMF message: ignored (%s)" % e)
+            return
+        if message.destination_hash != self.address:
+            self.log("a message over a link for somebody else: ignored")
+            return
+        self._delivered(message)
+
     def pull(self, node, timeout=120):
         """Asks a Node and records what came of it. True when it answered with telemetry the table can read."""
         started = time.time()
         node.requests += 1
         node.confirmed_after = None
+        over = node.way if self.delivery == "auto" else self.delivery
+        node.asked_over = over
+        node.link_up = None
         this = {"open": True, "answered": False}
+
+        def link_up(up):
+            node.link_up = up
 
         def confirmed():
             # Counted whenever it comes. It is the request's time while the
@@ -460,12 +542,23 @@ class Collector:
             if late:
                 self.log("%s: confirmed a request late, %.0f s after it" % (node.name, after))
 
-        telemetry = self.request(node.address, timeout, confirmed)
+        telemetry = self.request(node.address, timeout, confirmed, over, link_up)
+        left = timeout - (time.time() - started)
+        if telemetry is None and self.delivery == "auto" and over == "link" and node.link_up is False and left >= 1:
+            # No link came up: firmware up to 2.0.5 takes none. The same
+            # request goes in a packet, in what is left of its time.
+            over = node.asked_over = "packet"
+            telemetry = self.request(node.address, left, confirmed, over)
         answered = telemetry is not None and take_reply(node, telemetry, started, self.log)
         with self.lock:
             this["open"], this["answered"] = False, answered
-        if not answered:
+        if answered:
+            node.over_link = over == "link"
+        else:
             node.up = False
+        # Left to choose, the collector asks a node the way it last answered,
+        # and the other way after a request it left unanswered.
+        node.way = over if answered else ("packet" if over == "link" else "link")
         return answered
 
 
@@ -484,6 +577,22 @@ def take_reply(node, telemetry, asked_at, log, now=None):
     node.last_reply = time.time() if now is None else now
     node.duration = node.last_reply - asked_at
     return True
+
+
+def outcome_text(node, answered):
+    """What came of a node's last request, for the log."""
+    on_link = getattr(node, "asked_over", "packet") == "link"
+    no_link = getattr(node, "link_up", None) is False
+    if on_link and no_link and not answered:
+        return "no answer: the link to it did not come up"
+    # Left to choose, the collector sent it in a packet after all.
+    fell_back = " (no link to it came up)" if no_link else ""
+    if answered:
+        return "answered in %.1f s%s%s" % (node.duration, " over a link" if on_link else "", fell_back)
+    way = " over a link" if on_link else ""
+    if node.confirmed_after is None:
+        return "no answer%s, request not confirmed%s" % (way, fell_back)
+    return "no answer%s, request confirmed after %.1f s%s" % (way, node.confirmed_after, fell_back)
 
 
 def announce_due(now, announced_at, sooner=False):
@@ -530,13 +639,7 @@ def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None,
         node.asked_at = clock()
         answered = collector.pull(node, timeout)
         node.late = False
-        if answered:
-            outcome = "answered in %.1f s" % node.duration
-        elif node.confirmed_after is None:
-            outcome = "no answer, request not confirmed"
-        else:
-            outcome = "no answer, request confirmed after %.1f s" % node.confirmed_after
-        collector.log("%s: %s%s" % (node.name, outcome, "" if request == 1 else " (request %d of this round)" % request))
+        collector.log("%s: %s%s" % (node.name, outcome_text(node, answered), "" if request == 1 else " (request %d of this round)" % request))
         settled(node, answered, answering)
         return answered
 
@@ -620,6 +723,10 @@ def main():
     parser.add_argument("--retry-after", default=",".join("%d" % wait for wait in RETRY_AFTER), metavar="SECONDS[,SECONDS...]",
                         help="serve: how long to wait before asking again a node that left a request unanswered, one wait a retry, "
                              "within the round (default %(default)s; 'none' for no retries)")
+    parser.add_argument("--delivery", choices=DELIVERIES, default="auto",
+                        help="how a request goes to a node: in a 'packet' of its own; over a 'link' to the node, answered on the "
+                             "link, which needs no route from the node back to the collector (firmware after 2.0.5); or 'auto' "
+                             "(default): the way the node last answered, and the other way after a request it left unanswered")
     parser.add_argument("--markdown", action="store_true", help="table: as the Markdown table in TELEMETRY.md")
     arguments = parser.parse_args()
 
@@ -632,7 +739,7 @@ def main():
 
     if arguments.storage is None:
         arguments.storage = default_storage(log)
-    collector = Collector(arguments.storage, arguments.rns_config, log=log)
+    collector = Collector(arguments.storage, arguments.rns_config, log=log, delivery=arguments.delivery)
     if arguments.command == "address":
         print(collector.address.hex())
         return 0

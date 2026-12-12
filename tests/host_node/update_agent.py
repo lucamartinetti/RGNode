@@ -90,6 +90,7 @@ def main():
     parser.add_argument("--workdir", required=True, help="this instance's Reticulum directory; its log goes there")
     parser.add_argument("--storage", required=True, help="where the updater keeps its identity")
     parser.add_argument("--announce", choices=("again", "once", "never"), default="again", help="as the updater's --announce")
+    parser.add_argument("--delivery", choices=rgnode_update.DELIVERIES, default="packet", help="as the updater's --delivery")
     args = parser.parse_args()
 
     random.seed(20261129)
@@ -108,6 +109,7 @@ def main():
     updater.answer_wait = 6
     updater.ask_again_after = (6, 6, 10, 10, 20)
     updater.announcing = args.announce
+    updater.delivery = args.delivery
     time.sleep(1.5)  # the interfaces coming up
     if updater.announcing != "never":
         updater.announce()

@@ -7,7 +7,19 @@ commands on stdin, one per line, and answers each with a JSON event that
 carries the command's `id`.
 
 Commands:
-    pull {address, timeout}     ask a node as the collector does
+    pull {address, timeout, over, keep, way}
+                                ask a node as the collector does. over is
+                                "packet" (default), "link" or "auto"; with
+                                keep, what the collector knows of the node
+                                is kept for the next pull of it; way sets
+                                the way "auto" starts with
+    direct {address, timeout}   ask it as LXMF's direct delivery does, left
+                                to LXMF: a link, the request, and only then
+                                who the collector is
+    links {address, count, timeout}
+                                set up that many links to the node at once,
+                                say nothing on them, and count those that
+                                come up
     raw {address, timeout, kind, as}
                                 send a request in a packet of its own and
                                 watch what comes back. kind is
@@ -16,10 +28,21 @@ Commands:
                                   "old"     a request dated before the last one
                                   "forged"  a request that says it is from
                                             the address `as`, signed by this collector
+                                  "make"    a fresh request, written and not
+                                            sent: the event has its `content`
+    replay {address, content, timeout}
+                                set up a link to the node, say nothing of
+                                who this is, and send `content` over it:
+                                somebody else's request, recorded
     announce                    announce the collector
     quit
-Events: ready {address}; pull {answered, metrics, seconds};
-        raw {proved, replied}.
+Events: ready {address}; pull {answered, metrics, seconds, confirmed,
+        over, link_up, way}; raw {proved, replied}; direct {delivered,
+        replied, seconds}; links {up, closed}; replay {up, proved,
+        on_link}.
+
+--quiet: the collector never announces itself, so nobody holds its key or a
+route to it.
 
 Needs rns 1.6.1 and lxmf 1.3.1, or later.
 """
@@ -53,6 +76,7 @@ def main():
     parser.add_argument("--config", required=True, help="a Reticulum config file")
     parser.add_argument("--workdir", required=True, help="this instance's Reticulum directory; its log goes there")
     parser.add_argument("--storage", required=True, help="where the collector keeps its identity")
+    parser.add_argument("--quiet", action="store_true", help="never announce the collector")
     args = parser.parse_args()
 
     os.makedirs(args.workdir, exist_ok=True)
@@ -62,8 +86,10 @@ def main():
     collector = rgnode_telemetry.Collector(args.storage, name=args.name, reticulum=reticulum,
                                            log=lambda text: (log.write(text + "\n"), log.flush()))
     time.sleep(1.5)  # the interfaces coming up
-    collector.announce()
+    if not args.quiet:
+        collector.announce()
     emit(event="ready", name=args.name, address=collector.address.hex())
+    kept = {}  # node address -> what the collector knows of it, for pulls that keep it
 
     last = {}  # what the last raw request was: its content and its time
 
@@ -100,6 +126,8 @@ def main():
             if kind == "new":
                 last["content"] = content
                 last["timestamp"] = timestamp
+            if kind == "make":
+                return dict(proved=False, replied=False, content=content.hex())
 
         waiting = [threading.Event(), None]
         with collector.lock:
@@ -117,6 +145,71 @@ def main():
         proved = bool(receipt) and receipt.get_status() == RNS.PacketReceipt.DELIVERED
         return dict(proved=proved, replied=waiting[1] is not None)
 
+    def direct(command):
+        # LXMF's own direct delivery, as Sideband uses it: LXMF sets up the
+        # link, sends the request, and shows who it is on the link once the
+        # request was acknowledged. The reply comes back on the link.
+        address = bytes.fromhex(command["address"])
+        timeout = command.get("timeout", 30)
+        node = node_destination(address, timeout)
+        if node is None:
+            return dict(delivered=False, replied=False, error="the node's announce did not come")
+        fields = {rgnode_telemetry.FIELD_COMMANDS: [{rgnode_telemetry.COMMAND_TELEMETRY_REQUEST: [time.time(), False]}]}
+        message = LXMF.LXMessage(node, collector.destination, "", fields=fields, desired_method=LXMF.LXMessage.DIRECT)
+        delivered = threading.Event()
+        message.register_delivery_callback(lambda message: delivered.set())
+        waiting = [threading.Event(), None]
+        with collector.lock:
+            collector.waiting[address] = waiting
+        started = time.time()
+        collector.router.handle_outbound(message)
+        waiting[0].wait(timeout)
+        seconds = round(time.time() - started, 2)
+        with collector.lock:
+            collector.waiting.pop(address, None)
+        link = collector.router.direct_links.get(address)
+        if link is not None:
+            link.teardown()
+        return dict(delivered=delivered.is_set(), replied=waiting[1] is not None, seconds=seconds)
+
+    def replay(command):
+        address = bytes.fromhex(command["address"])
+        timeout = command.get("timeout", 30)
+        node = node_destination(address, timeout)
+        if node is None:
+            return dict(up=False, proved=False, on_link=0, error="the node's announce did not come")
+        settled = threading.Event()
+        came = []
+        link = RNS.Link(node, established_callback=lambda link: settled.set(), closed_callback=lambda link: settled.set())
+        settled.wait(timeout)
+        if link.status != RNS.Link.ACTIVE:
+            return dict(up=False, proved=False, on_link=0)
+        link.set_packet_callback(lambda data, packet: came.append(len(data)))
+        receipt = RNS.Packet(link, address + bytes.fromhex(command["content"])).send()
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.2)
+        proved = bool(receipt) and receipt.get_status() == RNS.PacketReceipt.DELIVERED
+        closed = link.status == RNS.Link.CLOSED
+        link.teardown()
+        return dict(up=True, proved=proved, on_link=len(came), closed=closed)
+
+    def links(command):
+        address = bytes.fromhex(command["address"])
+        timeout = command.get("timeout", 20)
+        node = node_destination(address, timeout)
+        if node is None:
+            return dict(up=0, closed=0, error="the node's announce did not come")
+        made = [RNS.Link(node) for _ in range(command.get("count", 1))]
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.2)
+        up = sum(1 for link in made if link.status == RNS.Link.ACTIVE)
+        closed = sum(1 for link in made if link.status == RNS.Link.CLOSED)
+        for link in made:
+            link.teardown()
+        return dict(up=up, closed=closed)
+
     for line in sys.stdin:
         try:
             command = json.loads(line)
@@ -124,17 +217,33 @@ def main():
             continue
         cmd = command.get("cmd")
         if cmd == "pull":
-            node = rgnode_telemetry.Node("node", bytes.fromhex(command["address"]))
+            address = bytes.fromhex(command["address"])
+            node = kept.get(address) if command.get("keep") else None
+            if node is None:
+                node = rgnode_telemetry.Node("node", address)
+            if command.get("keep"):
+                kept[address] = node
+            if command.get("way"):
+                node.way = command["way"]
+            collector.delivery = command.get("over", "packet")
+            before = node.confirmed
             started = time.time()
             answered = collector.pull(node, command.get("timeout", 60))
             # The node's confirmation of an answered request can come a
             # moment after the answer.
             grace = time.time() + 2
-            while answered and node.confirmed == 0 and time.time() < grace:
+            while answered and node.confirmed == before and time.time() < grace:
                 time.sleep(0.05)
             metrics = {name + ("{%s}" % labels if labels else ""): value for (name, labels), value in node.metrics.items()}
             emit(event="pull", id=command.get("id"), answered=answered, metrics=metrics, seconds=round(time.time() - started, 2),
-                 confirmed=node.confirmed, confirmed_after=node.confirmed_after)
+                 confirmed=node.confirmed - before, confirmed_after=node.confirmed_after, over=node.asked_over,
+                 link_up=node.link_up, way=node.way, outcome=rgnode_telemetry.outcome_text(node, answered))
+        elif cmd == "direct":
+            emit(event="direct", id=command.get("id"), **direct(command))
+        elif cmd == "links":
+            emit(event="links", id=command.get("id"), **links(command))
+        elif cmd == "replay":
+            emit(event="replay", id=command.get("id"), **replay(command))
         elif cmd == "raw":
             emit(event="raw", id=command.get("id"), **raw(command))
         elif cmd == "announce":
