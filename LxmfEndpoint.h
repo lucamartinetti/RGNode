@@ -551,6 +551,14 @@ inline RNS::Identity shown_on(const RNS::Link& link, const RNS::Bytes& address) 
     return slot->link.get_remote_identity();
 }
 
+// Whether a message from the peer at `address` can be checked now: its key
+// is kept from before (`kept`), the other end of `link` has shown it, or it
+// came in an announce the node has heard.
+inline bool key_at_hand(const RNS::Identity& kept, const RNS::Bytes& address, const RNS::Link& link) {
+    if (kept || shown_on(link, address)) { return true; }
+    return (bool)RNS::Identity::recall(address);
+}
+
 enum class Over : uint8_t {
     Packet,     // in a packet of its own, along a route to the peer
     Link,       // on the link the message came over

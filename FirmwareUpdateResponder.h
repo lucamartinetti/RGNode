@@ -147,6 +147,32 @@ static void drop(const char* why) {
     }
 }
 
+// Whether a message's signature can be checked now: its updater's key is
+// kept, was shown on the link the message came over, or came in an announce.
+static bool can_be_checked(uint8_t updater, const RNS::Link& link) {
+    const lxmf_endpoint::Peer& peer = state->updaters[updater].peer;
+    return lxmf_endpoint::key_at_hand(peer.identity, peer.address, link);
+}
+
+// The place in the queue of the first message that waits there and can (or,
+// with `can` false, cannot) be checked now; -1: there is none.
+static int8_t first_waiting(bool can) {
+    for (uint8_t i = 0; i < state->queue_count; i++) {
+        const Waiting& slot = state->queue[(state->queue_head + i) % QUEUE];
+        if (can_be_checked(slot.updater, slot.link) == can) { return (int8_t)i; }
+    }
+    return -1;
+}
+
+// Takes the message at place `at` out of the queue; those behind it move up.
+static void take_out(uint8_t at) {
+    for (uint8_t i = at; i + 1 < state->queue_count; i++) {
+        state->queue[(state->queue_head + i) % QUEUE] = state->queue[(state->queue_head + i + 1) % QUEUE];
+    }
+    state->queue_count--;
+    state->queue[(state->queue_head + state->queue_count) % QUEUE] = Waiting();
+}
+
 // ─── A message arrives ──────────────────────────────────────────────────────
 // Called by LxmfEndpoint. An update message from a listed updater is this
 // file's to deal with; anything else is not. Only cheap checks here: a data
@@ -170,7 +196,15 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
         // worth a signature check, unless it asks for a status.
         if (!piece.report && !state->receiver.wants(piece)) { return true; }
     }
-    if (state->queue_count >= QUEUE) { drop("the queue is full"); return true; }
+    if (state->queue_count >= QUEUE) {
+        // Full. A message that can be checked takes the place of the first
+        // that cannot: a message under an updater's address takes no key to
+        // write, and eight of them would else keep the updater's own out.
+        const int8_t gives_way = can_be_checked((uint8_t)found, lxmf_endpoint::link_of(packet)) ? first_waiting(false) : -1;
+        drop(gives_way >= 0 ? "gave way to a message that can be checked" : "the queue is full");
+        if (gives_way < 0) { return true; }
+        take_out((uint8_t)gives_way);
+    }
     Waiting& slot = state->queue[(state->queue_head + state->queue_count) % QUEUE];
     slot.content = content;
     slot.packet = packet;
@@ -228,7 +262,13 @@ static void verify() {
     if (known == lxmf_endpoint::Known::Wrong) { drop("the updater's key is not its address's"); done(); return; }
     if (known == lxmf_endpoint::Known::NotYet) {
         // Its announce has not been heard; it was asked for. The message is
-        // kept a while.
+        // kept a while, unless one behind it can be checked now: the key of
+        // this one may never come.
+        if (first_waiting(true) >= 0) {
+            drop("gave way to a message that can be checked");
+            done();
+            return;
+        }
         if (!state->waiting) {
             state->waiting = true;
             state->wait_until = now + lxmf_endpoint::PEER_WAIT_S;

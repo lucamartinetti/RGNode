@@ -259,7 +259,9 @@ def gateway(binary, python, work, port, report):
         if not updater_ready or not stranger_ready:
             raise RuntimeError("an updater did not start")
 
-        node = Node(binary, work, "node", lan_port, wan_port, [updater_ready["address"]], public_key, images[0])
+        # The node lists a second updater, whose announce it never hears.
+        unheard = os.urandom(16).hex()
+        node = Node(binary, work, "node", lan_port, wan_port, [updater_ready["address"], unheard], public_key, images[0])
         address = node.address()
 
         # The first answer waits for the node's announce to reach the updater,
@@ -276,6 +278,18 @@ def gateway(binary, python, work, port, report):
         report.check("only-the-listed", answer["ok"] and not answer["replied"], "a stranger's status request: answered %s" % answer.get("replied"))
         answer = stranger.call("raw", 10, address=address, kind="forged", data="03", **{"as": updater_ready["address"]})
         report.check("forged", answer["ok"] and not answer["replied"], "a status request under the updater's address, signed by a stranger: answered %s" % answer.get("replied"))
+
+        # Messages the node cannot check, under the address of the updater it
+        # has never heard, wait for that updater's key: twenty seconds each,
+        # eight of them in the queue. The listed updater's own do not wait
+        # behind them.
+        flood = stranger.call("raw", 2, address=address, kind="forged", data="03", count=10, **{"as": unheard})
+        began = time.time()
+        status = updater.call("status", 30, address=address)
+        took = time.time() - began
+        report.check("not-kept-out", flood["ok"] and not flood["replied"] and status["ok"] and took < 15,
+                     "ten messages nobody can check, then the updater's status request: %s"
+                     % ("answered in %.1f s" % took if status["ok"] else status.get("error")))
 
         # A bundle for another board is refused.
         answer = updater.call("send", 60, address=address, bundle=other_board)

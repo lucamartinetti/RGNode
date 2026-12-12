@@ -188,12 +188,14 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
 
     if (!LxmfLite::has_telemetry_request(message.fields, message.fields_length)) { return false; }
     if (state->step != Step::Idle) {
-        // A request in a packet that waits for its requester's key gives way
-        // to one of the same requester's that comes over a link: there the
-        // requester can show its key itself.
-        const bool gives_way = state->step == Step::Verify && state->waiting && !state->link
-                               && state->requester == (uint8_t)found && lxmf_endpoint::link_of(packet);
-        reject(gives_way ? "gave way to a request over a link" : "busy with another request");
+        // One request is in hand at a time. One that waits for its
+        // requester's key gives way to one that can be checked now: a
+        // message under a requester's address takes no key to write, so the
+        // key of the one in hand may never come, and until the wait is over
+        // it would keep out every request that is what it says.
+        const bool gives_way = state->step == Step::Verify && state->waiting
+                               && lxmf_endpoint::key_at_hand(requester.identity, requester.address, lxmf_endpoint::link_of(packet));
+        reject(gives_way ? "gave way to a request that can be checked" : "busy with another request");
         if (!gives_way) { return true; }
         done();
     }
