@@ -211,6 +211,7 @@ def gateway(binary, python, work, port, report):
         report.check("answered", first["answered"], "%.1f s" % first["seconds"] if first["answered"] else "")
         if not first["answered"]:
             return
+        report.check("request-confirmed", first.get("confirmed") == 1, "the collector counts %r confirmed" % first.get("confirmed"))
         wrong = values_as_made_up(first["metrics"], backbone=True)
         report.check("values", not wrong, "; ".join(wrong))
         report.check("counts-its-replies", first["metrics"].get("rgnode_telemetry_replies_total") == replies,

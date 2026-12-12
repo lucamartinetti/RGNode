@@ -8,6 +8,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- `tools/rgnode_telemetry.py` records whether a node confirmed receiving a
+  request (LXMF's delivery proof): the new counter
+  `rgnode_telemetry_confirmed_total`, and in the log of `serve` "no answer,
+  request confirmed after … s" or "no answer, request not confirmed". A
+  request confirmed and not answered arrived, and its reply did not come
+  back; before, the two could not be told apart
+  ([TELEMETRY.md](TELEMETRY.md)).
+
 ### Fixed
 
 - A path request for the node's interface discovery address was answered

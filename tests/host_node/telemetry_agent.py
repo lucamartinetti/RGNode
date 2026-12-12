@@ -127,8 +127,14 @@ def main():
             node = rgnode_telemetry.Node("node", bytes.fromhex(command["address"]))
             started = time.time()
             answered = collector.pull(node, command.get("timeout", 60))
+            # The node's confirmation of an answered request can come a
+            # moment after the answer.
+            grace = time.time() + 2
+            while answered and node.confirmed == 0 and time.time() < grace:
+                time.sleep(0.05)
             metrics = {name + ("{%s}" % labels if labels else ""): value for (name, labels), value in node.metrics.items()}
-            emit(event="pull", id=command.get("id"), answered=answered, metrics=metrics, seconds=round(time.time() - started, 2))
+            emit(event="pull", id=command.get("id"), answered=answered, metrics=metrics, seconds=round(time.time() - started, 2),
+                 confirmed=node.confirmed, confirmed_after=node.confirmed_after)
         elif cmd == "raw":
             emit(event="raw", id=command.get("id"), **raw(command))
         elif cmd == "announce":
