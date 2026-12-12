@@ -12,6 +12,11 @@
 //  behind an LXMF address, checking a message's signature, and signing and
 //  sending a message that fits one packet.
 //
+//  A message comes in a packet of its own or over a link to the address, as
+//  LXMF's direct delivery sends it. One that came over a link is answered on
+//  that link, once its other end has shown who it is: the node then needs
+//  neither a route to whoever asked nor their announce (LXMF_LINKS.md).
+//
 //  This file knows Reticulum but not Arduino, so tests/host_node runs it on a
 //  host against Python LXMF. The formats are in RETICULUM_BEHAVIOUR.md §9.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -22,6 +27,7 @@
 #include <Identity.h>
 #include <Destination.h>
 #include <Packet.h>
+#include <Link.h>
 #include <Interface.h>
 #include <Transport.h>
 #include <Log.h>
@@ -29,9 +35,26 @@
 
 #include <stdint.h>
 #include <string.h>
+#include <set>
 #include <string>
 
 #include "LxmfLite.h"
+
+// 0: the address takes no links, only messages in a packet of their own, as
+// up to 2.0.5.
+#ifndef LXMF_LINKS
+#define LXMF_LINKS 1
+#endif
+// Tests shorten these (LINK_EVERY_S, LINK_STRANGER_S, LINK_IDLE_S below).
+#ifndef LXMF_LINK_EVERY_S
+#define LXMF_LINK_EVERY_S 60
+#endif
+#ifndef LXMF_LINK_STRANGER_S
+#define LXMF_LINK_STRANGER_S 30
+#endif
+#ifndef LXMF_LINK_IDLE_S
+#define LXMF_LINK_IDLE_S 300
+#endif
 
 namespace lxmf_endpoint {
 
@@ -51,6 +74,25 @@ static const double   MENTION_INTERVAL_S    = 30;
 static const double   ROUTE_ASK_INTERVAL_S  = 10 * 60;
 static const double   ROUTE_WAIT_S          = 10;
 static const double   ROUTE_DOUBT_S         = 2 * 60;
+// Links to the address (LXMF_LINKS.md). Kept at once, those being set up
+// among them:
+static const uint8_t  LINKS                 = 3;
+// A link request is answered with a proof before the node can know who
+// asks: this many at once, then one in LINK_EVERY_S.
+static const double   LINK_BURST            = 4;
+static const double   LINK_EVERY_S          = LXMF_LINK_EVERY_S;
+// A link whose other end has not shown, this long after it came up, that it
+// is somebody the node answers, is closed; so is one nothing has come over
+// for LINK_IDLE_S (keepalives are not something).
+static const double   LINK_STRANGER_S       = LXMF_LINK_STRANGER_S;
+static const double   LINK_IDLE_S           = LXMF_LINK_IDLE_S;
+// When a new link wants the place of one whose other end is known, that one
+// must have been quiet this long.
+static const double   LINK_SPARE_S          = 60;
+static const double   LINK_SETUP_S          = 30;    // a link has this long to come up before its place may go to another
+// An answer goes on a link no sooner than this after its other end showed
+// who it is: LXMF does that and only then starts to listen on the link.
+static const double   LINK_SETTLE_S         = 0.25;
 // The first announce waits for the radio and the backbone to come up.
 static const double   FIRST_ANNOUNCE_S      = 30;
 static const uint32_t DEFAULT_ANNOUNCE_INTERVAL_S = 2UL * 60UL * 60UL;
@@ -84,6 +126,14 @@ struct Peer {
 // handler is asked.
 typedef bool (*Handler)(const LxmfLite::Message& message, const RNS::Bytes& content, const RNS::Packet& packet);
 
+// A link to the address that is up.
+struct Held {
+    RNS::Link  link = {RNS::Type::NONE};
+    RNS::Bytes peer;             // whose LXMF address its other end has shown to be its own; empty: nobody's yet
+    double     up_at = 0;
+    double     shown_at = 0;
+};
+
 struct State {
     RNS::Destination destination = {RNS::Type::NONE};
     RNS::Bytes       announce_data;
@@ -95,6 +145,10 @@ struct State {
     RNS::Bytes       mentions[MENTIONS];
     uint8_t          mention_count = 0;
     uint32_t         unclaimed = 0;      // messages nobody here took
+    Held             links[LINKS];
+    double           link_requests_left = LINK_BURST;    // link requests the node may answer now
+    double           link_requests_counted_at = 0;
+    uint32_t         links_refused = 0;  // link requests not answered
 };
 
 // Made by begin(), so that a node with no use for an LXMF address holds none
@@ -106,7 +160,15 @@ inline uint32_t unclaimed() { return started() ? state->unclaimed : 0; }
 // The node's LXMF address; empty until begin().
 inline RNS::Bytes address() { return started() ? state->destination.hash() : RNS::Bytes(); }
 
-// Called by Transport with the packet's content, decrypted.
+// Not an LXMF message, or one nobody here answers. One in sixteen is logged.
+static void unclaimed_one() {
+    if (state->unclaimed++ % 16 == 0) {
+        RNS::notice("[LXMF] A message nobody here answers (" + std::to_string(state->unclaimed) + " so far)");
+    }
+}
+
+// Called by Transport with the packet's content, decrypted: the sender's
+// address, its signature, and the list.
 static void on_packet(const RNS::Bytes& content, const RNS::Packet& packet) {
     if (!started()) { return; }
     LxmfLite::Message message;
@@ -115,9 +177,165 @@ static void on_packet(const RNS::Bytes& content, const RNS::Packet& packet) {
             if (state->handlers[i](message, content, packet)) { return; }
         }
     }
-    // Not an LXMF message, or one nobody here answers. One in sixteen is logged.
-    if (state->unclaimed++ % 16 == 0) {
-        RNS::notice("[LXMF] A message nobody here answers (" + std::to_string(state->unclaimed) + " so far)");
+    unclaimed_one();
+}
+
+// ─── Links ──────────────────────────────────────────────────────────────────
+// LXMF's direct delivery: whoever writes to the node sets up a Reticulum
+// link to the address and sends the message over it, in one packet. Both
+// ends of a link send along the trail its request left, so an answer on the
+// link needs no route to whoever asked.
+//
+// Before the node can know who asks, a link request costs it a key
+// agreement, a signature and a proof on the air. So the requests it answers
+// are few (LINK_BURST, LINK_EVERY_S), and so are the links it keeps (LINKS).
+// What a link is good for is decided later, by what comes over it: a
+// message is taken by the same rules as one in a packet of its own, and an
+// answer goes on the link only when its other end has shown, with a
+// signature over the link's id (Reticulum's LINKIDENTIFY, which LXMF sends),
+// that it holds the key of the address the answer is for. A recorded
+// request sent over a link of somebody else's gets no answer on that link.
+
+// Whether `address` is somebody the node answers: a telemetry requester, an
+// updater. They are the addresses mentioned for the firewall, the node's own
+// first.
+static bool answered(const RNS::Bytes& address) {
+    for (uint8_t i = 1; i < state->mention_count; i++) {
+        if (state->mentions[i] == address) { return true; }
+    }
+    return false;
+}
+
+static Held* held(const RNS::Link& link) {
+    if (!started() || !link) { return nullptr; }
+    for (uint8_t i = 0; i < LINKS; i++) {
+        if (state->links[i].link && state->links[i].link.link_id() == link.link_id()) { return &state->links[i]; }
+    }
+    return nullptr;
+}
+
+static void close_link(RNS::Link link, const char* why) {
+    RNS::verbose(std::string("[LXMF] Link ") + link.link_id().toHex().substr(0, 8) + " closed: " + why);
+    link.teardown();
+}
+
+// Makes room for one more link: true when there is room, or was made. The
+// link that goes is one that did not come up in LINK_SETUP_S, the oldest
+// first; then the one of somebody known that has been quiet longest, if
+// that is LINK_SPARE_S or more. A link that is being set up, or is up and
+// waits for its other end to say who it is, keeps its place: the node has
+// answered its request, and whoever asks next cannot tell the node that
+// they matter more. Such a link is gone in half a minute if nothing comes
+// of it (LINK_SETUP_S, LINK_STRANGER_S).
+static bool room_for_a_link() {
+    const std::set<RNS::Link> links(state->destination.links());
+    if (links.size() < LINKS) { return true; }
+    const double now = RNS::Utilities::OS::time();
+    RNS::Link going = {RNS::Type::NONE};
+    int rank = 0;
+    double key = 0;
+    for (const RNS::Link& link : links) {
+        RNS::Link candidate(link);
+        const Held* slot = held(candidate);
+        int its_rank;
+        double its_key;
+        if (slot == nullptr) {
+            if (now - candidate.request_time() < LINK_SETUP_S) { continue; }
+            its_rank = 2;
+            its_key = -candidate.request_time();
+        }
+        else if (!slot->peer) { continue; }
+        else {
+            const double quiet = candidate.no_data_for();
+            if (quiet < LINK_SPARE_S) { continue; }
+            its_rank = 1;
+            its_key = quiet;
+        }
+        if (!going || its_rank > rank || (its_rank == rank && its_key > key)) {
+            going = candidate;
+            rank = its_rank;
+            key = its_key;
+        }
+    }
+    if (!going) { return false; }
+    close_link(going, "its place goes to a new link");
+    return true;
+}
+
+// Called for every link request to the address, before anything is worked
+// out or sent for it.
+static bool on_link_request(const RNS::Packet& packet) {
+    if (!started()) { return false; }
+    const double now = RNS::Utilities::OS::time();
+    state->link_requests_left += (now - state->link_requests_counted_at) / LINK_EVERY_S;
+    if (state->link_requests_left > LINK_BURST) { state->link_requests_left = LINK_BURST; }
+    state->link_requests_counted_at = now;
+    if (state->link_requests_left < 1 || !room_for_a_link()) {
+        if (state->links_refused++ % 16 == 0) {
+            RNS::notice("[LXMF] A link request not answered: too many (" + std::to_string(state->links_refused) + " so far)");
+        }
+        return false;
+    }
+    state->link_requests_left -= 1;
+    return true;
+}
+
+// A message that came over a link: the address it is for, then what a
+// packet of its own holds.
+static void on_link_packet(const RNS::Bytes& content, const RNS::Packet& packet) {
+    if (!started()) { return; }
+    const RNS::Bytes& own = state->destination.hash();
+    if (content.size() <= LxmfLite::HASH_LENGTH || memcmp(content.data(), own.data(), LxmfLite::HASH_LENGTH) != 0) {
+        unclaimed_one();
+        return;
+    }
+    on_packet(content.mid(LxmfLite::HASH_LENGTH), packet);
+}
+
+// The link's other end has shown which identity is its own.
+static void on_link_shown(const RNS::Link& link, const RNS::Identity& identity) {
+    Held* slot = held(link);
+    if (slot == nullptr) { return; }
+    const RNS::Bytes address = RNS::Destination::hash(identity, "lxmf", "delivery");
+    if (!answered(address)) {
+        close_link(slot->link, "its other end is nobody the node answers");
+        return;
+    }
+    slot->peer = address;
+    slot->shown_at = RNS::Utilities::OS::time();
+    RNS::verbose("[LXMF] Link " + link.link_id().toHex().substr(0, 8) + " is " + address.toHex().substr(0, 8) + "'s");
+}
+
+static void on_link_closed(RNS::Link& link) {
+    Held* slot = held(link);
+    if (slot != nullptr) { *slot = Held(); }
+}
+
+static void on_link_up(RNS::Link& link) {
+    if (!started()) { return; }
+    for (uint8_t i = 0; i < LINKS; i++) {
+        if (state->links[i].link) { continue; }
+        state->links[i].link = link;
+        state->links[i].up_at = RNS::Utilities::OS::time();
+        link.set_packet_callback(on_link_packet);
+        link.set_remote_identified_callback(on_link_shown);
+        link.set_link_closed_callback(on_link_closed);
+        RNS::verbose("[LXMF] Link " + link.link_id().toHex().substr(0, 8) + " is up");
+        return;
+    }
+    // No place for it: more links came up than are kept.
+    link.teardown();
+}
+
+// Closes the links nobody has a use for.
+static void tend_links() {
+    const double now = RNS::Utilities::OS::time();
+    for (uint8_t i = 0; i < LINKS; i++) {
+        Held& slot = state->links[i];
+        if (!slot.link) { continue; }
+        if (slot.link.status() == RNS::Type::Link::CLOSED) { slot = Held(); continue; }
+        if (!slot.peer && now - slot.up_at > LINK_STRANGER_S) { close_link(slot.link, "its other end did not say who it is"); continue; }
+        if (slot.link.no_data_for() > LINK_IDLE_S) { close_link(slot.link, "nothing came over it"); }
     }
 }
 
@@ -130,7 +348,13 @@ inline bool begin(const char* name, uint32_t announce_interval_s) {
 
     state = new State();
     state->destination = RNS::Destination(RNS::Transport::identity(), RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "lxmf", "delivery");
+#if LXMF_LINKS
+    state->destination.accepts_links(true);
+    state->destination.set_link_requested_callback(on_link_request);
+    state->destination.set_link_established_callback(on_link_up);
+#else
     state->destination.accepts_links(false);
+#endif
     state->destination.set_packet_callback(on_packet);
 
     if (name == nullptr) { name = ""; }
@@ -145,6 +369,7 @@ inline bool begin(const char* name, uint32_t announce_interval_s) {
     const double now = RNS::Utilities::OS::time();
     state->next_announce = now + FIRST_ANNOUNCE_S;
     state->next_mention = now;
+    state->link_requests_counted_at = now;
     state->mentions[state->mention_count++] = state->destination.hash();
     return true;
 }
@@ -166,10 +391,13 @@ inline void mention(const RNS::Bytes& address) {
     state->mentions[state->mention_count++] = address;
 }
 
-// Call from the main loop: an announce that is due, or the firewall mentions.
-inline void loop() {
-    if (!started()) { return; }
+// Call from the main loop, on every pass: the links' upkeep, the firewall
+// mentions, an announce that is due. True when it announced: that is a
+// signature, and the caller leaves its own work to the next pass.
+inline bool loop() {
+    if (!started()) { return false; }
     const double now = RNS::Utilities::OS::time();
+    tend_links();
     if (now >= state->next_mention) {
         state->next_mention = now + MENTION_INTERVAL_S;
         for (uint8_t i = 0; i < state->mention_count; i++) {
@@ -180,7 +408,9 @@ inline void loop() {
         state->next_announce = now + state->announce_interval_s;
         RNS::verbose("[LXMF] Announcing " + state->destination.hash().toHex().substr(0, 8));
         state->destination.announce(state->announce_data);
+        return true;
     }
+    return false;
 }
 
 // ─── Writing back to somebody ───────────────────────────────────────────────
@@ -309,16 +539,73 @@ inline void sent(const RNS::Bytes& address, WayBack& way, const RNS::Packet& pac
     way.told = false;
 }
 
+// ─── Answering on a link ────────────────────────────────────────────────────
+
+// The link a message came over; none when it came in a packet of its own.
+inline RNS::Link link_of(const RNS::Packet& packet) {
+    if (!packet || packet.destination_type() != RNS::Type::Destination::LINK) { return {RNS::Type::NONE}; }
+    return packet.link();
+}
+
+// The key of the peer at `address`, when the other end of `link` has shown
+// it to be its own; none otherwise.
+inline RNS::Identity shown_on(const RNS::Link& link, const RNS::Bytes& address) {
+    Held* slot = held(link);
+    if (slot == nullptr || slot->peer != address) { return {RNS::Type::NONE}; }
+    return slot->link.get_remote_identity();
+}
+
+// Whether a message from the peer at `address` can be checked now: its key
+// is kept from before (`kept`), the other end of `link` has shown it, or it
+// came in an announce the node has heard.
+inline bool key_at_hand(const RNS::Identity& kept, const RNS::Bytes& address, const RNS::Link& link) {
+    if (kept || shown_on(link, address)) { return true; }
+    return (bool)RNS::Identity::recall(address);
+}
+
+enum class Over : uint8_t {
+    Packet,     // in a packet of its own, along a route to the peer
+    Link,       // on the link the message came over
+    Wait,       // not yet: the link's other end may still show who it is
+};
+
+// How the answer to a message goes that came over `link` at `received_at`
+// from the peer at `address`. On the link when its other end has shown that
+// it is that peer; LXMF shows it once its first message on the link has been
+// acknowledged, so the answer waits PEER_WAIT_S for that. Otherwise, and
+// when the link is gone, as an answer to a message in a packet goes.
+inline Over answer_over(const RNS::Link& link, const RNS::Bytes& address, double received_at) {
+    Held* slot = held(link);
+    if (slot == nullptr || slot->link.status() != RNS::Type::Link::ACTIVE) { return Over::Packet; }
+    const double now = RNS::Utilities::OS::time();
+    if (slot->peer == address) { return now - slot->shown_at >= LINK_SETTLE_S ? Over::Link : Over::Wait; }
+    if (slot->peer) { return Over::Packet; }
+    return now - received_at < PEER_WAIT_S ? Over::Wait : Over::Packet;
+}
+
+// Sends what sign_for() made on a link: the peer's address in front, as
+// LXMF has a message on a link. Not sent again.
+inline bool send_on(const RNS::Link& link, const RNS::Bytes& address, const RNS::Bytes& message) {
+    Held* slot = held(link);
+    if (slot == nullptr) { return false; }
+    RNS::Packet packet(slot->link, address + message);
+    packet.send();
+    return packet.sent();
+}
+
 enum class Known : uint8_t {
     Yes,
     NotYet,     // its announce has not been heard; it was asked for
     Wrong,      // the key heard is not this address's
 };
 
-// The key behind a peer's address, from its announce.
-inline Known know(Peer& peer) {
+// The key behind a peer's address: the one the other end of `link` has shown
+// to be its own, when the message came over a link and it has; else from
+// the peer's announce.
+inline Known know(Peer& peer, const RNS::Link& link = {RNS::Type::NONE}) {
     if (peer.identity) { return Known::Yes; }
-    peer.identity = RNS::Identity::recall(peer.address);
+    peer.identity = shown_on(link, peer.address);
+    if (!peer.identity) { peer.identity = RNS::Identity::recall(peer.address); }
     if (!peer.identity) {
         ask_for(peer);
         return Known::NotYet;

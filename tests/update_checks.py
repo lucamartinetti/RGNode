@@ -571,11 +571,112 @@ def wait_checks():
           "%d copies, %.2f s apart, %s" % (updater.copies, sent[1] - sent[0], updater.waited_long))
 
 
+def link_checks():
+    """Which way a message goes (--delivery): over a link to the node, or in a packet of its own."""
+    sent = []        # ("link" or "packet", the bytes)
+    links = []       # every link set up
+
+    class Link:
+        ACTIVE, CLOSED = 2, 4
+        comes_up = True
+
+        def __init__(self, destination, established_callback=None, closed_callback=None):
+            self.status = Link.ACTIVE if Link.comes_up else Link.CLOSED
+            self.identified = None
+            self.torn_down = False
+            links.append(self)
+            (established_callback if Link.comes_up else closed_callback)(self)
+
+        def set_packet_callback(self, callback):
+            self.callback = callback
+
+        def identify(self, identity):
+            self.identified = identity
+
+        def teardown(self):
+            self.torn_down = True
+            self.status = Link.CLOSED
+
+    class Packet:
+        def __init__(self, destination, data):
+            self.way = "link" if isinstance(destination, Link) else "packet"
+            self.data = data
+
+        def send(self):
+            sent.append((self.way, self.data))
+            return True
+
+    class Reticulum:
+        pass
+    Reticulum.Link, Reticulum.Packet = Link, Packet
+
+    class Destination:
+        hash = b"n" * 16
+
+    def updater_with(delivery):
+        updater = update.Updater.__new__(update.Updater)
+        updater.RNS = Reticulum
+        updater.delivery = delivery
+        updater.links = {}
+        updater.identity = "the updater's identity"
+        updater.hours = None
+        updater.sent = 0
+        updater.log = lambda text: None
+        del sent[:], links[:]
+        return updater
+
+    Link.comes_up = True
+    updater = updater_with("auto")
+    for _ in range(3):
+        updater.send_raw(Destination, b"content")
+    check("over a link when one comes up: set up once, the updater shown on it first, the node's address in front of each message",
+          len(links) == 1 and links[0].identified == updater.identity and sent == [("link", b"n" * 16 + b"content")] * 3, (len(links), sent))
+    updater.refresh_path = lambda address: update.Updater.refresh_path(updater, address)
+    updater.path_asked, updater.announcing = {Destination.hash: time.time()}, "never"
+    updater.refresh_path(Destination.hash)
+    check("one answer that did not come leaves the link", not links[0].torn_down and updater.links[Destination.hash]["link"] is links[0])
+    updater.refresh_path(Destination.hash)
+    updater.send_raw(Destination, b"content")
+    check("a second one closes it, and the next message sets up a new one", links[0].torn_down and len(links) == 2 and sent[-1][0] == "link")
+    Link.comes_up = False
+    links[1].status = Link.CLOSED
+    for _ in range(4):
+        updater.send_raw(Destination, b"content")
+    check("a node that took a link before is tried on every message while none comes up, and each message goes in a packet meanwhile",
+          len(links) == 6 and [way for way, _ in sent[-4:]] == ["packet"] * 4 and sent[-1][1] == b"content", (len(links), sent[-4:]))
+    updater.close_links()
+
+    updater = updater_with("auto")
+    for _ in range(5):
+        updater.send_raw(Destination, b"content")
+    check("a node that never took one (firmware up to 2.0.5): two tries, then packets without trying, for ten minutes",
+          len(links) == 2 and [way for way, _ in sent] == ["packet"] * 5, (len(links), sent))
+    updater.links[Destination.hash]["packets_until"] = time.time() - 1
+    Link.comes_up = True
+    updater.send_raw(Destination, b"content")
+    check("then a link is tried again, and used when it comes up", len(links) == 3 and sent[-1][0] == "link")
+
+    Link.comes_up = False
+    updater = updater_with("link")
+    for _ in range(3):
+        updater.send_raw(Destination, b"content")
+    check("told to use links: nothing goes in a packet, and every message tries", len(links) == 3 and sent == [] and updater.sent == 0, (len(links), sent))
+    updater = updater_with("packet")
+    updater.send_raw(Destination, b"content")
+    check("told to use packets: no link is set up", links == [] and sent == [("packet", b"content")])
+    Link.comes_up = True
+    updater = updater_with("auto")
+    updater.send_raw(Destination, b"content")
+    updater.close_links()
+    check("the links are closed at the end of a run", links[0].torn_down and updater.links[Destination.hash]["link"] is None)
+
+
 with tempfile.TemporaryDirectory() as work:
     delta, base, new = bundle_checks(work)
 message_checks()
 transfer_checks(delta)
 ticket_checks()
 wait_checks()
+link_checks()
 print("%d not as they should be" % len(failed) if failed else "all as they should be")
 sys.exit(1 if failed else 0)

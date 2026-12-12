@@ -48,6 +48,7 @@ Built on [microReticulum](https://github.com/attermann/microReticulum) (a C++ po
 - **ESP32 memory-optimized** — table sizes, timeouts, and caching tuned for the constrained MCU environment
 - **Dual board support** — supports both Heltec V3 (8MB flash) and V4 (16MB flash, 2MB PSRAM) with automatic board and PSRAM detection
 - **Telemetry over LXMF (optional)** — battery, uptime, airtime and traffic, sent on request to the LXMF addresses you list, and collected for Prometheus by `tools/rgnode_telemetry.py` ([TELEMETRY.md](TELEMETRY.md))
+- **Telemetry and updates over a link** — the node's LXMF address also takes its messages over a Reticulum link, as LXMF's direct delivery sends them, and answers on the link, which needs no route from the node back to whoever asks ([LXMF_LINKS.md](LXMF_LINKS.md))
 - **Firmware updates over LXMF (optional, V4)** — a signed update sent to the node in small pieces, also over LoRa, started on trial and given up for the old firmware unless it is confirmed ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md))
 - **Settings and a restart from the updater (V4, with firmware updates on)** — the address that may send a node firmware may also read its settings, change them and restart it; a change runs on trial, and the node puts the old values back by itself unless the change is confirmed, so one that cuts the node off undoes itself ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Settings and a restart")
 - **Airtime limit for traffic passing through** — frames passed on between two nodes more than one hop away wait while the node's LoRa airtime over the last hour is at the limit (10% unless set); its own frames, and those of its neighbours and clients, never do ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §11)
@@ -350,8 +351,8 @@ firewall ([CORE_PRINCIPLES.md](CORE_PRINCIPLES.md),
   mentions is whitelisted so the replies can come back.
 - **WAN** — the TCP backbone connections. Every packet is checked at
   reception, before it touches any table: it passes only if it carries a
-  whitelisted address, belongs to a link in the link table, or is a proof
-  for a packet this node forwarded. Unsolicited backbone announces never
+  whitelisted address, belongs to a link in the link table or to one that
+  ends at this node, or is a proof for a packet this node forwarded. Unsolicited backbone announces never
   reach the LAN.
 
 [CONTRACT_TESTS.md](CONTRACT_TESTS.md) tests both sides on the bench.
@@ -395,6 +396,7 @@ The ESP32-S3 has limited RAM compared to a desktop Reticulum node. Several custo
 | Known destinations | 100 | **24** | Identity cache; rarely need more on a transport node |
 | Max queued announces | 16 | **4** | Outbound announce queue; LoRa is slow, no point queuing many |
 | Max receipts | 1,024 | **20** | Packet receipt tracking |
+| Links to the node's LXMF address | Unbounded | **3**, and link requests answered four at once, then one a minute | A link request costs a key agreement, a signature and a proof on the air before the node can know who asks ([LXMF_LINKS.md](LXMF_LINKS.md)) |
 
 ### Timeout Reductions
 
@@ -521,7 +523,7 @@ main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
 | Run | What it checks |
 |-----|----------------|
 | `tests/host/run.sh` | The Reticulum stack (`lib/microReticulum`) built on Linux with AddressSanitizer and UndefinedBehaviorSanitizer: a node with fake LoRa and backbone interfaces, the firewall, the tables' limits, packets that used to crash it. Fetches the libraries at pinned commits first. |
-| `tests/fuzz/run.sh` | libFuzzer (clang) on what a node does with any frame from the air or a backbone, set up as a board is, on the LXMF reader, and on the files a node reads back at boot (path table, cached announces, known destinations). Starts from valid packets and files; inputs that once crashed it stay in `tests/fuzz/regressions/`. |
+| `tests/fuzz/run.sh` | libFuzzer (clang) on what a node does with any frame from the air or a backbone, set up as a board is, on what comes over a link to the node's LXMF address, on the LXMF reader, and on the files a node reads back at boot (path table, cached announces, known destinations). Starts from valid packets and files; inputs that once crashed it stay in `tests/fuzz/regressions/`. |
 | `tests/native/run.sh` | Code with no library behind it: LXMF and telemetry encoding, the battery guard's decisions, the announce gate, the portal's rules, reconnect backoff. |
 | `tests/collector_checks.py` | The telemetry collector. |
 | `tests/power_sim/run.sh`, `tests/qemu_power/run.sh` | The battery guard on a simulated solar node, and its board code on Espressif's QEMU (POWER_GUARD.md). |

@@ -2060,10 +2060,16 @@ static uint32_t ingress_dropped = 0;
 			// A link in the link table passed this filter when it was
 			// requested, and leaves the table when it goes stale, so its
 			// id stays known however many addresses the LAN mentions since.
+			// A link that ends at the node itself (to its LXMF address) is
+			// in neither list nor in the link table: its request passed
+			// because it named the node's address, and its packets name
+			// only the link.
 			auto wl_known = [&](const Bytes& addr) -> bool {
 				return wl_touch(_firewall_local_addresses, addr)
 				    || wl_touch(_firewall_mentioned_addresses, addr)
-				    || _link_table.find(addr) != _link_table.end();
+				    || _link_table.find(addr) != _link_table.end()
+				    || std::any_of(_active_links.begin(), _active_links.end(), [&](const Link& link) {
+					       return !link.initiator() && link.status() != Type::Link::CLOSED && link.link_id() == addr; });
 			};
 
 			// Tier 1: user-facing addresses (seeded + checked)

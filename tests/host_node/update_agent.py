@@ -17,14 +17,15 @@ Commands (address: the node's LXMF address; bundle: a bundle file):
     await_trial {address, bundle}
     confirm {address, bundle}
     cancel {address, bundle}
-    raw {address, kind, data, as, ticket}
+    raw {address, kind, data, as, ticket, count}
                         one message in a packet of its own, and whether an
                         answer came. With `ticket`, the node's ticket is put
                         after `data`. kind is
                           "new"     a message with `data` (hex) as its custom data
                           "again"   the last "new" message, once more
                           "forged"  one that says it is from the address `as`,
-                                    signed by this updater
+                                    signed by this updater; `count` of them,
+                                    each a message of its own (1)
     announce
     quit
 Every command takes `timeout`, in seconds. Events carry `ok`, and `error`
@@ -90,6 +91,7 @@ def main():
     parser.add_argument("--workdir", required=True, help="this instance's Reticulum directory; its log goes there")
     parser.add_argument("--storage", required=True, help="where the updater keeps its identity")
     parser.add_argument("--announce", choices=("again", "once", "never"), default="again", help="as the updater's --announce")
+    parser.add_argument("--delivery", choices=rgnode_update.DELIVERIES, default="packet", help="as the updater's --delivery")
     args = parser.parse_args()
 
     random.seed(20261129)
@@ -108,6 +110,7 @@ def main():
     updater.answer_wait = 6
     updater.ask_again_after = (6, 6, 10, 10, 20)
     updater.announcing = args.announce
+    updater.delivery = args.delivery
     time.sleep(1.5)  # the interfaces coming up
     if updater.announcing != "never":
         updater.announce()
@@ -129,12 +132,16 @@ def main():
             if command.get("ticket"):
                 data += updater.ticket(address).to_bytes(4, "big")
             if kind == "forged":
+                def forged(timestamp):
+                    packed = umsgpack.packb([timestamp, b"", b"", {rgnode_update.FIELD_CUSTOM_TYPE: rgnode_update.CUSTOM_TYPE,
+                                                                   rgnode_update.FIELD_CUSTOM_DATA: data}])
+                    source = bytes.fromhex(command["as"])
+                    hashed = address + source + packed
+                    return source + updater.identity.sign(hashed + RNS.Identity.full_hash(hashed)) + packed
                 timestamp = time.time()
-                packed = umsgpack.packb([timestamp, b"", b"", {rgnode_update.FIELD_CUSTOM_TYPE: rgnode_update.CUSTOM_TYPE,
-                                                               rgnode_update.FIELD_CUSTOM_DATA: data}])
-                source = bytes.fromhex(command["as"])
-                hashed = address + source + packed
-                content = source + updater.identity.sign(hashed + RNS.Identity.full_hash(hashed)) + packed
+                for more in range(1, command.get("count", 1)):
+                    updater.send_raw(node, forged(timestamp - more))
+                content = forged(timestamp)
             else:
                 content = updater.message(node, data)
                 last["content"] = content

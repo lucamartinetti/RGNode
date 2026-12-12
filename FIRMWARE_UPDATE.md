@@ -694,6 +694,13 @@ listed updaters and its custom type is `rgfw`. Nobody else is answered.
 - If the updater's announce has not been heard, the node asks for it and
   keeps the message for up to 20 seconds. A status is never sent without a
   path to the updater.
+- A message that waits for its updater's key holds up none whose key is at
+  hand: it is dropped once such a message is in the queue, and when the
+  queue is full, a message that can be checked takes the place of the
+  first that cannot. With two updaters listed, messages under the address
+  of one the node has never heard, which anybody can send, would otherwise
+  keep the other's waiting twenty seconds each, eight deep
+  ([LXMF_LINKS.md](LXMF_LINKS.md)).
 - An answer is sent with a receipt, and is not sent again. While the last
   answer to an updater went unacknowledged, the node keeps to the route of
   the updater's newest announce. If that is the route the answer took, it
@@ -703,6 +710,16 @@ listed updaters and its custom type is `rgfw`. Nobody else is answered.
   whose neighbour is gone, otherwise goes on answering along a route that
   no longer works
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back").
+- **Over a link.** The messages can also come over a Reticulum link to the
+  node's LXMF address, as LXMF's direct delivery sends them, and the
+  answers then go back on the link: they follow the trail the link's
+  request left and need no route to the updater, and the updater's
+  announce need not have been heard, since the updater shows its key on
+  the link. Everything else is the same: the listed updaters, the queue,
+  the signature check, the tickets. An answer goes on a link only when the
+  link's other end has shown that it is the updater the answer is for;
+  otherwise it goes in a packet, as above. The node keeps three links,
+  telemetry's among them ([LXMF_LINKS.md](LXMF_LINKS.md)).
 - **Answers to an updater are limited**: eight at once, then two a second.
   A recorded message sent again and again, which the tickets make harmless,
   gets no more than that; an updater asks for about one status a block.
@@ -741,6 +758,17 @@ is, so every command can be interrupted and run again.
   Without `--airtime`, when pieces of a block did not arrive the updater
   doubles the gap, up to a second: a node that checks signatures more slowly
   than the pieces come holds eight in its queue and drops the rest.
+- **Packet or link** (`--delivery`). `packet`: every message in a packet
+  of its own, answered the same way, as up to 2.0.5. `link`: over one link
+  to the node, set up with the first message and closed at the end of the
+  run, with the answers coming back on it. `auto`, the default: over a link
+  when one comes up, else in packets. A node that has never taken a link,
+  as one on firmware up to 2.0.5, is tried twice and then left on packets
+  for ten minutes. A node that has taken one is tried again with every
+  message, which meanwhile goes in a packet: it may be restarting. After
+  two answers that did not come over a link, the link is closed and the
+  next message sets up a new one. A link saves 16 bytes a message and costs
+  five frames once ([LXMF_LINKS.md](LXMF_LINKS.md)).
 - **No answer.** After 15 seconds, or three gaps, the updater asks for a
   status; then again after 30 seconds, 1, 2, 5, 10 and 30 minutes, and every
   30 minutes for `--patience` (6 hours by default). Where answers take
@@ -931,7 +959,9 @@ No board is needed for any of these.
   `tools/rgnode_update.py` against it over Python Reticulum and LXMF
   (`update_interop.py`), through a transport node that requires stamps: a
   transfer with pieces lost and the node restarted half way; start, trial and
-  confirmation; a stranger and a forged sender; a recorded activation played
+  confirmation; a stranger and a forged sender; ten messages under the
+  address of a listed updater the node has not heard, which do not keep
+  the other updater waiting; a recorded activation played
   back, which its used-up ticket makes count for nothing; an image that restarts on trial, and one nobody confirms, each going
   back to the old image; and a node with LoRa only, updated through a node
   with a backbone. Then the settings (`--only settings`): read, all of them
@@ -940,7 +970,9 @@ No board is needed for any of these.
   without refused; a restart on command, and its recording played back; a
   change undone by a restart during its trial, one cancelled, and one whose
   trial runs out; and an update sent afterwards. About fifteen minutes in
-  all.
+  all. `--delivery link` has every updater of the runs send over a link
+  (2026-12-12, rns 1.6.2, lxmf 1.3.2: as many checks as in packets, and
+  all as they should be).
 - `tests/qemu_update/run.sh` runs the update code on **an emulated ESP32-S3**
   (Espressif's QEMU) with the real bootloader, the V4's partition table and
   flash mode and 2 MB of PSRAM: a small program with `FwReceiver.h` and

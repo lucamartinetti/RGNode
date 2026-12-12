@@ -73,8 +73,9 @@ class Collector(Agent):
 
     ids = itertools.count(1)
 
-    def __init__(self, python, name, config_text, work, storage):
-        super().__init__(python, name, config_text, work, ("--storage", storage), script="telemetry_agent.py")
+    def __init__(self, python, name, config_text, work, storage, quiet=False):
+        super().__init__(python, name, config_text, work, ("--storage", storage) + (("--quiet",) if quiet else ()),
+                         script="telemetry_agent.py")
 
     def call(self, cmd, seconds, **params):
         call_id = next(Collector.ids)
@@ -85,8 +86,17 @@ class Collector(Agent):
             raise RuntimeError("%s did not answer %s" % (self.name, cmd))
         return answer
 
-    def pull(self, address, timeout):
-        return self.call("pull", timeout + 30, address=address, timeout=timeout)
+    def pull(self, address, timeout, **how):
+        return self.call("pull", timeout + 30, address=address, timeout=timeout, **how)
+
+    def direct(self, address, timeout):
+        return self.call("direct", timeout + 60, address=address, timeout=timeout)
+
+    def links(self, address, count, timeout):
+        return self.call("links", timeout + 60, address=address, count=count, timeout=timeout)
+
+    def replay(self, address, content, timeout):
+        return self.call("replay", 2 * timeout + 60, address=address, content=content, timeout=timeout)
 
     def raw(self, address, kind, timeout=12, **params):
         return self.call("raw", timeout + 60, address=address, kind=kind, timeout=timeout, **params)
@@ -323,11 +333,172 @@ def lora_only(binary, python, work, port, report):
         wrong = values_as_made_up(first["metrics"], backbone=False)
         report.check("values", not wrong, "; ".join(wrong))
 
+        # The same over a link, which passes through the node with the backbone.
+        time.sleep(REPLY_INTERVAL + 2)
+        linked = collector.pull(address, 60, over="link")
+        report.check("over-a-link", linked["answered"] and linked["link_up"], linked.get("outcome", ""))
+
         time.sleep(STALE_AFTER + 8)
         stale = collector.pull(address, 40)
         report.check("path-gone-stale", stale["answered"], "%.1f s" % stale["seconds"] if stale["answered"] else "no answer")
     finally:
         for node in nodes:
+            node.stop()
+        for agent in agents:
+            agent.stop()
+
+
+def links(binary, python, work, port, report):
+    """A node with a backbone, asked over a link (LXMF_LINKS.md)."""
+    lan_port, wan_port, far_port = port, port + 1, port + 2
+    agents = []
+    node = None
+
+    def said(pull):
+        return pull.get("outcome", "")
+
+    try:
+        # The server does not go looking for a path it does not hold (its
+        # listener is in Reticulum's default mode, not "gateway"): what the
+        # node asks about somebody who never announced gets no answer, as
+        # on a network where the requests reach a node and nothing of the
+        # requester does.
+        server = Agent(python, "server", config(True, tcp_server("backbone", wan_port) + tcp_server("far", far_port), True), work)
+        agents.append(server)
+        phone = Agent(python, "phone", config(False, tcp_server("lan", lan_port)), work)
+        agents.append(phone)
+        if not server.wait("ready", 30) or not phone.wait("ready", 30):
+            raise RuntimeError("the server or the phone did not start")
+        far = config(False, tcp_client("far", far_port))
+        collector = Collector(python, "collector", far, work, os.path.join(work, "collector-storage"))
+        # Listed on the node, and never announced: nobody holds its key or a route to it.
+        quiet = Collector(python, "quiet", far, work, os.path.join(work, "quiet-storage"), quiet=True)
+        stranger = Collector(python, "stranger", far, work, os.path.join(work, "stranger-storage"))
+        agents += [collector, quiet, stranger]
+        ready = [agent.wait("ready", 60) for agent in (collector, quiet, stranger)]
+        if not all(ready):
+            raise RuntimeError("a collector did not start")
+
+        node = Node(binary, work, "node", lan_port, wan_port, [ready[0]["address"], ready[1]["address"]])
+        address = node.telemetry_address()
+        replies = 0   # what the node has sent so far, as it counts them
+
+        first = collector.pull(address, 240)
+        report.check("answered", first["answered"], "in a packet, %.1f s" % first["seconds"] if first["answered"] else "")
+        if not first["answered"]:
+            return
+        replies += 1
+
+        # The same over a link: set up, the collector shown, the request, the
+        # reply on the link, the link closed.
+        time.sleep(REPLY_INTERVAL + 2)
+        linked = collector.pull(address, 30, over="link")
+        report.check("over-a-link", linked["answered"] and linked["link_up"] and linked["confirmed"] == 1, said(linked))
+        wrong = values_as_made_up(linked["metrics"], backbone=True) if linked["answered"] else ["no answer"]
+        report.check("link-values", not wrong and linked["metrics"].get("rgnode_telemetry_replies_total") == replies,
+                     "; ".join(wrong) or "replies before it %r" % linked["metrics"].get("rgnode_telemetry_replies_total"))
+        replies += 1 if linked["answered"] else 0
+
+        # A requester the node lists and has never heard announce: no key to
+        # check a packet's signature with, no route for a reply. On a link it
+        # shows its key itself, and the reply needs no route.
+        unheard = quiet.pull(address, 25)
+        report.check("unheard-in-a-packet", not unheard["answered"] and unheard["confirmed"] == 0, said(unheard))
+        heard = quiet.pull(address, 30, over="link")
+        report.check("unheard-over-a-link", heard["answered"] and heard["confirmed"] == 1, said(heard))
+        replies += 1 if heard["answered"] else 0
+
+        # Left to choose, the collector finds the way that works and stays on it.
+        time.sleep(REPLY_INTERVAL + 2)
+        one = quiet.pull(address, 25, over="auto", keep=True, way="packet")
+        two = quiet.pull(address, 30, over="auto", keep=True)
+        time.sleep(REPLY_INTERVAL + 2)
+        three = quiet.pull(address, 30, over="auto", keep=True)
+        report.check("finds-the-way", not one["answered"] and one["over"] == "packet" and two["answered"] and two["over"] == "link"
+                     and three["answered"] and three["over"] == "link",
+                     "; ".join("%s: %s" % (pull["over"], said(pull)) for pull in (one, two, three)))
+        replies += sum(1 for pull in (two, three) if pull["answered"])
+
+        # LXMF's own direct delivery, as Sideband sends by default: the link,
+        # the request, and who the sender is only once the request was
+        # acknowledged. The reply waits for that and comes on the link.
+        time.sleep(REPLY_INTERVAL + 2)
+        direct = collector.direct(address, 40)
+        report.check("lxmf-direct", direct["delivered"] and direct["replied"],
+                     "acknowledged %s, answered %s, %.1f s" % (direct["delivered"], direct["replied"], direct.get("seconds", 0)))
+        replies += 1 if direct["replied"] else 0
+
+        # Somebody the node does not list: its link comes up, is closed when
+        # it shows who it is, and its request is not answered.
+        unlisted = stranger.pull(address, 20, over="link")
+        closed = any("nobody the node answers" in line for line in node.lines())
+        report.check("stranger-link", not unlisted["answered"] and unlisted["link_up"] and unlisted["confirmed"] == 0 and closed,
+                     "%s; the node closed the link: %s" % (said(unlisted), closed))
+
+        # A listed requester's request, recorded and sent over somebody
+        # else's link: nothing comes back on that link. The reply goes to
+        # the requester, by its route.
+        time.sleep(REPLY_INTERVAL + 2)
+        recorded = collector.raw(address, "make", timeout=5)
+        replayed = stranger.replay(address, recorded["content"], 28)
+        report.check("replayed-on-a-link", replayed["up"] and replayed["on_link"] == 0,
+                     "link up %s, acknowledged %s, packets back on the link %d" % (replayed["up"], replayed["proved"], replayed["on_link"]))
+        replies += 1 if replayed["proved"] else 0
+
+        # More link requests at once than the node answers, with nothing
+        # said on the links: three links at most are kept.
+        flood = stranger.links(address, 12, 15)
+        refused = any("A link request not answered" in line for line in node.lines())
+        report.check("link-flood", 1 <= flood["up"] <= 3 and refused,
+                     "of 12 links %d up; the node left requests unanswered: %s" % (flood["up"], refused))
+        time.sleep(REPLY_INTERVAL + 2)
+        after = collector.pull(address, 30, over="link")
+        report.check("after-the-flood", after["answered"] and after["metrics"].get("rgnode_telemetry_replies_total") == replies,
+                     "%s; replies before it %r (expected %d)" % (said(after), after.get("metrics", {}).get("rgnode_telemetry_replies_total"), replies))
+    finally:
+        if node:
+            node.stop()
+        for agent in agents:
+            agent.stop()
+
+
+def links_off(binary, python, work, port, report):
+    """A node that takes no links, as firmware up to 2.0.5."""
+    lan_port, wan_port, far_port = port, port + 1, port + 2
+    agents = []
+    node = None
+    try:
+        server = Agent(python, "server", config(True, tcp_server("backbone", wan_port, "gateway") + tcp_server("far", far_port), True), work)
+        agents.append(server)
+        phone = Agent(python, "phone", config(False, tcp_server("lan", lan_port)), work)
+        agents.append(phone)
+        if not server.wait("ready", 30) or not phone.wait("ready", 30):
+            raise RuntimeError("the server or the phone did not start")
+        collector = Collector(python, "collector", config(False, tcp_client("far", far_port)), work, os.path.join(work, "collector-storage"))
+        agents.append(collector)
+        ready = collector.wait("ready", 60)
+        if not ready:
+            raise RuntimeError("the collector did not start")
+        node = Node(binary, work, "node", lan_port, wan_port, [ready["address"]])
+        address = node.telemetry_address()
+
+        first = collector.pull(address, 240)
+        report.check("answered", first["answered"], "in a packet, %.1f s" % first["seconds"] if first["answered"] else "")
+        if not first["answered"]:
+            return
+        time.sleep(REPLY_INTERVAL + 2)
+        linked = collector.pull(address, 30, over="link")
+        report.check("no-link", not linked["answered"] and linked["link_up"] is False, linked.get("outcome", ""))
+        # Left to choose, and started on a link: when none comes up the same
+        # request goes in a packet, and the collector stays with packets.
+        one = collector.pull(address, 60, over="auto", keep=True, way="link")
+        time.sleep(REPLY_INTERVAL + 2)
+        two = collector.pull(address, 30, over="auto", keep=True)
+        report.check("falls-back", one["answered"] and one["over"] == "packet" and one["link_up"] is False
+                     and two["answered"] and two["over"] == "packet" and two["link_up"] is None,
+                     "; ".join("%s: %s" % (pull["over"], pull.get("outcome", "")) for pull in (one, two)))
+    finally:
+        if node:
             node.stop()
         for agent in agents:
             agent.stop()
@@ -436,6 +607,8 @@ RUNS = [
     ("gateway", "a node with a backbone, asked from the backbone", gateway),
     ("lora-only", "a node with LoRa only, asked through a node with a backbone", lora_only),
     ("moved", "a node with LoRa only, moved, and then a neighbour that loses its uplink", moved),
+    ("links", "a node with a backbone, asked over a link", links),
+    ("links-off", "a node that takes no links, as firmware up to 2.0.5", links_off),
 ]
 
 
@@ -443,7 +616,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--node", required=True, help="host_node, built with -DTELEMETRY_REPLY_INTERVAL_S=%d" % REPLY_INTERVAL)
     parser.add_argument("--python", default=sys.executable, help="a Python with rns 1.6.1 and lxmf 1.3.1, or later")
-    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, moved (default: all)")
+    parser.add_argument("--node-no-links", help="host_node built with -DLXMF_LINKS=0 as well, for the run links-off (without it: not run)")
+    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, moved, links, links-off (default: all)")
     parser.add_argument("--base-port", type=int, default=4510)
     args = parser.parse_args()
 
@@ -456,12 +630,18 @@ def main():
     for key, title, run in RUNS:
         if only and key not in only:
             continue
+        binary = args.node
+        if key == "links-off":
+            if not args.node_no_links:
+                print("\n%s: not run (no --node-no-links)" % title, flush=True)
+                continue
+            binary = args.node_no_links
         work = os.path.join(work_root, key)
         os.makedirs(work)
         port += 10
         print("\n%s" % title, flush=True)
         try:
-            run(args.node, args.python, work, port, report)
+            run(binary, args.python, work, port, report)
         except RuntimeError as error:
             report.check("could-run", False, str(error))
 

@@ -111,6 +111,10 @@ def exposition_checks():
     check("what the collector counts itself carries no time",
           'rgnode_up{node="a"} 1\n' in text and 'rgnode_telemetry_requests_total{node="a"} 1\n' in text
           and 'rgnode_telemetry_last_reply_timestamp_seconds{node="a"} 1000.25\n' in text, text)
+    check("the way the last answer came is given out: in a packet of its own",
+          'rgnode_telemetry_reply_over_link{node="a"} 0\n' in text, text)
+    node.over_link = True
+    check("or over a link", 'rgnode_telemetry_reply_over_link{node="a"} 1\n' in collector.exposition([node], 2700, 1001.0))
     node.confirmed = 3
     check("the requests a node confirmed receiving are counted beside those it answered",
           'rgnode_telemetry_confirmed_total{node="a"} 3\n' in collector.exposition([node], 2700, 1001.0)
@@ -344,15 +348,23 @@ def late_checks(work):
     # proof), which comes on a thread of LXMF's, when it comes.
     class Asker:
         """As much of a Collector as pull() uses, with a request() that answers and confirms as told."""
-        def __init__(self):
+        def __init__(self, delivery="packet", links=True):
             self.lock, self.lines, self.confirm, self.plan = threading.Lock(), [], [], []
+            self.delivery = delivery
+            self.links = links       # whether a link to the node comes up
+            self.went = []           # how each request went
 
         def log(self, text):
             self.lines.append(text)
 
-        def request(self, address, timeout, confirmed):
+        def request(self, address, timeout, confirmed, over="packet", link_up=None):
             telemetry, confirm_now = self.plan.pop(0)
             self.confirm.append(confirmed)
+            self.went.append(over)
+            if over == "link":
+                link_up(self.links)
+                if not self.links:
+                    return None
             if confirm_now:
                 confirmed()
             return telemetry
@@ -379,6 +391,50 @@ def late_checks(work):
     check("an answered request whose confirmation comes after the answer: counted, nothing said",
           pull(asker, node, reading, False) is True and node.up is True and (asker.confirm[3]() or True)
           and node.confirmed == 4 and node.answers == 1 and asker.lines == [], (node.confirmed, asker.lines))
+
+    # The collector's own part: which way a request goes (--delivery).
+    asker, node = Asker("auto"), collector.Node("b", B)
+    for telemetry, confirm in ((reading, True), (None, True), (reading, True), (reading, True), (None, False), (reading, True)):
+        pull(asker, node, telemetry, confirm)
+    check("left to choose: in a packet first, the other way after a request left unanswered, and the way that was answered again",
+          asker.went == ["packet", "packet", "link", "link", "link", "packet"] and node.way == "packet", asker.went)
+    check("the last answer's way is kept for the metric", node.over_link is False and node.asked_over == "packet", (node.over_link, node.asked_over))
+    asker, node = Asker("auto"), collector.Node("b", B)
+    for telemetry, confirm in ((None, True), (reading, True), (None, False), (reading, True), (None, True), (None, True), (reading, True)):
+        pull(asker, node, telemetry, confirm)
+    check("a node that has never answered a packet stays on links after a request over one is lost",
+          asker.went == ["packet", "link", "link", "link", "link", "link", "link"] and node.way == "link" and node.answers == 3, asker.went)
+    asker, node = Asker("auto", links=False), collector.Node("b", B)
+    asker.plan = [(None, False), (None, False), (reading, True), (reading, True), (None, False), (None, False), (None, False)]
+    lines = []
+    for _ in range(5):
+        answered = collector.Collector.pull(asker, node, 120)
+        lines.append(collector.outcome_text(node, answered))
+    check("a node that takes no links (firmware up to 2.0.5): when no link comes up, the same request goes in a packet",
+          asker.went == ["packet", "link", "packet", "packet", "packet", "link", "packet"] and node.answers == 2 and node.requests == 5,
+          (asker.went, node.answers, node.requests))
+    check("and the log says so",
+          lines[0] == "no answer, request not confirmed" and lines[1].startswith("answered in ") and lines[1].endswith(" (no link to it came up)")
+          and lines[2].startswith("answered in ") and "link" not in lines[2] and lines[3] == "no answer, request not confirmed"
+          and lines[4] == "no answer, request not confirmed (no link to it came up)", lines)
+    check("an answer that came in a packet after all is not one over a link, and the next request tries a link again",
+          node.over_link is False and node.asked_over == "packet" and node.way == "link", (node.over_link, node.asked_over, node.way))
+    asker, node = Asker("link", links=False), collector.Node("b", B)
+    asker.plan = [(None, False)]
+    answered = collector.Collector.pull(asker, node, 120)
+    check("told to use links, a request whose link does not come up is not sent in a packet",
+          asker.went == ["link"] and not answered and collector.outcome_text(node, answered) == "no answer: the link to it did not come up", asker.went)
+    asker, node = Asker("link"), collector.Node("b", B)
+    first = pull(asker, node, None, True)
+    line = collector.outcome_text(node, first)
+    second = pull(asker, node, reading, True)
+    check("told to use links, it does, whatever came of the last request",
+          asker.went == ["link", "link"] and second and node.over_link and line.startswith("no answer over a link, request confirmed after ")
+          and collector.outcome_text(node, second).endswith(" over a link"), (asker.went, line))
+    asker, node = Asker("packet"), collector.Node("b", B)
+    pull(asker, node, None, False)
+    pull(asker, node, None, False)
+    check("told to use packets, it does", asker.went == ["packet", "packet"] and node.link_up is None, asker.went)
 
     # The collector's own part: what LXMF delivers.
     class Message:

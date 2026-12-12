@@ -113,6 +113,21 @@ the node's code and the collector are also tested on a host against LXMF
    announce it has not heard before brings it a new route
    ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back").
 
+   **Packet or link** (`--delivery`). A request goes in a packet of its
+   own, and so does the reply, which needs every node on the way back to
+   hold a route to the collector. Or the collector sets up a Reticulum link
+   to the node, as LXMF's direct delivery does, and request and reply both
+   go over it: the reply then follows the trail the link's request left,
+   and needs no route. A link costs five frames more a request
+   ([LXMF_LINKS.md](LXMF_LINKS.md)), and firmware up to 2.0.5 takes none.
+   Left to choose (`auto`, the default), the collector asks a node the way
+   the node last answered, in a packet to begin with, and over a link
+   after a request in a packet the node left unanswered. After one over a
+   link left unanswered it goes back to a packet only for a node that has
+   answered a packet since the collector started. When a link does not
+   come up, the request goes in a packet after all. `packet` and `link`
+   keep it to the one. The log says which way each request went.
+
    Before a request the collector makes sure it has a path to the node, and
    asks for one if not. LXMF would send its first copy without a path, look
    for one only afterwards and give up after a few copies; on a network
@@ -276,6 +291,7 @@ before the radio has measured it.
 | — | `rgnode_telemetry_requests_total` | counter | added by the collector | Requests the collector has sent to the node. |
 | — | `rgnode_telemetry_answers_total` | counter | added by the collector | Requests the node answered. |
 | — | `rgnode_telemetry_confirmed_total` | counter | added by the collector | Requests the node confirmed receiving, answered or not. |
+| — | `rgnode_telemetry_reply_over_link` | gauge | added by the collector | Whether the last answer came over a link (1) or in a packet of its own (0). |
 <!-- end of table -->
 
 Notes on some of them:
@@ -312,6 +328,13 @@ Notes on some of them:
   only, so one that comes later is not counted; one that comes after the
   collector gave the request up is counted, and the log says "confirmed a
   request late".
+- **`rgnode_telemetry_reply_over_link`** at 1 says the node's replies in
+  packets were not getting back and the collector went over to a link
+  (`--delivery auto`), or was told to use one. It is there once the node
+  has answered. With `--delivery link`, a request whose link did not come
+  up is in the log as "no answer: the link to it did not come up", and is
+  neither confirmed nor answered; with `auto` it went in a packet instead,
+  and the log line ends "(no link to it came up)".
 
 ## In the serial log
 
@@ -350,6 +373,14 @@ What that leaves open:
   requester and not to whoever played it.
 - **The values travel encrypted** to the requester's key. The request's
   size and timing, and that this address answers, are visible on the way.
+- **Anyone can ask the address for a link**, and the node answers a link
+  request before it can know who asks. It answers four at once and then one
+  a minute, keeps three links, and closes one whose other end has not shown
+  within 30 seconds that it is a listed requester. A request on a link is
+  held to the same checks, and its reply goes on the link only when the
+  link's other end has shown that it is the requester: a recorded request
+  sent over somebody else's link gets nothing there
+  ([LXMF_LINKS.md](LXMF_LINKS.md)).
 
 ## What it costs the node
 
@@ -367,13 +398,16 @@ Off, it costs one comparison per pass of the main loop.
 | Announce stamps | one more destination to make a network stamp for, once: some ten minutes of 2 ms slices, as for the others ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §8) |
 
 Asking a LoRa-only node every half hour at SF8 and 250 kHz comes to about a
-second of airtime per request and hop, a few hundredths of a percent.
+second of airtime per request and hop, a few hundredths of a percent. Over
+a link it is about two seconds, of which the node itself sends 0.8 where it
+sent 0.65 ([LXMF_LINKS.md](LXMF_LINKS.md)).
 
 ## Limits
 
-- **A phone cannot ask.** Sideband and Columba send their requests over a
-  link, which the node does not accept on this address. A collector has to
-  send its request in a single packet, as `rgnode_telemetry.py` does.
+- **A phone has not been tried.** Sideband and Columba send their requests
+  over a link. Up to 2.0.5 the node took none; now it does, and answers a
+  listed requester on it. That was run against Python LXMF's direct
+  delivery, which is what Sideband uses, and not against either app.
 - **The node has no clock.** The time in a reply is the time in the request
   plus what passed in between, so it is the collector's clock.
 - **A reply is one packet**, 284 bytes of telemetry at most. The table at

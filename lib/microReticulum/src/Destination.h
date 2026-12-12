@@ -66,8 +66,10 @@ namespace RNS {
 			//using packet = void(*)(uint8_t* data, uint16_t data_len, Packet *packet);
 			using packet = void(*)(const Bytes& data, const Packet& packet);
 			using proof_requested = bool(*)(const Packet& packet);
+			using link_requested = bool(*)(const Packet& packet);
 		public:
 			link_established _link_established = nullptr;
+			link_requested _link_requested = nullptr;
 			packet _packet = nullptr;
 			proof_requested _proof_requested = nullptr;
 		friend class Destination;
@@ -151,6 +153,18 @@ namespace RNS {
 
 		// Drops the answers to path requests kept (see announce()).
 		inline void clear_path_responses() { if (_object) { _object->_path_responses.clear(); } }
+
+		// Not Reticulum's: asked for every link request to a destination that
+		// accepts links, before anything is computed or sent for it. A request
+		// it says no to is dropped as if the destination took no links. For a
+		// node that has to bound the links it keeps and the proofs it sends
+		// (LXMF_LINKS.md).
+		inline void set_link_requested_callback(Callbacks::link_requested callback) {
+			assert(_object);
+			_object->_callbacks._link_requested = callback;
+		}
+		// The links to this destination: being set up, and up.
+		inline const std::set<Link>& links() const { assert(_object); return _object->_links; }
 
 		/*
 			Registers a function to be called when a link has been established to

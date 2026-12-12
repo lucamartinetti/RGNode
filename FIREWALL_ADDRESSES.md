@@ -116,7 +116,8 @@ Addresses matching `_control_hashes` (path.request, tunnel.synthesize) are **nev
 For every packet:
   1. Extract Tier 1 addresses (seed + check)
   2. any_known = any Tier 1 address is in WL#1 or WL#2,
-                 or is a link id in the link table
+                 or is a link id in the link table,
+                 or is the id of a link that ends at this node
   
   If backbone:
     PROOF answering us (destination in the reverse table, or one of our
@@ -165,3 +166,10 @@ Link ids are also known through the link table, which a link enters only
 when its request passed this filter and leaves when it goes stale — so a
 link keeps working however many new addresses the LAN mentions meanwhile
 (`wan-link-survives-churn` in [CONTRACT_TESTS.md](CONTRACT_TESTS.md)).
+
+A link that ends at the node itself, as one to its LXMF address
+([LXMF_LINKS.md](LXMF_LINKS.md)), is not in the link table, which holds the
+links that pass through. Its id is known for as long as the node keeps the
+link: the request passed this filter by naming an address of the node's
+own, and the packets after it name only the link
+(`tests/host/test_link_gate.cpp`).

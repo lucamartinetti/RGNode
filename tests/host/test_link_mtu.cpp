@@ -7,8 +7,12 @@
 // 500 bytes while the node used the larger MTU (upstream microReticulum
 // 5864a3c, c6ad560).
 //
-// None of the firmware's own destinations takes links today; this is the
-// library's part.
+//
+// And a request that asks for less than Reticulum's own 500 bytes, which no
+// Reticulum sends: the node worked out a negative MDU in an unsigned
+// (undefined, and 65,000 bytes or so in practice). Reticulum fails such a
+// request when the link's proof does not fit; the node drops it. Found by
+// tests/fuzz once the node's LXMF address took links (LXMF_LINKS.md).
 #include "harness.h"
 #include <Cryptography/Random.h>
 
@@ -101,6 +105,15 @@ int main() {
     proof = proof_data(lora.sent, link_id_of(request));
     CHECK(proof.size() == 99 && mtu_of(proof) == 500, "no MTU asked: 500 confirmed");
     CHECK(proof.size() == 99 && signed_by(identity, link_id_of(request), proof), "signed");
+
+    // Asking for less than Reticulum's MTU: no link, no proof.
+    for (uint32_t mtu : {1u, 8u, 49u, 499u}) {
+        request = link_request(open_out, signalling(mtu, 1));
+        const size_t links_before = RNS::Transport::get_active_links().size();
+        lora.receive(request);
+        CHECK(proof_data(lora.sent, link_id_of(request)).size() == 0
+              && RNS::Transport::get_active_links().size() == links_before, "an MTU below Reticulum's: no proof, no link");
+    }
 
     return host::report("test_link_mtu");
 }

@@ -99,6 +99,7 @@ struct State {
     uint8_t          requester = 0;
     bool             repeat = false;         // a copy of the request just answered: acknowledge only
     RNS::Packet      packet = {RNS::Type::NONE};
+    RNS::Link        link = {RNS::Type::NONE};   // the link it came over; none: in a packet of its own
     RNS::Bytes       id;
     RNS::Bytes       signature;
     RNS::Bytes       signed_part;
@@ -145,6 +146,7 @@ static void done() {
     state->repeat = false;
     state->waiting = false;
     state->packet = {RNS::Type::NONE};
+    state->link = {RNS::Type::NONE};
     state->id.clear();
     state->signature.clear();
     state->signed_part.clear();
@@ -185,7 +187,18 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
     Requester& requester = state->requesters[found];
 
     if (!LxmfLite::has_telemetry_request(message.fields, message.fields_length)) { return false; }
-    if (state->step != Step::Idle) { reject("busy with another request"); return true; }
+    if (state->step != Step::Idle) {
+        // One request is in hand at a time. One that waits for its
+        // requester's key gives way to one that can be checked now: a
+        // message under a requester's address takes no key to write, so the
+        // key of the one in hand may never come, and until the wait is over
+        // it would keep out every request that is what it says.
+        const bool gives_way = state->step == Step::Verify && state->waiting
+                               && lxmf_endpoint::key_at_hand(requester.identity, requester.address, lxmf_endpoint::link_of(packet));
+        reject(gives_way ? "gave way to a request that can be checked" : "busy with another request");
+        if (!gives_way) { return true; }
+        done();
+    }
 
     // The message's id: the hash of the two addresses and the list.
     RNS::Bytes hashed;
@@ -202,6 +215,7 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
         requester.repeat_proofs++;
         state->repeat = true;
         state->packet = packet;
+        state->link = lxmf_endpoint::link_of(packet);
         state->step = Step::Prove;
         return true;
     }
@@ -211,6 +225,7 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
     state->requester = (uint8_t)found;
     state->repeat = false;
     state->packet = packet;
+    state->link = lxmf_endpoint::link_of(packet);
     state->id = id;
     state->signature = RNS::Bytes(message.signature, LxmfLite::SIGNATURE_LENGTH);
     state->signed_part = hashed + id;
@@ -228,7 +243,10 @@ static void verify() {
     Requester& requester = state->requesters[state->requester];
     const double now = RNS::Utilities::OS::time();
     if (!requester.identity) {
-        requester.identity = RNS::Identity::recall(requester.address);
+        // Over a link: the key its other end has shown to be its own, if it
+        // has. Else the one from the requester's announce.
+        requester.identity = lxmf_endpoint::shown_on(state->link, requester.address);
+        if (!requester.identity) { requester.identity = RNS::Identity::recall(requester.address); }
         if (!requester.identity) {
             // Its announce has not been heard. Ask for it and keep the
             // request a while; LXMF sends the request again meanwhile.
@@ -270,13 +288,17 @@ static void verify() {
     requester.answered_at = now;
     // It came over this interface, so the paths back through it count as
     // fresh; unless the last reply went unacknowledged (LxmfEndpoint.h,
-    // "The way back").
-    lxmf_endpoint::heard(requester.address, requester.way, state->packet.receiving_interface());
+    // "The way back"). One that came over a link says nothing of the paths:
+    // its reply goes on the link.
+    if (!state->link) { lxmf_endpoint::heard(requester.address, requester.way, state->packet.receiving_interface()); }
     state->step = Step::Prove;
 }
 
 static void prove() {
-    state->packet.prove();
+    // A request whose link has gone since it came has nobody to acknowledge
+    // it to (Reticulum throws for a packet on a closed link). It is counted
+    // as answered already, and its reply goes in a packet (build()).
+    if (!state->link || state->link.status() == RNS::Type::Link::ACTIVE) { state->packet.prove(); }
     state->packet = {RNS::Type::NONE};
     if (state->repeat) { done(); return; }
     state->step = Step::Build;
@@ -285,11 +307,19 @@ static void prove() {
 static void build() {
     Requester& requester = state->requesters[state->requester];
     const double now = RNS::Utilities::OS::time();
+    // A request that came over a link is answered on it, once the link's
+    // other end has shown that it is the requester; no route is needed.
+    // Without that, or with the link gone, the reply goes as any other.
+    if (state->link) {
+        const lxmf_endpoint::Over over = lxmf_endpoint::answer_over(state->link, requester.address, state->received_at);
+        if (over == lxmf_endpoint::Over::Wait) { return; }
+        if (over == lxmf_endpoint::Over::Packet) { state->link = {RNS::Type::NONE}; }
+    }
     // The last reply went unacknowledged and a newer route was asked for:
     // this one waits a few seconds for it.
-    if (lxmf_endpoint::awaiting_route(requester.address, requester.way)) { return; }
+    if (!state->link && lxmf_endpoint::awaiting_route(requester.address, requester.way)) { return; }
     // Never without a path: a packet with none goes out on every interface.
-    if (!RNS::Transport::has_path(requester.address)) {
+    if (!state->link && !RNS::Transport::has_path(requester.address)) {
         if (!state->waiting) {
             state->waiting = true;
             state->wait_until = now + REQUESTER_WAIT_S;
@@ -339,24 +369,34 @@ static void build() {
 
 static void send() {
     Requester& requester = state->requesters[state->requester];
-    // With a receipt: the requester's LXMF acknowledges the packet, and a
-    // reply left unacknowledged is how the node learns that its route to
-    // the requester may no longer work. The reply is not sent again.
-    RNS::Packet reply(requester.delivery, state->reply, RNS::Type::Packet::DATA, RNS::Type::Packet::CONTEXT_NONE,
-                      RNS::Type::Transport::BROADCAST, RNS::Type::Packet::HEADER_1, {RNS::Bytes::NONE}, true);
     const uint64_t began = RNS::Utilities::OS::ltime();
-    reply.send();
-    const uint32_t send_ms = (uint32_t)(RNS::Utilities::OS::ltime() - began);
-    if (!reply.sent()) {
-        reject("the reply could not be sent");
-        done();
-        return;
+    const bool on_link = (bool)state->link;
+    if (on_link) {
+        if (!lxmf_endpoint::send_on(state->link, requester.address, state->reply)) {
+            reject("the reply could not be sent on the link");
+            done();
+            return;
+        }
     }
-    lxmf_endpoint::sent(requester.address, requester.way, reply);
+    else {
+        // With a receipt: the requester's LXMF acknowledges the packet, and a
+        // reply left unacknowledged is how the node learns that its route to
+        // the requester may no longer work. The reply is not sent again.
+        RNS::Packet reply(requester.delivery, state->reply, RNS::Type::Packet::DATA, RNS::Type::Packet::CONTEXT_NONE,
+                          RNS::Type::Transport::BROADCAST, RNS::Type::Packet::HEADER_1, {RNS::Bytes::NONE}, true);
+        reply.send();
+        if (!reply.sent()) {
+            reject("the reply could not be sent");
+            done();
+            return;
+        }
+        lxmf_endpoint::sent(requester.address, requester.way, reply);
+    }
+    const uint32_t send_ms = (uint32_t)(RNS::Utilities::OS::ltime() - began);
     state->replies++;
     // The times are what a board's signatures and key agreement cost it,
     // each in a pass of the loop of its own.
-    RNS::notice("[Telemetry] Reply to " + requester.address.toHex().substr(0, 8) + ": " + std::to_string(state->reply_values) + " values, "
+    RNS::notice("[Telemetry] Reply to " + requester.address.toHex().substr(0, 8) + (on_link ? " on its link: " : ": ") + std::to_string(state->reply_values) + " values, "
                 + std::to_string(state->reply.size()) + " bytes, "
                 + std::to_string((int)((RNS::Utilities::OS::time() - state->received_at) * 1000)) + " ms after the request (check "
                 + std::to_string(state->verify_ms) + ", proof " + std::to_string(state->prove_ms) + ", sign "
@@ -411,11 +451,16 @@ inline bool begin(const Settings& settings, Collect collect) {
     return true;
 }
 
-// Call from the main loop. Does one small thing: a step of the request in
-// hand, or what the node's LXMF address needs (an announce that is due, the
-// firewall mentions).
+// Call from the main loop. Looks after the node's LXMF address (its links,
+// the firewall mentions, an announce that is due) and does one step of the
+// request in hand; in a pass that announced, nothing more.
 inline void loop() {
     if (!started()) { return; }
+    // The address's upkeep on every pass, not only between requests: a
+    // request in hand can wait twenty seconds for a key or for a path, and
+    // whoever knows a requester's address can send one that does. The links
+    // are closed on time, and the announce goes out, all the same.
+    if (lxmf_endpoint::loop()) { return; }
 
     if (state->step != Step::Idle) {
         const uint64_t began = RNS::Utilities::OS::ltime();
@@ -434,10 +479,7 @@ inline void loop() {
             done();
         }
         if (took) { *took += (uint32_t)(RNS::Utilities::OS::ltime() - began); }
-        return;
     }
-
-    lxmf_endpoint::loop();
 }
 
 } // namespace telemetry

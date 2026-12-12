@@ -92,8 +92,12 @@ class Updater(Agent):
 
     ids = itertools.count(1)
 
+    # How every updater of a run sends: main() sets it from --delivery.
+    delivery = "packet"
+
     def __init__(self, python, name, config_text, work, storage, announce="again"):
-        super().__init__(python, name, config_text, work, ("--storage", storage, "--announce", announce), script="update_agent.py")
+        super().__init__(python, name, config_text, work,
+                         ("--storage", storage, "--announce", announce, "--delivery", Updater.delivery), script="update_agent.py")
 
     def begin(self, cmd, timeout=60, **params):
         """Starts a command and does not wait for it. Returns what result() takes."""
@@ -255,7 +259,9 @@ def gateway(binary, python, work, port, report):
         if not updater_ready or not stranger_ready:
             raise RuntimeError("an updater did not start")
 
-        node = Node(binary, work, "node", lan_port, wan_port, [updater_ready["address"]], public_key, images[0])
+        # The node lists a second updater, whose announce it never hears.
+        unheard = os.urandom(16).hex()
+        node = Node(binary, work, "node", lan_port, wan_port, [updater_ready["address"], unheard], public_key, images[0])
         address = node.address()
 
         # The first answer waits for the node's announce to reach the updater,
@@ -272,6 +278,18 @@ def gateway(binary, python, work, port, report):
         report.check("only-the-listed", answer["ok"] and not answer["replied"], "a stranger's status request: answered %s" % answer.get("replied"))
         answer = stranger.call("raw", 10, address=address, kind="forged", data="03", **{"as": updater_ready["address"]})
         report.check("forged", answer["ok"] and not answer["replied"], "a status request under the updater's address, signed by a stranger: answered %s" % answer.get("replied"))
+
+        # Messages the node cannot check, under the address of the updater it
+        # has never heard, wait for that updater's key: twenty seconds each,
+        # eight of them in the queue. The listed updater's own do not wait
+        # behind them.
+        flood = stranger.call("raw", 2, address=address, kind="forged", data="03", count=10, **{"as": unheard})
+        began = time.time()
+        status = updater.call("status", 30, address=address)
+        took = time.time() - began
+        report.check("not-kept-out", flood["ok"] and not flood["replied"] and status["ok"] and took < 15,
+                     "ten messages nobody can check, then the updater's status request: %s"
+                     % ("answered in %.1f s" % took if status["ok"] else status.get("error")))
 
         # A bundle for another board is refused.
         answer = updater.call("send", 60, address=address, bundle=other_board)
@@ -652,12 +670,15 @@ def main():
     parser.add_argument("--node", required=True, help="host_node, built with -DFWUPDATE_TRIAL_MINUTES_MIN=1")
     parser.add_argument("--python", default=sys.executable, help="a Python with rns 1.6.1, lxmf 1.3.1, cryptography and detools")
     parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, settings, quiet, one-run (default: all)")
+    parser.add_argument("--delivery", choices=("packet", "link", "auto"), default="packet",
+                        help="how the updaters send, as rgnode_update.py's --delivery (default packet)")
     parser.add_argument("--base-port", type=int, default=4610)
     args = parser.parse_args()
 
     only = [name.strip() for name in args.only.split(",")] if args.only else None
+    Updater.delivery = args.delivery
     work_root = tempfile.mkdtemp(prefix="rgnode-update-")
-    print("logs in %s" % work_root, flush=True)
+    print("logs in %s; the updaters send by %s" % (work_root, args.delivery), flush=True)
 
     report = Report()
     port = args.base_port
