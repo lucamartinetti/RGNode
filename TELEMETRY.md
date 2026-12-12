@@ -164,6 +164,8 @@ the node's code and the collector are also tested on a host against LXMF
   time() - rgnode_telemetry_last_reply_timestamp_seconds           # seconds since it last answered
   sum by (node) (increase(rgnode_telemetry_answers_total[6h]))
     / sum by (node) (increase(rgnode_telemetry_requests_total[6h])) # share of requests answered
+  sum by (node) (increase(rgnode_telemetry_confirmed_total[6h]))
+    / sum by (node) (increase(rgnode_telemetry_requests_total[6h])) # share of requests the node confirmed receiving
   ```
 
   A retry is a request too, so a node that is silent for a round counts
@@ -273,6 +275,7 @@ before the radio has measured it.
 | — | `rgnode_telemetry_reply_duration_seconds` | gauge | added by the collector | How long the last answer took, from request to reply. |
 | — | `rgnode_telemetry_requests_total` | counter | added by the collector | Requests the collector has sent to the node. |
 | — | `rgnode_telemetry_answers_total` | counter | added by the collector | Requests the node answered. |
+| — | `rgnode_telemetry_confirmed_total` | counter | added by the collector | Requests the node confirmed receiving, answered or not. |
 <!-- end of table -->
 
 Notes on some of them:
@@ -295,6 +298,20 @@ Notes on some of them:
   `rgnode_telemetry_requests_total`) is itself a measure of the path to the
   node: over LoRa a request and its reply are three frames that all have to
   arrive.
+- **`rgnode_telemetry_confirmed_total`** tells the two ways apart. A node
+  acknowledges the packet of a request it takes before it writes its reply
+  (RETICULUM_BEHAVIOUR.md §9), and that acknowledgement comes back the way
+  the request went: it needs no route of the node's to the collector. A
+  request confirmed and not answered arrived, and the reply was lost or had
+  no way back; the collector's log says "no answer, request confirmed after
+  … s". One not confirmed did not arrive, or its acknowledgement was lost,
+  or the node did not take it: asked too soon after the last one, by a
+  collector it does not list, or by one whose announce it has not heard and
+  whose signature it so cannot check. The log says "no answer, request not
+  confirmed". Reticulum waits for an acknowledgement for some seconds a hop
+  only, so one that comes later is not counted; one that comes after the
+  collector gave the request up is counted, and the log says "confirmed a
+  request late".
 
 ## In the serial log
 
