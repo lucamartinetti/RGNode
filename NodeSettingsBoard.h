@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "FirewallMode.h"
+#include "Advertise.h"
 #include "NodeSettings.h"
 #include "TransitCap.h"
 
@@ -284,6 +285,7 @@ public:
         return ok;
     }
     void restart() override { ESP.restart(); }
+    void values_changed() override { advertise_settings_changed(); }
 
     // A record of one byte is none: no trial.
     static void erase() {

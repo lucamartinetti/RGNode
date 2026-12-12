@@ -524,6 +524,8 @@ namespace RNS {
 		static bool detach_interfaces();
 		static void drop_announce_queues();
 		static bool announce_cap_allows(const Interface& interface, const Packet& announce, double now);
+		static bool path_response_cap_allows(const Interface& interface, double now);
+		static void path_response_cap_used(const Interface& interface, size_t bytes, double now);
 		static void process_announce_queues();
 		static uint64_t announce_emitted(const Packet& packet);
 		static void write_packet_hashlist();
@@ -537,7 +539,7 @@ namespace RNS {
 		static void release_held_announces();
 		static size_t ingress_held_count();
 		static uint32_t ingress_dropped_count();
-		static void clear_caches_in_memory();   // heap pressure: half the reverse table, unproven link requests (keeps the duplicate filter)
+		static void clear_caches_in_memory();   // heap pressure: half the reverse table, unproven link requests, kept path answers (keeps the duplicate filter)
 		static void dump_stats();
 		// The path table by distance and age, every 10 minutes, and every
 		// route in it every 30 (called from dump_stats()).

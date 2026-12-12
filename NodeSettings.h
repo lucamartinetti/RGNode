@@ -300,6 +300,10 @@ public:
     virtual size_t load(uint8_t* out, size_t capacity) = 0;   // the record's bytes; 0: there is none
     virtual bool save(const uint8_t* record, size_t length) = 0;
     virtual void restart() = 0;
+    // Other values are in memory than the ones the node runs with, and the
+    // restart that takes them up is scheduled. A board that tells others of
+    // its settings stops telling of the ones it runs with here.
+    virtual void values_changed() {}
 };
 
 // The values of the settings asked for, in the order asked, as many as fit:
@@ -465,6 +469,7 @@ public:
             return refuse(FwBundle::Reason::Storage);
         }
         _restart_at = _now + RESTART_DELAY_S;
+        _platform->values_changed();
         return FwBundle::Reason::None;
     }
 
@@ -488,6 +493,7 @@ public:
         if (memcmp(change_id, _change_id, FwBundle::CHANGE_ID_LENGTH) != 0) { return refuse(FwBundle::Reason::UnknownUpdate); }
         revert();
         _restart_at = _now + RESTART_DELAY_S;
+        _platform->values_changed();
         return FwBundle::Reason::None;
     }
 

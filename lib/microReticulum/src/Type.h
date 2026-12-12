@@ -204,6 +204,9 @@ namespace RNS { namespace Type {
 		};
 
 		const uint8_t PR_TAG_WINDOW = 30;
+		// How many answers to path requests a destination keeps for
+		// PR_TAG_WINDOW at most. Reticulum sets no limit.
+		const uint8_t PR_RESPONSES_MAX = 8;
 
 		// How long an announce made in the same second as the one before
 		// it is put off (Reticulum 1.6.2, Destination.announce()).
