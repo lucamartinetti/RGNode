@@ -187,7 +187,6 @@ public:
             if (firewall_state.backbones[slot].host[0] == '\0') { firewall_state.backbones[slot].enabled = false; }
         }
         if (firewall_state.ifac_netname[0] == '\0' && firewall_state.ifac_passphrase[0] == '\0') { firewall_state.ifac_enabled = false; }
-        advertise_settings_changed();
         firewall_save_config();
         if (_lora) {
             EEPROM.write(eeprom_addr(ADDR_CONF_SF), (uint8_t)lora_sf);
@@ -286,6 +285,7 @@ public:
         return ok;
     }
     void restart() override { ESP.restart(); }
+    void values_changed() override { advertise_settings_changed(); }
 
     // A record of one byte is none: no trial.
     static void erase() {

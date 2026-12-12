@@ -382,9 +382,11 @@ inline void advertise_init() {
     }
 }
 
-// A settings update changes the live values before its scheduled restart.
-// Stop answering with the previous name, radio settings or IFAC credentials:
-// the address stays the node's own, silent until the next advertisement.
+// A settings update changes the live values before its scheduled restart
+// (NodeSettings::Platform::values_changed(); a change the node refuses
+// schedules none, and leaves the advertisement be). Stop answering with the
+// previous name, radio settings or IFAC credentials: the address stays the
+// node's own, silent until the next advertisement.
 inline void advertise_settings_changed() {
     advertise_destination.withdraw();
     adv_stamp.phase = ADV_PHASE_IDLE;
