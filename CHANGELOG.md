@@ -10,6 +10,25 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Telemetry and updates over a link.** The node's LXMF address takes
+  messages over a Reticulum link, as LXMF's direct delivery sends them, and
+  answers on the link. An answer on a link follows the trail the link's
+  request left, as an acknowledgement does, so the node needs no route to
+  whoever asks and need not have heard their announce: a node that
+  acknowledged its collector's requests across a public network and whose
+  replies never came back can be asked that way. `rgnode_telemetry.py` and
+  `rgnode_update.py` have `--delivery auto|packet|link`. Left to choose,
+  the collector asks the way a node last answered and the other way after
+  an unanswered request, and the updater uses a link when one comes up.
+  Messages in a packet of their own work as before, both ways round: older
+  tools with this firmware, these tools with older firmware. The node
+  answers four link requests at once and then one a minute, keeps three
+  links, closes one whose other end has not shown within 30 seconds that
+  it is a listed requester or updater, and answers on a link only when its
+  other end has shown that it is the peer the answer is for. The collector
+  has a new gauge, `rgnode_telemetry_reply_over_link`. Run against Python
+  Reticulum 1.6.2 and LXMF 1.3.2 on a host, not on a board
+  ([LXMF_LINKS.md](LXMF_LINKS.md)).
 - `tools/rgnode_telemetry.py` records whether a node confirmed receiving a
   request (LXMF's delivery proof): the new counter
   `rgnode_telemetry_confirmed_total`, and in the log of `serve` "no answer,
@@ -17,6 +36,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   request confirmed and not answered arrived, and its reply did not come
   back; before, the two could not be told apart
   ([TELEMETRY.md](TELEMETRY.md)).
+
+### Fixed
+
+- A link request that asks for an MTU below Reticulum's own 500 bytes,
+  which no Reticulum sends, had the node work out a negative size for the
+  link's packets in an unsigned number. Such a request is now dropped, as
+  Reticulum fails it when the link's proof does not fit. No destination of
+  the node's took links before this release, so it could not be reached;
+  found by fuzzing once the LXMF address did
+  (`tests/host/test_link_mtu.cpp`).
 
 ## 2.0.5 (2026-12-08)
 

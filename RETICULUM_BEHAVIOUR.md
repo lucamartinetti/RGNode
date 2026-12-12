@@ -546,8 +546,8 @@ vectors from LXMF itself (`tests/native/lxmf_vectors.py`).*
 LXMF is the message format of Sideband, Columba, NomadNet and MeshChat
 (https://github.com/markqvist/LXMF). RGNode reads one kind of LXMF message
 and writes one kind, both small enough for a single packet. It keeps no
-conversations, uses no propagation nodes and no links, and neither makes
-nor asks for LXMF's own stamps. [TELEMETRY.md](TELEMETRY.md) says what the
+conversations, uses no propagation nodes, sets up no links of its own, and
+neither makes nor asks for LXMF's own stamps. [TELEMETRY.md](TELEMETRY.md) says what the
 feature is for and how to use it; this section is the formats.
 
 **An LXMF address** is the hash of a destination named `lxmf.delivery` on
@@ -619,9 +619,10 @@ and no stamp cost. It **announces** the address half a minute after it
 starts and then every two hours (1 to 24 in the setup page), and answers
 path requests for it as for any of its destinations.
 
-It takes messages in one packet only. A link request to the address is not
-accepted, so a message sent over a link, as Sideband and Columba send
-theirs by default, does not arrive.
+It takes messages that fit one packet: in a packet of their own, or, since
+2.0.5, over a link to the address, as Sideband and Columba send theirs by
+default ("Over a link", below; up to 2.0.5 a link request to the address
+was not accepted, and such a message did not arrive).
 
 **A message that arrives** is answered when all of this holds, checked in
 this order. Anything else is counted and dropped, one in sixteen logged:
@@ -666,6 +667,45 @@ pass holds more than one signature or key agreement:
    proves the packet, as it does every message it takes, so this costs no
    airtime. The reply is not sent again: the receipt only tells the node
    whether its way back to the requester works.
+
+**Over a link.** *Code: "Links" and "Answering on a link" in
+`LxmfEndpoint.h`. Tests: `tests/host/test_link_gate.cpp`, and the runs
+`links` and `links-off` of `tests/host_node/telemetry_interop.py`.
+[LXMF_LINKS.md](LXMF_LINKS.md) has the reasons and the costs.*
+
+A message can also come over a Reticulum link to the address, which is
+LXMF's direct delivery. It then carries the address it is for in front, and
+is otherwise the same message, held to the same eight checks.
+
+- **Link requests** are answered four at once, then one a minute. Three
+  links are kept, those being set up among them; for a fourth, one goes: a
+  link not yet up, else one whose other end has not said who it is, else one
+  of a known peer that has been quiet for a minute. If none can, the request
+  is not answered.
+- **A link's other end** shows who it is with Reticulum's `LINKIDENTIFY`:
+  its public key and its signature over the link's id. The node closes a
+  link whose other end is nobody it answers, one whose other end has said
+  nothing 30 seconds after the link came up, and one nothing but keepalives
+  has come over for five minutes.
+- **The key** for check 8 is the one the link's other end has shown to be
+  its own, when it has and it is the sender's. The sender's announce is
+  then not needed. Otherwise the key comes from the announce, as for a
+  packet.
+- **The reply** goes on the link, and needs no route, once the link's other
+  end has shown that it is the requester. The node waits up to 20 seconds
+  for that: LXMF identifies after its first message on a link was
+  acknowledged. Without it, or with the link gone, the reply goes in a
+  packet as in step 3, by a route. A request that somebody recorded and
+  sends over a link of their own so gets no reply on that link.
+- A request in a packet that waits for its requester's key gives way to one
+  of the same requester's that comes over a link.
+
+Differences from Reticulum and LXMF: LXMF acknowledges every packet on a
+link before it reads it, and the node only what it could check, as it does
+for packets. LXMF takes any number of links and resources over them; the
+node takes three links and no resources. The limit on link requests is the
+node's own (`Destination::set_link_requested_callback()`); Reticulum
+answers every one.
 
 **The way back.** A reply goes along a route the node has to the requester,
 and each route came with one of the requester's announces. A request can

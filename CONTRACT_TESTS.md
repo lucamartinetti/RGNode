@@ -265,7 +265,8 @@ What should come out, and did on 2026-11-28 (rns 1.6.1, lxmf 1.3.1):
 | collector-restarted | answers the collector after the collector restarts with its identity kept |
 
 and for node B, which has no backbone and is asked through node A, which
-has: answered, values, path-gone-stale. Node A lists nobody and has
+has: answered, values, path-gone-stale, and over-a-link (B is asked over a
+link that passes through A, and answers on it). Node A lists nobody and has
 telemetry off; its firewall lets the request through to B because B's
 announce came from the LAN side, and the collector's announce through to B
 because B asked for it.
@@ -275,6 +276,44 @@ that call taken out of the responder (tried once, 2026-11-28), they are the
 two that do not come out right, and the other thirteen do: the node answers
 until its path to the collector is 72 seconds old, and then has no path
 until the collector announces again or the node restarts.
+
+**Over a link** (the runs `links` and `links-off`;
+[LXMF_LINKS.md](LXMF_LINKS.md)). A node with a backbone, as in the first
+picture, and three collectors the node lists: one as above, one that never
+announces and that the node so cannot find ("quiet"; the server's listener
+is not in gateway mode here, or the server would answer the node's path
+request for it), and one that sends with LXMF's own direct delivery. The
+stranger is not listed. The node answers a link request every 2 seconds
+after the first four (`LXMF_LINK_EVERY_S`), not every 60. `links-off` is
+the node built with `-DLXMF_LINKS=0`, which takes no links, as firmware up
+to 2.0.5.
+
+```
+tests/host_node/run_telemetry.sh --python <python> --only links,links-off
+```
+
+About three minutes. What should come out, and did on 2026-12-12 (rns
+1.6.2, lxmf 1.3.2):
+
+| Check | The node |
+|---|---|
+| answered | answers a first request in a packet |
+| over-a-link | answers a request that comes over a link on that link, 0.3 s after the collector began setting the link up |
+| link-values | sends the same values, and counts the reply |
+| unheard-in-a-packet | neither acknowledges nor answers the quiet collector's request in a packet: it has no key to check it with |
+| unheard-over-a-link | answers the same collector over a link, where the collector shows its key, though the earlier request is still waiting for it |
+| finds-the-way | is asked by a collector left to choose (`auto`): in a packet first, unanswered; then over a link, answered; and over a link again |
+| lxmf-direct | answers a message sent by LXMF's direct delivery, which shows who it is only after the node's acknowledgement, on the link |
+| stranger-link | closes the link of a collector it does not list, and neither acknowledges nor answers its request |
+| replayed-on-a-link | acknowledges a listed collector's recorded request that a stranger sends over a link of its own, and sends nothing back on that link |
+| link-flood | asked for twelve links at once, has no more than three up, and leaves link requests unanswered |
+| after-the-flood | answers the collector over a link afterwards, and has sent no reply to anybody else |
+
+| Check | The node that takes no links |
+|---|---|
+| answered | answers a request in a packet |
+| no-link | does not answer a link request: the collector's link does not come up |
+| falls-back | is asked by a collector left to choose, which starts on a link: no link comes up, the same request goes in a packet and is answered, and the next goes in a packet |
 
 **The way back, among Python transport nodes** (the run `moved`;
 [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back"). The
