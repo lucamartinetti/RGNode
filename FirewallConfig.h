@@ -1326,6 +1326,15 @@ void config_portal_start() {
 
     Serial.println("[Config] Starting configuration portal...");
 
+    #if defined(RGNODE_EMULATED)
+    // QEMU has no WiFi (Emulator.h): the portal is open with nobody able to
+    // reach it, which is what a node on a roof has. The loop around it runs.
+    config_portal_active = true;
+    config_portal_used_ms = millis();
+    Serial.println("[Config] Portal open (emulated: no access point)");
+    return;
+    #endif
+
     // Tear down any STA-mode mDNS before flipping the radio to AP — the
     // ESPmDNS state must not survive a WiFi mode change.
     mdns_service::stop();
@@ -1440,7 +1449,9 @@ void config_portal_loop() {
     static uint32_t stations_checked_ms = 0;
     if (millis() - stations_checked_ms >= 1000) {
         stations_checked_ms = millis();
+        #if !defined(RGNODE_EMULATED)
         if (WiFi.softAPgetStationNum() > 0) config_portal_used_ms = millis();
+        #endif
     }
 }
 

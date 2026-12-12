@@ -426,6 +426,10 @@ is on trial, was confirmed while the record of it was lost, or went back.
 - An image on trial has its trial ended whatever the settings say: with
   updates turned off, or no updater listed, nobody can confirm it and it is
   given up when the default trial is over.
+- An image on trial that opens the setup portal has its trial ended there
+  too. A new image that finds no configuration (one that reads the saved
+  settings wrongly, say) waits in its portal, which the main loop never
+  reaches; up to 2.0.5 such an image stayed on trial for good.
 - Building an image takes a 64 KiB dictionary and about 30 KB more for the
   decompressor, for the minute it lasts. On a board with PSRAM the core puts
   allocations of that size there.
@@ -950,7 +954,9 @@ No board is needed for any of these.
   that runs from its second slot, which starts with the boot slot record and
   not without. Then the whole firmware, started once: without a radio,
   settings or a network it gets as far as its setup portal, which says the
-  update code's part in the start does no harm. 39 checks, about five
+  update code's part in the start does no harm. Then the same firmware in
+  both slots with the second on trial: in its portal, it is given up when
+  its trial is over, and the old image starts. 43 checks, about ten
   minutes. The emulator does not show timing, the radio or
   WiFi.
 - `tests/fuzz/update/run.sh` fuzzes, with libFuzzer and the sanitizers, what reads

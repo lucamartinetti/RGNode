@@ -21,6 +21,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   until its next announce, which for the discovery address can be six
   hours later: a burst of requests could use up the heap. It keeps the
   last 8 now, and lets them go under heap pressure.
+- An image on trial that opened the setup portal was never given up. The
+  trial's end was looked at in the main loop only, and the portal runs
+  before it: a new image that found no configuration (one that read the
+  saved settings wrongly, say) waited in its portal for good, on trial,
+  with the old image never started again. The portal's loop now ends the
+  trial, of an image and of a change of settings, and an image the update
+  code is not watching is given up after the trial its activation set
+  (it was the default of six hours). Seen and checked in the emulator
+  (`tests/qemu_update`, where the emulated portal now runs its loop
+  without an access point); not run on a board.
 
 ### Changed
 

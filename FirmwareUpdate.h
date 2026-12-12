@@ -62,6 +62,25 @@ static FwEsp32Board fwupdate_board(FWUPDATE_BOARD, fwupdate_battery_mv, fwupdate
 // update code not started for it, because Reticulum did not start or nothing
 // could be set up. -1: not looked at yet.
 static int8_t fwupdate_trial_unattended = -1;
+static uint32_t fwupdate_trial_unattended_until_s = 0;
+
+// Gives up an image on trial that the update code is not watching, when its
+// trial's time is over: the time its activation set, or the default.
+inline void fwupdate_end_unattended_trial() {
+    if (fwupdate_trial_unattended < 0) {
+        fwupdate_trial_unattended = (fwupdate_board.begin() && fwupdate_board.on_trial()) ? 1 : 0;
+        if (fwupdate_trial_unattended == 1) {
+            FwUpdate::Saved saved;
+            if (!fwupdate_board.load(saved)) { memset(&saved, 0, sizeof(saved)); }
+            fwupdate_trial_unattended_until_s = (uint32_t)FwUpdate::trial_minutes_of(saved) * 60UL;
+        }
+    }
+    if (fwupdate_trial_unattended == 1 && millis() / 1000UL >= fwupdate_trial_unattended_until_s) {
+        Serial.println("[Update] On trial and not confirmed in time: going back to the old image");
+        Serial.flush();
+        fwupdate_board.fall_back();
+    }
+}
 
 // ─── The node's settings, for its updaters (NodeSettings.h) ─────────────────
 static NodeSettingsStore    node_settings_store;
@@ -129,19 +148,15 @@ inline void fwupdate_init() {
 }
 
 // Periodic loop hook — call from the main loop(), whether Reticulum has
-// started or not: an image on trial in which it did not start has nobody to
-// confirm it, and is given up when the default trial is over.
+// started or not, and from any loop that keeps the node from reaching it
+// (the setup portal's): an image on trial in which the update code did not
+// start has nobody to confirm it, and is given up when its trial is over.
 inline void fwupdate_loop() {
     // A change of settings on trial ends when its time is over, whether or
     // not anybody can still reach the node to confirm it.
     if (node_settings_begun) { node_settings.loop(millis() / 1000UL); }
     if (fw_update::started()) { fw_update::loop(); return; }
-    if (fwupdate_trial_unattended < 0) {
-        fwupdate_trial_unattended = (fwupdate_board.begin() && fwupdate_board.on_trial()) ? 1 : 0;
-    }
-    if (fwupdate_trial_unattended == 1 && millis() / 1000UL >= (uint32_t)FwUpdate::TRIAL_MINUTES_DEFAULT * 60UL) {
-        fwupdate_board.fall_back();
-    }
+    fwupdate_end_unattended_trial();
 }
 
 #else

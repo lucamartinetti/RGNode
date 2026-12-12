@@ -31,6 +31,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -252,7 +253,10 @@ def firmware_starts(qemu, pio, work, report):
     no settings and no network here, so it gets as far as its setup portal and no further. That
     it gets there says the update code's part in the start (the question the Arduino core asks
     about a new image, the board object) does no harm on a board that was never updated."""
-    result = subprocess.run([pio, "run", "-d", ROOT, "-e", "rgnode_heltec_v4_emu"], capture_output=True, text=True)
+    # Built with a trial of one minute, for trial_ends_in_portal(); a board that was never
+    # updated is not on trial, and the length of one plays no part in its start.
+    environment = dict(os.environ, PLATFORMIO_BUILD_FLAGS="-DFWUPDATE_TRIAL_MINUTES=1 -DFWUPDATE_TRIAL_MINUTES_MIN=1")
+    result = subprocess.run([pio, "run", "-d", ROOT, "-e", "rgnode_heltec_v4_emu"], capture_output=True, text=True, env=environment)
     if not report.check("firmware-builds", result.returncode == 0, "rgnode_heltec_v4_emu" if result.returncode == 0 else result.stdout[-400:]):
         return
     build_dir = os.path.join(ROOT, ".pio", "build", "rgnode_heltec_v4_emu")
@@ -266,6 +270,41 @@ def firmware_starts(qemu, pio, work, report):
         reached, bad = board.said("Starting configuration portal", 90, never=("Guru Meditation", "abort() was called", "Backtrace:", "Rebooting..."))
         report.check("firmware-starts", reached, "%d bytes; it reached its setup portal" % len(image) if reached
                      else "it did not reach its setup portal%s" % (": " + bad if bad else ""))
+    finally:
+        board.power_off()
+        board.log.close()
+    trial_ends_in_portal(qemu, work, report, build_dir, image)
+
+
+def trial_ends_in_portal(qemu, work, report, build_dir, image):
+    """A new image that finds no configuration opens its setup portal and waits there, where
+    the main loop never runs. On trial, it must still be given up when the trial's time is
+    over: the firmware in both slots, the second one set to start as an activation leaves it
+    (new, not yet confirmed), no settings."""
+    flash = os.path.join(work, "trial-flash.bin")
+    flash_image(flash, build_dir, image)
+    with open(flash, "r+b") as f:
+        f.seek(SLOT[1])
+        f.write(image)
+        # The second entry of the OTA data: sequence 2 is the second slot, state 0 is "new".
+        f.seek(0xE000 + 0x1000)
+        f.write(struct.pack("<I", 2) + b"\xff" * 20 + struct.pack("<II", 0, zlib.crc32(struct.pack("<I", 2), 0xFFFFFFFF)))
+    board = Board(qemu, flash, os.path.join(work, "trial.log"))
+    bad = ("Guru Meditation", "abort() was called", "Backtrace:")
+    try:
+        board.power_on_only()
+        reached, _ = board.said("[Config] Portal open", 90, never=bad)
+        gave_up, _ = board.said("[Update] On trial and not confirmed in time", 150, never=bad) if reached else (False, None)
+        report.check("trial-ends-in-portal", reached and gave_up,
+                     "on trial in its setup portal, the image was given up after its minute" if gave_up
+                     else "it reached its portal and was not given up" if reached else "it did not reach its setup portal")
+        if gave_up:
+            # The old image: in its portal again, and not on trial, so nothing more is given up.
+            again, _ = board.said("[Config] Portal open", 90, never=bad)
+            quiet, said = board.said("\x00 never said", 100, never=bad + ("[Update] On trial",))
+            report.check("old-image-after-portal-trial", again and said is None,
+                         "the old image started, reached its portal and stayed" if again and said is None
+                         else "the old image did not reach its portal" if not again else "after going back: " + said)
     finally:
         board.power_off()
         board.log.close()
@@ -521,6 +560,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--qemu", default="qemu-esp-xtensa", help="Espressif's qemu-system-xtensa (default: qemu-esp-xtensa)")
     parser.add_argument("--pio", default="pio", help="PlatformIO's command (default: pio)")
+    parser.add_argument("--only", choices=("program", "firmware"), help="run one of the two parts")
     parser.add_argument("--keep", help="a directory to leave the flash image and the board's log in")
     args = parser.parse_args()
     if shutil.which(args.qemu) is None:
@@ -530,16 +570,18 @@ def main():
     os.makedirs(work, exist_ok=True)
     print("the flash image and the board's log are in %s" % work, flush=True)
     report = Report()
-    print("\nthe firmware update code on an emulated ESP32-S3", flush=True)
-    try:
-        run(args.qemu, args.pio, work, report)
-    except RuntimeError as error:
-        report.check("could-run", False, str(error))
-    print("\nthe whole firmware on an emulated ESP32-S3", flush=True)
-    try:
-        firmware_starts(args.qemu, args.pio, work, report)
-    except RuntimeError as error:
-        report.check("could-run", False, str(error))
+    if args.only != "firmware":
+        print("\nthe firmware update code on an emulated ESP32-S3", flush=True)
+        try:
+            run(args.qemu, args.pio, work, report)
+        except RuntimeError as error:
+            report.check("could-run", False, str(error))
+    if args.only != "program":
+        print("\nthe whole firmware on an emulated ESP32-S3", flush=True)
+        try:
+            firmware_starts(args.qemu, args.pio, work, report)
+        except RuntimeError as error:
+            report.check("could-run", False, str(error))
     print("\n%d checks, %d not as they should be" % (report.checks, report.wrong))
     return 1 if report.wrong or not report.checks else 0
 

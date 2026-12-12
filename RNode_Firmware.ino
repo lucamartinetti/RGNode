@@ -954,6 +954,11 @@ void setup() {
         // portal::IDLE_MS: start normally (PortalPolicy.h). The boot-loop
         // counter was cleared when the portal opened, so this start counts
         // from zero.
+        // An image or a change of settings on trial that ended up here has
+        // its trial ended all the same: a new image that finds no
+        // configuration would otherwise wait in its portal for good.
+        fwupdate_loop();
+
         if (config_portal_idle(need_config)) {
           Serial.printf("[RGNode] Setup portal unused for %lu min — starting normally\r\n",
                         (unsigned long)(portal::IDLE_MS / 60000UL));
