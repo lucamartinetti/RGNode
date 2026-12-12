@@ -439,6 +439,10 @@ void Destination::incoming_link_request(const Bytes& data, const Packet& packet)
 		return;
 	}
 	if (_object->_accept_link_requests) {
+		if (_object->_callbacks._link_requested && !_object->_callbacks._link_requested(packet)) {
+			DEBUG("Link request not taken by its destination, dropped");
+			return;
+		}
 TRACE("***** Accepting link request");
 		RNS::Link link = Link::validate_request(*this, data, packet);
 		if (link) {
