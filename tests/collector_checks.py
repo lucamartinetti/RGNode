@@ -399,6 +399,11 @@ def late_checks(work):
     check("left to choose: in a packet first, the other way after a request left unanswered, and the way that was answered again",
           asker.went == ["packet", "packet", "link", "link", "link", "packet"] and node.way == "packet", asker.went)
     check("the last answer's way is kept for the metric", node.over_link is False and node.asked_over == "packet", (node.over_link, node.asked_over))
+    asker, node = Asker("auto"), collector.Node("b", B)
+    for telemetry, confirm in ((None, True), (reading, True), (None, False), (reading, True), (None, True), (None, True), (reading, True)):
+        pull(asker, node, telemetry, confirm)
+    check("a node that has never answered a packet stays on links after a request over one is lost",
+          asker.went == ["packet", "link", "link", "link", "link", "link", "link"] and node.way == "link" and node.answers == 3, asker.went)
     asker, node = Asker("auto", links=False), collector.Node("b", B)
     asker.plan = [(None, False), (None, False), (reading, True), (reading, True), (None, False), (None, False), (None, False)]
     lines = []

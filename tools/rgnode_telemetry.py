@@ -123,8 +123,9 @@ COLLECTOR_METRICS = [
 # answered the same way, which needs the node to hold a route to the
 # collector. "link": over a Reticulum link to the node, as LXMF's direct
 # delivery, answered on the link; firmware up to 2.0.5 takes no links.
-# "auto": the way the node last answered, and the other way after a request
-# it left unanswered.
+# "auto": the way the node last answered; a link after a request in a packet
+# it left unanswered; a packet again, after one over a link left unanswered,
+# only for a node that has answered a packet.
 DELIVERIES = ("auto", "packet", "link")
 
 # LXMF and Sideband's numbers (RETICULUM_BEHAVIOUR.md §9 in the RGNode repository).
@@ -237,6 +238,7 @@ class Node:
         self.confirmed = 0        # requests it confirmed receiving (LXMF's delivery proof)
         self.confirmed_after = None   # seconds its last request took to be confirmed; None: not confirmed
         self.way = "packet"       # how its next request goes when the collector chooses ("auto")
+        self.packet_answered = False  # whether it has answered a request in a packet since the collector started
         self.asked_over = "packet"    # how its last request went
         self.link_up = None       # whether the link of its last request came up; None: it went in a packet
         self.over_link = False    # whether its last answer came over a link
@@ -554,11 +556,20 @@ class Collector:
             this["open"], this["answered"] = False, answered
         if answered:
             node.over_link = over == "link"
+            node.packet_answered = node.packet_answered or over == "packet"
         else:
             node.up = False
         # Left to choose, the collector asks a node the way it last answered,
-        # and the other way after a request it left unanswered.
-        node.way = over if answered else ("packet" if over == "link" else "link")
+        # and over a link after a request in a packet it left unanswered.
+        # After one over a link, in a packet again only for a node that has
+        # answered a packet: one that never has (it acknowledges, and its
+        # replies find no way back) would lose every request after a lost one.
+        if answered:
+            node.way = over
+        elif over == "packet":
+            node.way = "link"
+        else:
+            node.way = "packet" if node.packet_answered else "link"
         return answered
 
 
@@ -726,7 +737,8 @@ def main():
     parser.add_argument("--delivery", choices=DELIVERIES, default="auto",
                         help="how a request goes to a node: in a 'packet' of its own; over a 'link' to the node, answered on the "
                              "link, which needs no route from the node back to the collector (firmware after 2.0.5); or 'auto' "
-                             "(default): the way the node last answered, and the other way after a request it left unanswered")
+                             "(default): the way the node last answered, a link after a packet it left unanswered, and a packet again only for "
+                             "a node that has answered one")
     parser.add_argument("--markdown", action="store_true", help="table: as the Markdown table in TELEMETRY.md")
     arguments = parser.parse_args()
 
