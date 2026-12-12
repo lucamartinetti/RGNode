@@ -199,6 +199,15 @@ Link::Link(const Destination& destination /*= {Type::NONE}*/, Callbacks::establi
 				DEBUG("Link request includes MTU signalling"); // TODO: Remove debug
 				try {
 					uint16_t mtu = mtu_from_lr_packet(packet);
+					// The signalling only ever raises a link's MTU above
+					// Reticulum's. Reticulum takes a smaller one as it comes
+					// and then cannot pack the link's proof into it, so the
+					// request fails there too; here the MDU went below zero,
+					// into an unsigned.
+					if (mtu != 0 && mtu < Type::Reticulum::MTU) {
+						DEBUGF("Link request asking for an MTU of %d, below Reticulum's, dropped", (int)mtu);
+						return {Type::NONE};
+					}
 					link.mtu((mtu != 0) ? mtu : Type::Reticulum::MTU);
 				}
 				catch (std::exception& e) {
@@ -509,8 +518,11 @@ const RNS::RequestReceipt Link::request(const Bytes& path, const Bytes& data /*=
 
 void Link::update_mdu() {
 	assert(_object);
-	_object->_mdu = _object->_mtu - RNS::Type::Reticulum::HEADER_MAXSIZE - RNS::Type::Reticulum::IFAC_MIN_SIZE;
-	_object->_mdu = floor((_object->_mtu-RNS::Type::Reticulum::IFAC_MIN_SIZE-RNS::Type::Reticulum::HEADER_MINSIZE-RNS::Type::Identity::TOKEN_OVERHEAD)/RNS::Type::Identity::AES128_BLOCKSIZE)*RNS::Type::Identity::AES128_BLOCKSIZE - 1;
+	// In signed numbers: an MTU too small for a token leaves no MDU, not a
+	// negative one in an unsigned.
+	const int room = (int)_object->_mtu - RNS::Type::Reticulum::IFAC_MIN_SIZE - RNS::Type::Reticulum::HEADER_MINSIZE - RNS::Type::Identity::TOKEN_OVERHEAD;
+	const int mdu = (room / RNS::Type::Identity::AES128_BLOCKSIZE) * RNS::Type::Identity::AES128_BLOCKSIZE - 1;
+	_object->_mdu = (room > 0 && mdu > 0) ? (uint16_t)mdu : 0;
 }
 
 void Link::rtt_packet(const Packet& packet) {
