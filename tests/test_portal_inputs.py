@@ -78,3 +78,60 @@ def check_frequency_is_refused_before_anything_is_saved(source: str):
 
 def test_frequency_is_refused_before_anything_is_saved():
     check_frequency_is_refused_before_anything_is_saved(PORTAL_SOURCE.read_text())
+
+
+def test_setup_access_fields_are_saved_under_the_names_they_are_shown_with():
+    source = PORTAL_SOURCE.read_text()
+    for field in ("setup_mode", "setup_pass"):
+        assert f"name='{field}'" in source, f"the page has no field {field}"
+        assert f'arg("{field}")' in source, f"the save handler does not read {field}"
+    # The three choices the save handler knows (PortalAccess.h).
+    select = re.search(r"<select name='setup_mode'>(.*?)</select>", source, re.DOTALL)
+    assert select, "the setup access choice is not a select"
+    assert re.findall(r"<option value='(\d)'", select.group(1)) == ["0", "1", "2"]
+
+
+def test_the_setup_passphrase_is_never_sent_back():
+    source = PORTAL_SOURCE.read_text()
+    tag = re.search(r"<input name='setup_pass'(.*?)>\"\);", source, re.DOTALL)
+    assert tag, "the setup passphrase field is not where it was"
+    assert "type='password'" in tag.group(1)
+    assert tag.group(1).endswith("' value=''"), "the setup passphrase field has a value"
+    # What is stored is read for one thing on the page: whether there is one.
+    page = source[source.index("static void config_send_html()"):source.index("static void config_handle_save()")]
+    section = page[page.index("Setup access Section"):page.index("Options Section")]
+    uses = re.findall(r"[^\n]*\.passphrase[^\n]*", section)
+    assert len(uses) == 1 and "has_passphrase = portal_access::valid_passphrase(stored.passphrase);" in uses[0], uses
+    assert not re.search(r"html \+=[^\n]*\bstored\b", section), "something stored goes into the page"
+
+
+def test_a_setup_passphrase_is_checked_before_anything_is_stored():
+    # A save that is refused changes nothing: the check comes before the first write.
+    source = PORTAL_SOURCE.read_text()
+    save = source[source.index("static void config_handle_save()"):source.index("static void config_handle_redirect()")]
+    refuse = save.index("portal_access::Save::Refuse")
+    first_write = min(save.index(write) for write in ("EEPROM.write(", "eeprom_update(", "_store(", "portal_access::save("))
+    assert refuse < first_write, "something is stored before the setup passphrase is checked"
+    assert "return;" in save[refuse:first_write], "a refused save goes on"
+    # And the setup access is stored before the EEPROM image is committed.
+    assert save.index("portal_access::save(") < save.index("EEPROM.commit()")
+
+
+def test_the_access_point_starts_with_what_setup_access_says():
+    source = PORTAL_SOURCE.read_text()
+    starts = re.findall(r"WiFi\.softAP\(([^;]*)\)", source)
+    assert starts == ["CONFIG_AP_SSID, config_portal_access.wifi_passphrase()"], starts
+
+
+def test_no_page_is_served_when_the_access_point_is_not_as_asked():
+    # Where a passphrase is asked for and the network does not ask for one,
+    # the node restarts before the web server exists (PortalAccess.h, may_serve).
+    source = PORTAL_SOURCE.read_text()
+    start = source[source.index("void config_portal_start() {"):source.index("void config_portal_loop() {")]
+    check = start.index("if (!portal_access::may_serve(config_portal_access, ap_started, ap_open)) {")
+    server = start.index("config_server = new WebServer")
+    assert start.index("WiFi.softAP(") < check < server, "the page is served before the access point is looked at"
+    refused = start[check:server]
+    assert "ESP.restart();" in refused and "WiFi.mode(WIFI_MODE_NULL);" in refused
+    # What the driver says of the network is what is looked at.
+    assert "ap_open = esp_wifi_get_config(WIFI_IF_AP, &ap_now) != ESP_OK || ap_now.ap.authmode == WIFI_AUTH_OPEN;" in start

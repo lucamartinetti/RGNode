@@ -10,6 +10,26 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **A passphrase for the setup WiFi.** Anyone who joined `RGNode-Setup`
+  could read and change every setting. The setup page has a new choice,
+  Setup Access: the network stays open (the default, as before), or asks
+  for a passphrase the node makes anew each time setup starts, or for one
+  of the owner's. The network is then WPA2, so joining it is the sign-in
+  and what is typed into the page is private on the air; the page has no
+  sign-in of its own. A passphrase the node made is on the display, in
+  three groups of four characters and as a QR code a phone joins the
+  network from (the open network has its QR code too), and on the USB
+  serial console; one of the owner's is shown nowhere, except on the
+  serial console when `?` is typed there during setup. A saved passphrase
+  that is damaged gives a made one, never an open network, and when the
+  access point does not come up asking for its passphrase no page is
+  served and the node restarts. The choice is kept in NVS (namespace
+  `setup`), not in the EEPROM image, which has no free bytes left. Tests:
+  the rules on a host, and on an emulated ESP32-S3 the choice saved and
+  read back through the node's storage, the passphrase from the chip's
+  random numbers and the display, with the QR code read back by a
+  decoder. Not run on a board: QEMU has no WiFi, so the access point
+  itself, and a phone's camera on a real display, are untried.
 - **Telemetry and updates over a link.** The node's LXMF address takes
   messages over a Reticulum link, as LXMF's direct delivery sends them, and
   answers on the link. An answer on a link follows the trail the link's
