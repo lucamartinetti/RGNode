@@ -21,9 +21,16 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <esp_random.h>
+#include <esp_wifi.h>
+#include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
 #include "MdnsService.h"
 #include "CoordinateInput.h"
 #include "PortalPolicy.h"
+#include "PortalAccess.h"
+#if HAS_DISPLAY
+#include "PortalScreen.h"
+#endif
 #include "LxmfLite.h"
 
 // ─── Node hash (cached in RTC by normal boot, read here without starting RNS) ─
@@ -79,6 +86,8 @@ static WebServer* config_server = nullptr;
 static DNSServer* config_dns    = nullptr;
 
 static const char CONFIG_AP_SSID[] = "RGNode-Setup";
+// What this setup's access point asks for (PortalAccess.h).
+static portal_access::Access config_portal_access;
 static const uint16_t DNS_PORT = 53;
 static const uint16_t HTTP_PORT = 80;
 
@@ -160,6 +169,18 @@ static bool firewall_read_hex(const char* text, uint8_t* out, size_t length) {
     }
     if (digits != 2 * length) { memset(out, 0, length); return false; }
     return true;
+}
+
+// Who may join the setup WiFi, as stored (PortalAccess.h): open, and no
+// passphrase, on a node where it was never set.
+static portal_access::Stored config_setup_access_stored() {
+    portal_access::Stored stored;
+    Preferences store;
+    if (store.begin(portal_access::STORE, true)) {
+        stored = portal_access::load(store);
+        store.end();
+    }
+    return stored;
 }
 
 static void config_send_html() {
@@ -352,7 +373,7 @@ static void config_send_html() {
         "<label>Password</label>"
     );
     // A saved password is never sent back to the browser (the access point
-    // is open): leave the field empty to keep it (PortalPolicy.h).
+    // may be open): leave the field empty to keep it (PortalPolicy.h).
     if (cur_psk[0] != '\0') {
         html += F("<input name='psk' type='password' maxlength='32' placeholder='Saved; leave empty to keep it' value=''>"
                   "<label><input type='checkbox' name='psk_clear' value='1'> Remove the saved password (open network)</label>");
@@ -877,6 +898,41 @@ static void config_send_html() {
               "so anyone who receives it can join the LoRa network. Leave this off unless "
               "the network is meant to be open.</p>");
 
+    // ── Setup access Section ──
+    {
+        const portal_access::Stored stored = config_setup_access_stored();
+        const portal_access::Mode mode = portal_access::mode_from_byte(stored.mode);
+        // Of the passphrase the page says one thing: whether there is one.
+        const bool has_passphrase = portal_access::valid_passphrase(stored.passphrase);
+        html += F(
+            "<h2>&#x1f511; Setup Access</h2>"
+            "<p class='note'>Who can join this setup WiFi, and so change these settings. With a passphrase "
+            "the network is protected (WPA2), which also keeps what is typed here private on the air.</p>"
+            "<label>Setup WiFi (RGNode-Setup)</label>"
+            "<select name='setup_mode'>"
+        );
+        html += F("<option value='0'");
+        if (mode == portal_access::Mode::Open) html += F(" selected");
+        html += F(">Open: anyone nearby can join</option>");
+        html += F("<option value='1'");
+        if (mode == portal_access::Mode::Random) html += F(" selected");
+        html += F(">A new passphrase each time, shown on the display</option>");
+        html += F("<option value='2'");
+        if (mode == portal_access::Mode::Fixed) html += F(" selected");
+        html += F(">A passphrase of my own</option>");
+        html += F("</select>");
+        html += F("<label>Passphrase of my own (8 to 32 characters)</label>");
+        // Like the WiFi password: never sent back, empty keeps it.
+        html += F("<input name='setup_pass' type='password' minlength='8' maxlength='32' placeholder='");
+        html += has_passphrase ? F("Saved; leave empty to keep it") : F("Only for a passphrase of my own");
+        html += F("' value=''>");
+        html += F("<p class='note'>Takes effect the next time setup starts. A new passphrase each time is "
+                  "shown with a QR code that joins the network, and written to the USB serial console "
+                  "(115200 baud) for a node whose display cannot be read. Typing <b>?</b> there during "
+                  "setup shows the passphrase in use, also one of your own that was forgotten: connect "
+                  "the console first, then start setup.</p>");
+    }
+
     // ── Options Section ──
     html += F(
         "<h2>&#x2699; Options</h2>"
@@ -941,6 +997,25 @@ static void config_send_html() {
 
 static void config_handle_save() {
     config_portal_used_ms = millis();
+    // ── Setup access: looked at before anything is stored ──
+    // A passphrase of the owner's that WPA2 would not take is refused here,
+    // with the rest of the form: saved, it would be a setup nobody can join.
+    // It is stored at the end, with the rest.
+    const String setup_typed = config_server->arg("setup_pass");
+    const portal_access::Saved setup_access = portal_access::save_choice(
+        config_server->arg("setup_mode").c_str(), setup_typed.c_str(), config_setup_access_stored().passphrase);
+    if (setup_access.what == portal_access::Save::Refuse) {
+        config_server->send(400, "text/html", F(
+            "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>Not saved</title></head><body style='font-family:sans-serif;background:#1a1a2e;color:#e0e0e0;padding:30px'>"
+            "<h1>Not saved</h1>"
+            "<p>A passphrase of your own for the setup WiFi has 8 to 32 characters: letters, digits, "
+            "punctuation and spaces. Nothing was changed.</p>"
+            "<p>Go back in your browser to keep what you typed, or <a style='color:#7ecfff' href='/'>start again</a>.</p>"
+            "</body></html>"));
+        return;
+    }
+
     // ── WiFi STA credentials ──
     String ssid = config_server->arg("ssid");
     String psk  = config_server->arg("psk");
@@ -1241,6 +1316,25 @@ static void config_handle_save() {
         }
     }
 
+    // ── Setup access, as checked at the top ──
+    // In NVS, not in the EEPROM image (PortalAccess.h). Should NVS not take
+    // it, the EEPROM image is not committed either.
+    if (setup_access.what != portal_access::Save::Keep) {
+        Preferences store;
+        const bool stored = store.begin(portal_access::STORE, false) &&
+                            portal_access::save(store, setup_access, setup_typed.c_str());
+        store.end();
+        if (!stored) {
+            config_server->send(500, "text/html", F(
+                "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                "<title>Not saved</title></head><body style='font-family:sans-serif;background:#1a1a2e;color:#e0e0e0;padding:30px'>"
+                "<h1>Not saved</h1>"
+                "<p>The node could not store the setup WiFi's settings. Go back in your browser and try again.</p>"
+                "</body></html>"));
+            return;
+        }
+    }
+
     // Save LoRa config to EEPROM (reuse existing eeprom_conf functions)
     // Write directly since hw_ready may not be set yet
     eeprom_update(eeprom_addr(ADDR_CONF_SF), lora_sf);
@@ -1320,6 +1414,29 @@ bool firewall_needs_config() {
     return false;
 }
 
+// How to join this setup's WiFi, on the serial console: the wired way in,
+// for a node whose display cannot be read and for a passphrase that was
+// forgotten. Whoever has the USB port has the node anyway. The passphrase
+// is written only when asked for, or when the node has just made it.
+static void config_portal_say_access(bool with_passphrase) {
+    Serial.print("[Config] Setup WiFi ");
+    Serial.print(CONFIG_AP_SSID);
+    if (config_portal_access.open()) {
+        Serial.println(": open");
+        return;
+    }
+    if (with_passphrase) {
+        char grouped[portal_access::MAX_LENGTH + portal_access::MAX_LENGTH / 4 + 2];
+        const bool made = config_portal_access.mode == portal_access::Mode::Random;
+        // One the node made is read in fours; the spaces are not part of it.
+        if (made) portal_access::grouped(config_portal_access.passphrase, grouped, sizeof(grouped));
+        Serial.print(made ? ", passphrase (without the spaces): " : ", passphrase: ");
+        Serial.println(made ? grouped : config_portal_access.passphrase);
+    } else {
+        Serial.println(": asks for its passphrase (type ? to see it)");
+    }
+}
+
 // ─── Start Config Portal ─────────────────────────────────────────────────────
 void config_portal_start() {
     if (config_portal_active) return;
@@ -1347,9 +1464,46 @@ void config_portal_start() {
     WiFi.mode(WIFI_MODE_NULL);
     delay(100);
 
-    // Start AP
+    // Start AP: open, or with the passphrase this setup asks for
+    // (PortalAccess.h). The radio is on before the node makes one, which is
+    // when the chip's random numbers are true ones.
     WiFi.mode(WIFI_AP);
-    WiFi.softAP(CONFIG_AP_SSID, NULL);  // Open AP for easy setup
+    {
+        const portal_access::Stored stored = config_setup_access_stored();
+        config_portal_access = portal_access::resolve(
+            stored.mode, stored.passphrase,
+            [](uint8_t* bytes, size_t count) { esp_fill_random(bytes, count); });
+    }
+    // With the radio on the driver already has an access point up, an open
+    // one under its own name, so what starting ours returns is not taken on
+    // trust: the driver is asked what it has.
+    bool ap_started = false, ap_open = true;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        ap_started = WiFi.softAP(CONFIG_AP_SSID, config_portal_access.wifi_passphrase());
+        wifi_config_t ap_now = {};
+        ap_open = esp_wifi_get_config(WIFI_IF_AP, &ap_now) != ESP_OK || ap_now.ap.authmode == WIFI_AUTH_OPEN;
+        if (ap_started && ap_open == config_portal_access.open()) break;
+        delay(200);
+    }
+    if (!portal_access::may_serve(config_portal_access, ap_started, ap_open)) {
+        // A passphrase is asked for and the network does not ask for one:
+        // no page is served. A node that is set up goes back to work; the
+        // button starts setup again.
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_MODE_NULL);
+        Serial.println("[Config] The setup WiFi did not start with its passphrase; setup is not opened without it. Restarting");
+        #if HAS_DISPLAY
+        if (disp_ready) {
+            portal_screen::failed(stat_area, disp_area, SSD1306_WHITE, SSD1306_BLACK);
+            display.clearDisplay();
+            portal_screen::place(display, stat_area, disp_area, SSD1306_WHITE, SSD1306_BLACK);
+            display.display();
+        }
+        #endif
+        delay(5000);
+        ESP.restart();
+    }
+    if (!ap_started) Serial.println("[Config] The access point did not start");
     delay(150);
 
     IPAddress ap_addr(10, 0, 0, 1);
@@ -1382,31 +1536,14 @@ void config_portal_start() {
     config_portal_used_ms = millis();
 
     Serial.println("[Config] Portal ready — connect to WiFi: " + String(CONFIG_AP_SSID));
+    config_portal_say_access(config_portal_access.mode == portal_access::Mode::Random);
 
     #if HAS_DISPLAY
     if (disp_ready) {
-        // Show config mode on display
-        stat_area.fillScreen(SSD1306_BLACK);
-        stat_area.setTextColor(SSD1306_WHITE);
-        stat_area.setTextSize(1);
-        stat_area.setTextWrap(false);
-
-        stat_area.setCursor((64 - (6 * 6)) / 2, 0);
-        stat_area.print("CONFIG");
-        stat_area.setCursor((64 - (4 * 6)) / 2, 8);
-        stat_area.print("MODE");
-
-        stat_area.setCursor((64 - (10 * 6)) / 2, 24);
-        stat_area.print("Connect to");
-        stat_area.setCursor((64 - (10 * 6)) / 2, 32);
-        stat_area.print("Wifi SSID:");
-        stat_area.setCursor((64 - (7 * 6)) / 2, 40);
-        stat_area.print("RGNode-");
-        stat_area.setCursor((64 - (5 * 6)) / 2, 48);
-        stat_area.print("Setup");
-
+        // How to join, in words and as a QR code (PortalScreen.h).
+        portal_screen::draw(stat_area, disp_area, CONFIG_AP_SSID, config_portal_access, SSD1306_WHITE, SSD1306_BLACK);
         display.clearDisplay();
-        display.drawBitmap(0, 0, stat_area.getBuffer(), stat_area.width(), stat_area.height(), SSD1306_WHITE, SSD1306_BLACK);
+        portal_screen::place(display, stat_area, disp_area, SSD1306_WHITE, SSD1306_BLACK);
         display.display();
     }
     #endif
@@ -1445,6 +1582,10 @@ void config_portal_loop() {
     if (!config_portal_active) return;
     if (config_dns)    config_dns->processNextRequest();
     if (config_server) config_server->handleClient();
+    // Nothing else reads the serial console while setup is open.
+    while (Serial.available() > 0) {
+        if (Serial.read() == '?') config_portal_say_access(true);
+    }
     // A station on the AP counts as use even between requests.
     static uint32_t stations_checked_ms = 0;
     if (millis() - stations_checked_ms >= 1000) {

@@ -28,9 +28,9 @@ inline bool idle_expired(uint32_t now_ms, uint32_t last_use_ms, bool needs_confi
 }
 
 // What a save does with a secret (the WiFi password, the IFAC passphrase).
-// The page never shows a saved secret, since its access point is open to
-// anyone nearby: an empty field keeps the saved one, a new value replaces
-// it, and the "remove" box clears it.
+// The page never shows a saved secret, since its access point may be open
+// to anyone nearby (PortalAccess.h): an empty field keeps the saved one, a
+// new value replaces it, and the "remove" box clears it.
 enum class Secret { Keep, Replace, Clear };
 inline Secret secret_choice(const char* submitted, bool remove) {
     if (remove) return Secret::Clear;
