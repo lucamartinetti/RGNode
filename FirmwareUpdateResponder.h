@@ -70,6 +70,7 @@ struct Updater {
 struct Waiting {
     RNS::Bytes  content;                 // the packet's content: an LXMF message
     RNS::Packet packet = {RNS::Type::NONE};
+    RNS::Link   link = {RNS::Type::NONE};    // the link it came over; none: in a packet of its own
     uint8_t     updater = 0;
     double      received_at = 0;
 };
@@ -173,6 +174,7 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
     Waiting& slot = state->queue[(state->queue_head + state->queue_count) % QUEUE];
     slot.content = content;
     slot.packet = packet;
+    slot.link = lxmf_endpoint::link_of(packet);
     slot.updater = (uint8_t)found;
     slot.received_at = RNS::Utilities::OS::time();
     state->queue_count++;
@@ -222,7 +224,7 @@ static void verify() {
     Updater& updater = state->updaters[state->current.updater];
     const double now = RNS::Utilities::OS::time();
 
-    const lxmf_endpoint::Known known = lxmf_endpoint::know(updater.peer);
+    const lxmf_endpoint::Known known = lxmf_endpoint::know(updater.peer, state->current.link);
     if (known == lxmf_endpoint::Known::Wrong) { drop("the updater's key is not its address's"); done(); return; }
     if (known == lxmf_endpoint::Known::NotYet) {
         // Its announce has not been heard; it was asked for. The message is
@@ -257,8 +259,11 @@ static void verify() {
     }
     // It is the updater's. It came over this interface, so the paths back
     // through it count as fresh; unless the last answer went unacknowledged
-    // (LxmfEndpoint.h, "The way back").
-    lxmf_endpoint::heard(updater.peer.address, updater.peer.way, state->current.packet.receiving_interface());
+    // (LxmfEndpoint.h, "The way back"). One that came over a link says
+    // nothing of the paths: its answer goes on the link.
+    if (!state->current.link) {
+        lxmf_endpoint::heard(updater.peer.address, updater.peer.way, state->current.packet.receiving_interface());
+    }
     state->timestamp = message.timestamp;
     state->taken++;
 
@@ -327,11 +332,20 @@ static void prove() {
 static void reply() {
     Updater& updater = state->updaters[state->current.updater];
     const double now = RNS::Utilities::OS::time();
+    // A message that came over a link is answered on it, once the link's
+    // other end has shown that it is the updater; no route is needed.
+    // Without that, or with the link gone, the answer goes as any other.
+    if (state->current.link) {
+        const lxmf_endpoint::Over over = lxmf_endpoint::answer_over(state->current.link, updater.peer.address, state->current.received_at);
+        if (over == lxmf_endpoint::Over::Wait) { return; }
+        if (over == lxmf_endpoint::Over::Packet) { state->current.link = {RNS::Type::NONE}; }
+    }
+    const bool on_link = (bool)state->current.link;
     // The last answer went unacknowledged and a newer route was asked for:
     // this one waits a few seconds for it.
-    if (lxmf_endpoint::awaiting_route(updater.peer.address, updater.peer.way)) { return; }
+    if (!on_link && lxmf_endpoint::awaiting_route(updater.peer.address, updater.peer.way)) { return; }
     // Never without a path: a packet with none goes out on every interface.
-    if (!RNS::Transport::has_path(updater.peer.address)) {
+    if (!on_link && !RNS::Transport::has_path(updater.peer.address)) {
         if (!state->waiting) {
             state->waiting = true;
             state->wait_until = now + lxmf_endpoint::PEER_WAIT_S;
@@ -372,7 +386,9 @@ static void reply() {
 
 static void send() {
     Updater& updater = state->updaters[state->current.updater];
-    if (lxmf_endpoint::send_to(updater.peer, state->reply)) { state->replies++; }
+    const bool went = state->current.link ? lxmf_endpoint::send_on(state->current.link, updater.peer.address, state->reply)
+                                          : lxmf_endpoint::send_to(updater.peer, state->reply);
+    if (went) { state->replies++; }
     else { drop("the answer could not be sent"); }
     done();
 }

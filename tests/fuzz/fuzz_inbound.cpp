@@ -1,7 +1,8 @@
 // Fuzzes what a node does with a frame from the air or a backbone:
 // Transport::inbound and everything behind it (the firewall, the announce
-// gate, stamps, path requests, the caches, links, decryption, and the
-// telemetry responder's LXMF parsing), on a node set up as a board is:
+// gate, stamps, path requests, the caches, links (those to the node's LXMF
+// address among them), decryption, and the telemetry responder's LXMF
+// parsing), on a node set up as a board is:
 // transport on, the probe destination, telemetry answering a listed
 // collector, a LoRa-like LAN interface and a backbone. Asserts are live, as
 // on a board, and there is no catch around inbound on a board either: an
@@ -167,6 +168,32 @@ void write_seeds(const std::string& dir) {
     RNS::Destination peer_out(peer, RNS::Type::Destination::OUT, RNS::Type::Destination::SINGLE, "fuzz", "peer");
     const RNS::Bytes peer_link = packet_raw(peer_out, link_request + RNS::Bytes("\x21\xf4\x00", 3), RNS::Type::Packet::LINKREQUEST);
     save("link_request_relay", Input().frame(peer_announce, true, 1).frame(via_node(peer_link), false, 1));
+
+    // Link requests to the node's LXMF address (LXMF_LINKS.md): more at once
+    // than it answers or keeps, from both sides; and traffic for the first
+    // of those links, which only its two ends could have encrypted.
+    RNS::Destination lxmf(node_identity, RNS::Type::Destination::OUT, RNS::Type::Destination::SINGLE, "lxmf", "delivery");
+    Input lxmf_links;
+    RNS::Bytes lxmf_link_request;
+    for (int i = 0; i < 6; i++) {
+        RNS::Identity one(true);
+        const RNS::Bytes raw = packet_raw(lxmf, one.get_public_key() + RNS::Bytes("\x20\x01\xf4", 3), RNS::Type::Packet::LINKREQUEST);
+        if (i == 0) lxmf_link_request = raw;
+        lxmf_links.frame(raw, i % 2 == 1, i == 5 ? 7 : 0);
+    }
+    save("lxmf_link_requests", lxmf_links);
+    RNS::Packet lxmf_lr(RNS::Destination{RNS::Type::NONE}, lxmf_link_request);
+    lxmf_lr.unpack();
+    const RNS::Bytes lxmf_link_id = RNS::Link::link_id_from_lr_packet(lxmf_lr);
+    for (uint8_t context : {(uint8_t)RNS::Type::Packet::CONTEXT_NONE, (uint8_t)RNS::Type::Packet::LRRTT,
+                            (uint8_t)RNS::Type::Packet::LINKIDENTIFY, (uint8_t)RNS::Type::Packet::KEEPALIVE,
+                            (uint8_t)RNS::Type::Packet::LINKCLOSE}) {
+        RNS::Bytes raw;
+        raw << (uint8_t)0x0c << (uint8_t)0x00 << lxmf_link_id << context
+            << RNS::Bytes("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        save(("lxmf_link_" + std::to_string(context)).c_str(),
+             Input().frame(lxmf_link_request, false).frame(raw, false, 1).frame(raw, true, 7));
+    }
 
     // Data to the peer through the node, and a proof coming back for it.
     const RNS::Bytes peer_data = packet_raw(peer_out, RNS::Bytes("to the peer"));
