@@ -201,7 +201,7 @@ The config portal activates automatically on:
 - **First boot** — when no saved configuration exists
 - **Button hold >5 seconds** — hold the PRG button for 5+ seconds, the device reboots into config mode
 
-When active, the device creates a WiFi access point named **`RGNode-Setup`** (open network). A captive portal should appear automatically when you connect; if not, browse to `http://192.168.4.1`.
+When active, the device creates a WiFi access point named **`RGNode-Setup`**. It is an open network unless [Setup Access](#-setup-access) says otherwise: then it asks for a passphrase, either one the node made, which is on the display, or your own. A captive portal should appear automatically when you connect; if not, browse to `http://10.0.0.1`.
 
 ### Config Page Options
 
@@ -299,6 +299,21 @@ Optional: let an updater send this node a new firmware over the Reticulum networ
 | **Release key 1–2** | The public keys an update's manifest may be signed with, 64 hex digits each (`tools/rgnode_bundle.py pubkey` prints one). The second is for a spare key |
 
 An updater listed here may also read and change the node's other settings, and restart it (`tools/rgnode_update.py settings`, `set`, `reboot`). A change runs on trial: unless the updater confirms it, the old values come back by themselves. The three fields above are not among the settings it can change: they are set on this page only.
+
+#### 🔑 Setup Access
+Who can join the setup WiFi. Anyone who joins it can read and change every setting on the page, so on a node that others can reach, give it a passphrase. The network is then protected with WPA2, which also keeps what you type into the page private on the air. The page itself has no sign-in: joining the network is the sign-in.
+
+| Choice | What the setup WiFi asks for |
+|--------|------------------------------|
+| **Open** | Nothing: anyone nearby can join. The default, and what a node set up before this choice existed has |
+| **A new passphrase each time** | Twelve letters and digits the node makes anew each time setup starts. The display shows them in three groups of four (typed without spaces), with a QR code a phone's camera joins the network from. Reading it takes being at the node |
+| **A passphrase of my own** | 8 to 32 characters you choose. The display does not show it. The page never shows it either: leave the field empty to keep the saved one |
+
+The choice takes effect the next time setup starts. The node also writes how to join to its USB serial console (115200 baud) when setup starts: the network's name, and a passphrase it made. Typing `?` there while setup is open writes the passphrase in use, also one of your own. That is the way in for a node with no display, or one that is too far gone to read, and for a forgotten passphrase; whoever can plug into the node could rewrite its firmware anyway. Connect the console first and then start setup: opening the port restarts many boards, and a setup started with the button does not come back after a restart.
+
+The node never opens the network in place of one with a passphrase. Should a saved passphrase of your own be damaged, it makes one instead. Should the access point not start with its passphrase, no setup page is served: the node says so on the display and the console and restarts.
+
+The setup page is plain HTTP on a network only the node and you are on. With an open network, what you save, a WiFi password included, crosses the air unencrypted; with a passphrase it does not.
 
 After saving, the device reboots with the new configuration applied.
 
@@ -530,6 +545,7 @@ main (`.github/workflows/tests.yml`). The QEMU ones need Espressif's QEMU
 | `tests/qemu_upgrade/run.sh` | In QEMU: a node's files, settings and identity carry over from the previous ESP32 platform to this one, and back, and between Arduino's storage libraries and the firmware's own (ESP-IDF). |
 | `tests/qemu_crypto/run.sh` | In QEMU: the stack's cryptography on the board's own libraries (ESP-IDF's PSA Crypto on the SHA and AES units, libsodium) against Reticulum's results. |
 | `tests/qemu_firmware/run.sh` | In QEMU: the whole V4 firmware (`rgnode_heltec_v4_emu`) starts as far as its setup portal. |
+| `tests/qemu_portal_access/run.sh` | In QEMU: the setup WiFi's choice saved and read back through the node's storage, its passphrase from the chip's random numbers and the display that shows it, with the QR code read back by a decoder (zxing-cpp). The access point itself is not covered: QEMU has no WiFi. |
 | `tests/host_node/run.sh` | RGNode's transport against Python Reticulum on a host (CONTRACT_TESTS.md). |
 
 The `tests/bench_*.py` scripts need boards.
