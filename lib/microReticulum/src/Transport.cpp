@@ -4499,8 +4499,16 @@ will announce it.
 	if (iter != _destinations.end()) {
 		auto& local_destination = (*iter).second;
 #endif
-		local_destination.announce({Bytes::NONE}, true, attached_interface, tag);
-		DEBUG("Answering path request for destination " + destination_hash.toHex() + interface_str + ", destination is local to this system");
+		if (local_destination.muted()) {
+			DEBUG("Not answering path request for destination " + destination_hash.toHex() + interface_str + ", destination is muted");
+		}
+		else if (local_destination.capped_path_responses() && attached_interface && !path_response_cap_allows(attached_interface, OS::time())) {
+			DEBUG("Not answering path request for destination " + destination_hash.toHex() + interface_str + ", the interface's announce cap is in force");
+		}
+		else {
+			local_destination.announce({Bytes::NONE}, true, attached_interface, tag);
+			DEBUG("Answering path request for destination " + destination_hash.toHex() + interface_str + ", destination is local to this system");
+		}
 	}
 	else if ((true) && has_path(destination_hash)) {
 		TRACE("Transport::path_request_handler: entry found for destination " + destination_hash.toHex());
@@ -4918,9 +4926,14 @@ static double cap_busy_for(const Interface& interface, size_t bytes) {
 	return airtime / interface.announce_cap();
 }
 
+// Whether an interface has a cap at all: a slow one, with its bitrate and
+// its cap known.
+static bool cap_applies(const Interface& interface) {
+	return interface.bitrate() > 0 && interface.bitrate() < ANNOUNCE_CAP_BELOW_BITRATE && interface.announce_cap() > 0;
+}
+
 /*static*/ bool Transport::announce_cap_allows(const Interface& interface, const Packet& announce, double now) {
-	const bool capped = announce.hops() > 0 && interface.bitrate() > 0
-	                    && interface.bitrate() < ANNOUNCE_CAP_BELOW_BITRATE && interface.announce_cap() > 0;
+	const bool capped = announce.hops() > 0 && cap_applies(interface);
 	if (!capped) { return true; }
 
 	Interface& slow = const_cast<Interface&>(interface);
@@ -4949,6 +4962,24 @@ static double cap_busy_for(const Interface& interface, size_t bytes) {
 		DEBUG("Announce cap: " + destination.toHex().substr(0,8) + " dropped, " + slow.toString() + "'s queue is full");
 	}
 	return false;
+}
+
+// RETICULUM_BEHAVIOUR.md §7, "Answers kept to the cap": whether an answer
+// to a path request, of a destination that keeps its answers to the cap
+// (Destination::capped_path_responses()), may go on the interface now. Not
+// where the cap is in force: announces waiting, or its time not yet come.
+/*static*/ bool Transport::path_response_cap_allows(const Interface& interface, double now) {
+	if (!cap_applies(interface)) { return true; }
+	return interface.announce_queue().empty() && now > interface.announce_allowed_at();
+}
+
+// Such an answer went: the cap's time moves on, as for a relayed announce.
+/*static*/ void Transport::path_response_cap_used(const Interface& interface, size_t bytes, double now) {
+	if (!cap_applies(interface)) { return; }
+	const double busy_until = now + cap_busy_for(interface, bytes);
+	if (busy_until > interface.announce_allowed_at()) {
+		const_cast<Interface&>(interface).announce_allowed_at(busy_until);
+	}
 }
 
 // RETICULUM_BEHAVIOUR.md §7, from jobs(): each interface whose cap has

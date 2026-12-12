@@ -8,6 +8,11 @@
 // taken in as a path) and says nothing for it. A stamped advertisement
 // unmutes it; a path response then uses the destination's default
 // application data. Withdrawing mutes it again, with nothing left to send.
+//
+// That path response is the whole advertisement, two LoRa frames where an
+// announce without application data is one. So on a slow interface the
+// address answers within the announce cap only (RETICULUM_BEHAVIOUR.md §7,
+// "Answers kept to the cap").
 class DiscoveryDestination {
 public:
     RNS::Bytes hash() const {
@@ -21,6 +26,7 @@ public:
         // It only announces; a link to it would never be closed (see
         // rnstransport.local in RNode_Firmware.ino).
         _destination.accepts_links(false);
+        _destination.capped_path_responses(true);
         _destination.muted(true);
     }
 

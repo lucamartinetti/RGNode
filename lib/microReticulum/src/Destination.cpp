@@ -343,6 +343,9 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 	if (send) {
 		TRACE("Destination::announce: sending announce packet...");
 		announce_packet.send();
+		if (path_response && _object->_capped_path_responses && attached_interface) {
+			Transport::path_response_cap_used(attached_interface, announce_packet.raw().size(), OS::time());
+		}
 		return {Type::NONE};
 	}
 	else {

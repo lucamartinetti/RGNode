@@ -143,6 +143,12 @@ namespace RNS {
 		inline void muted(bool muted) { if (_object) { _object->_muted = muted; if (muted) { _object->_path_responses.clear(); } } }
 		inline bool muted() const { return _object && _object->_muted; }
 
+		// An answer to a path request goes at once on any interface. One
+		// that is large can be kept to a slow interface's announce cap
+		// instead (RETICULUM_BEHAVIOUR.md §7, "Answers kept to the cap").
+		inline void capped_path_responses(bool capped) { if (_object) { _object->_capped_path_responses = capped; } }
+		inline bool capped_path_responses() const { return _object && _object->_capped_path_responses; }
+
 		// Drops the answers to path requests kept (see announce()).
 		inline void clear_path_responses() { if (_object) { _object->_path_responses.clear(); } }
 
@@ -261,6 +267,7 @@ namespace RNS {
 			// CBA TODO when is _default_app_data a "callable"?
 			Bytes _default_app_data;
 			bool _muted = false;
+			bool _capped_path_responses = false;
 
 			// The emission time (whole seconds) of the last announce made, and
 			// whether one made in that same second waits in Transport

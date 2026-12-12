@@ -524,6 +524,8 @@ namespace RNS {
 		static bool detach_interfaces();
 		static void drop_announce_queues();
 		static bool announce_cap_allows(const Interface& interface, const Packet& announce, double now);
+		static bool path_response_cap_allows(const Interface& interface, double now);
+		static void path_response_cap_used(const Interface& interface, size_t bytes, double now);
 		static void process_announce_queues();
 		static uint64_t announce_emitted(const Packet& packet);
 		static void write_packet_hashlist();

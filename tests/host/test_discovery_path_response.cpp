@@ -38,6 +38,8 @@ int main() {
     host::Node node;
     auto& local = node.add("local");
     auto& backbone = node.add("backbone", true);
+    auto& lora = node.add("lora");
+    lora.impl->announce_cap(0.02f);
     node.start();
     RNS::Transport::stamp_announces(false);
 
@@ -115,5 +117,20 @@ int main() {
     node.run_for(4);
     CHECK(check_announces(backbone, hash, RNS::Type::Packet::CONTEXT_NONE, third) == 1,
           "an advertisement put off is sent once, with the current bytes");
+
+    // The answer is the whole advertisement. On a slow interface with an
+    // announce cap (LoRa on the board) it is kept to the cap: one goes, the
+    // next not before its airtime over the cap's share has passed. Here that
+    // is 182 bytes at 5 kbps, 0.29 s, over 2%: 14.6 s. Interfaces without a
+    // cap go on answering.
+    node.advance(5);
+    CHECK(request(lora, third) == 1, "a slow interface gets its answer");
+    CHECK(request(lora, third) == 0, "and no second one while its announce cap is in force");
+    CHECK(request(local, third) == 1, "an interface without a cap answers meanwhile");
+    CHECK(request(backbone, third) == 1, "and so does a backbone");
+    node.advance(10);
+    CHECK(request(lora, third) == 0, "10 s later the cap is still in force");
+    node.advance(10);
+    CHECK(request(lora, third) == 1, "20 s later its time has come, and the slow interface gets an answer again");
     return host::report("test_discovery_path_response");
 }
