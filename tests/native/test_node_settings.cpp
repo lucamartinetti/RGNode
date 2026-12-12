@@ -58,6 +58,7 @@ struct Board : public Store, public Platform {
     Bytes record;
     int   restarts = 0;
     int   commits = 0;
+    int   changes = 0;                   // values_changed(): new values in memory, a restart to come
     bool  record_fails = false;
     bool  commit_fails = false;
 
@@ -109,6 +110,7 @@ struct Board : public Store, public Platform {
         return true;
     }
     void restart() override { restarts++; }
+    void values_changed() override { changes++; }
 };
 
 static FwBundle::Status status_of(const Manager& manager) {
@@ -250,6 +252,7 @@ static void test_confirmed() {
     check(manager.phase() == Phase::Armed && manager.busy(), "and the node is about to restart with it");
     check(board.stored[NODE_NAME] == text("terrace") && board.stored[BLUETOOTH_ENABLED] == Bytes{1}, "the new values are stored");
     check(!board.record.empty(), "and so is the record of the old ones");
+    check(board.changes == 1, "the board is told once that it holds other values than it runs with");
     FwBundle::Status status = status_of(manager);
     check(status.state == State::SettingsRestarting && memcmp(status.update_id, manager.change_id(), 4) == 0, "the status says so, with the change's id");
     uint8_t hash[FwBundle::HASH_LENGTH];
@@ -337,6 +340,7 @@ static void test_cancel() {
     check(manager.cancel(manager.change_id()) == Reason::None, "its own is");
     check(board.stored[NODE_NAME] == text("roof") && manager.phase() == Phase::Reverted, "the old values are back at once");
     check(status_of(manager).state == State::Restarting, "the status says the node restarts");
+    check(board.changes == 2, "the board is told again: the trial's values are the ones it runs with");
     manager.loop(50 + RESTART_DELAY_S);
     check(board.restarts == 2, "and it does");
 }
@@ -371,6 +375,7 @@ static void test_refused() {
     check(manager.set(CHANGE.data(), CHANGE.size(), 0) == Reason::Storage, "a board that does not store the values refuses the change");
     board.commit_fails = false;
     check(manager.phase() == Phase::None && !manager.busy() && board.live == before, "and is left as it was");
+    check(board.changes == 0, "a refused change is none: the board is not told of one");
 
     check(manager.set(CHANGE.data(), CHANGE.size(), 0) == Reason::None, "a good change is taken");
     check(manager.set(CHANGE.data(), CHANGE.size(), 0) == Reason::Busy, "a second one meanwhile is not");
@@ -386,7 +391,7 @@ static void test_reboot() {
     manager.loop(10 + RESTART_DELAY_S - 1);
     check(board.restarts == 0, "after the answer got out");
     manager.loop(10 + RESTART_DELAY_S);
-    check(board.restarts == 1 && board.record.empty() && board.commits == 0, "it restarts, and nothing else");
+    check(board.restarts == 1 && board.record.empty() && board.commits == 0 && board.changes == 0, "it restarts, and nothing else");
 
     Manager trial;
     Board second;

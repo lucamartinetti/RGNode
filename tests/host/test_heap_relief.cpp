@@ -1,6 +1,7 @@
 // What the heap watchdog's relief (Transport::clear_caches_in_memory())
-// frees: the older half of the reverse table and the link requests still
-// waiting for a proof. Not the duplicate filter: clearing it freed about
+// frees: the older half of the reverse table, the link requests still
+// waiting for a proof, and the answers to path requests the node's own
+// destinations keep. Not the duplicate filter: clearing it freed about
 // 4 KB and let a replayed packet through again.
 #include "harness.h"
 #include <Cryptography/Random.h>
@@ -19,6 +20,16 @@ static Bytes link_request_via_node(const RNS::Destination& to) {
     Bytes raw = packet.raw();
     uint8_t head[2] = {(uint8_t)(raw[0] | 0x40 | 0x10), raw[1]};
     return Bytes(head, 2) + RNS::Transport::identity().hash() + raw.mid(2);
+}
+
+// Announces of `hash` sent on the port.
+static size_t announces_sent(const host::Port& port, const Bytes& hash) {
+    size_t matches = 0;
+    for (const Bytes& raw : port.sent) {
+        RNS::Packet packet(RNS::Destination(RNS::Type::NONE), raw);
+        if (packet.unpack() && packet.packet_type() == RNS::Type::Packet::ANNOUNCE && packet.destination_hash() == hash) ++matches;
+    }
+    return matches;
 }
 
 int main() {
@@ -55,6 +66,19 @@ int main() {
     sent = lora.sent.size();
     wan.receive(replay);
     CHECK(lora.sent.size() == sent, "after relief, the replayed packet is still dropped");
+
+    // A destination of the node's own keeps the answers it gave to path
+    // requests until it next announces: the last few only, and none after
+    // the relief.
+    RNS::Identity own_identity;
+    RNS::Destination own(own_identity, RNS::Type::Destination::IN, RNS::Type::Destination::SINGLE, "test", "own");
+    for (int i = 0; i < 20; i++) {
+        lora.receive(host::plain_raw("rnstransport", "path.request", own.hash() + RNS::Cryptography::random(16)));
+    }
+    CHECK(announces_sent(lora, own.hash()) == 20, "20 path requests for a destination of the node's own are answered");
+    CHECK(own.path_responses().size() == RNS::Type::Destination::PR_RESPONSES_MAX, "and the last 8 answers are kept, not 20");
+    RNS::Transport::clear_caches_in_memory();
+    CHECK(own.path_responses().empty(), "relief lets the kept answers go");
 
     return host::report("test_heap_relief");
 }

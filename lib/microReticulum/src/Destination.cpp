@@ -179,6 +179,9 @@ relevant interfaces. Application specific data can be added to the announce.
 //Packet Destination::announce(const Bytes& app_data /*= {}*/, bool path_response /*= false*/, const Interface& attached_interface /*= {Type::NONE}*/, const Bytes& tag /*= {}*/, bool send /*= true*/) {
 Packet Destination::announce(const Bytes& app_data, bool path_response, const Interface& attached_interface, const Bytes& tag /*= {}*/, bool send /*= true*/) {
 	assert(_object);
+	if (_object->_muted) {
+		return {Type::NONE};
+	}
 	TRACE("Destination::announce: announcing destination...");
 
 	if (_object->_type != SINGLE) {
@@ -313,7 +316,17 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 			announce_data << new_app_data;
 		}
 
-		// CBA ACCUMULATES
+		// Kept answers go when the destination next announces, which may be
+		// hours after a burst of path requests, so their number is limited:
+		// the oldest goes first. Transport's tag filter already stops a
+		// request that comes twice.
+		while (_object->_path_responses.size() >= PR_RESPONSES_MAX) {
+			auto oldest = _object->_path_responses.begin();
+			for (auto kept = _object->_path_responses.begin(); kept != _object->_path_responses.end(); ++kept) {
+				if ((*kept).second.first < (*oldest).second.first) { oldest = kept; }
+			}
+			_object->_path_responses.erase(oldest);
+		}
 		_object->_path_responses.insert({tag, {OS::time(), announce_data}});
 	}
 	//TRACE("Destination::announce: announce_data:" + announce_data.toHex());
@@ -330,6 +343,9 @@ Packet Destination::announce(const Bytes& app_data, bool path_response, const In
 	if (send) {
 		TRACE("Destination::announce: sending announce packet...");
 		announce_packet.send();
+		if (path_response && _object->_capped_path_responses && attached_interface) {
+			Transport::path_response_cap_used(attached_interface, announce_packet.raw().size(), OS::time());
+		}
 		return {Type::NONE};
 	}
 	else {
