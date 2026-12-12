@@ -23,6 +23,7 @@
 #include <DNSServer.h>
 #include "MdnsService.h"
 #include "CoordinateInput.h"
+#include "FrequencyInput.h"
 #include "PortalPolicy.h"
 #include "LxmfLite.h"
 
@@ -670,12 +671,28 @@ static void config_send_html() {
 
     // Frequency — show in MHz for human-friendliness
     char freq_str[16];
-    dtostrf((double)cur_freq / 1000000.0, 1, 3, freq_str);
-    html += F("<label>Frequency (MHz)</label>");
-    html += F("<input name='freq' type='text' placeholder='914.875' value='");
+    frequency::format_mhz(cur_freq, freq_str);
+    html += F("<label for='freq'>Frequency (MHz)</label>"
+              "<input id='freq' name='freq' type='text' inputmode='decimal' required "
+              "pattern='[ \\t\\f\\v]*[0-9]+([.,][0-9]{1,6})?[ \\t\\f\\v]*' "
+              "aria-describedby='freq-help' value='");
     html += String(freq_str);
-    html += F("'>");
-    html += F("<p class='note'>e.g. 914.875, 868.000, 433.000</p>");
+    html += F("'><p class='note' id='freq-help'>Enter 137 to 1020 MHz with a point or comma "
+              "(e.g. 869.525), or whole Hz (869525000).</p>");
+    html += F(R"JS(<script>
+(() => {
+  const field = document.getElementById('freq');
+  function validateFrequency() {
+    const value = field.value.trim().replace(',', '.');
+    const hz = Number(value) * (value.includes('.') ? 1e6 : 1);
+    const outsideRange = hz < 137000000 || hz > 1020000000;
+    field.setCustomValidity(value && !field.validity.patternMismatch && outsideRange
+      ? 'Enter a frequency from 137 to 1020 MHz.' : '');
+  }
+  field.addEventListener('input', validateFrequency);
+  validateFrequency();
+})();
+</script>)JS");
 
     // Bandwidth — dropdown
     html += F("<label>Bandwidth</label><select name='bw'>");
@@ -941,6 +958,18 @@ static void config_send_html() {
 
 static void config_handle_save() {
     config_portal_used_ms = millis();
+    // Every refusal comes before the first thing that stores, so that a
+    // refused save changes nothing (tests/test_portal_inputs.py checks it).
+    uint32_t frequency_hz = lora_freq;
+    if (config_server->hasArg("freq")) {
+        const String input = config_server->arg("freq");
+        if (!frequency::parse(input.c_str(), input.length(), frequency_hz)) {
+            config_server->send(400, "text/plain",
+                "Enter a frequency from 137 to 1020 MHz with a decimal separator and up to six decimal places, or enter whole Hz.");
+            return;
+        }
+    }
+
     // ── WiFi STA credentials ──
     String ssid = config_server->arg("ssid");
     String psk  = config_server->arg("psk");
@@ -1175,28 +1204,7 @@ static void config_handle_save() {
     node_settings_operator_saved();
 
     // ── LoRa radio settings ──
-    // Parse frequency as integer Hz from a MHz decimal string (e.g. "869.4625"
-    // or "869,4625" → 869462500) without floating-point loss.
-    String freq_str = config_server->arg("freq");
-    if (freq_str.length() > 0) {
-        // Accept both '.' and ',' as decimal separator (locale-independent)
-        freq_str.replace(',', '.');
-        uint32_t freq_hz = 0;
-        int dot = freq_str.indexOf('.');
-        if (dot >= 0) {
-            // MHz integer part
-            freq_hz = (uint32_t)freq_str.substring(0, dot).toInt() * 1000000UL;
-            // Fractional part: pad/truncate to exactly 6 digits (Hz resolution)
-            String frac = freq_str.substring(dot + 1);
-            while (frac.length() < 6) frac += '0';
-            if (frac.length() > 6) frac = frac.substring(0, 6);
-            freq_hz += (uint32_t)frac.toInt();
-        } else {
-            // No decimal point — treat as integer Hz
-            freq_hz = (uint32_t)freq_str.toInt();
-        }
-        if (freq_hz > 0) lora_freq = freq_hz;
-    }
+    lora_freq = frequency_hz;
 
     String bw_str = config_server->arg("bw");
     uint32_t bw_val = (uint32_t)bw_str.toInt();

@@ -32,6 +32,7 @@
 #include <string.h>
 
 #include "FwBundle.h"
+#include "FrequencyInput.h"
 
 namespace NodeSettings {
 
@@ -137,7 +138,7 @@ static const Spec SPECS[] = {
     { MDNS_ENABLED,          Type::Flag,     0, 1 },
     { MDNS_HOSTNAME,         Type::Text,     0, 32 },      // and only a-z, 0-9 and hyphens inside
     { PROBE_ENABLED,         Type::Flag,     0, 1 },
-    { LORA_FREQUENCY,        Type::Number32, 137000000UL, 1020000000UL },
+    { LORA_FREQUENCY,        Type::Number32, frequency::MIN_HZ, frequency::MAX_HZ },
     { LORA_BANDWIDTH,        Type::Number32, 7800, 500000 },   // and only one the radio has
     { LORA_SPREADING,        Type::Number8,  5, 12 },
     { LORA_CODING_RATE,      Type::Number8,  5, 8 },
