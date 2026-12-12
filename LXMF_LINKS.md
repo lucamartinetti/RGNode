@@ -208,6 +208,13 @@ may be restarting into its trial. After two answers that did not come over
 a link, the link is closed and the next message sets up a new one: a node
 that restarted knows nothing of the old one.
 
+A Reticulum instance that is no transport node drops its path to a node
+when a link to it did not come up, and asks for the path again unless it
+asked in the last 20 seconds. So after such a link the updater waits for
+the path to be back, 20 seconds at most, and asks for it itself, before
+the message goes in a packet. The seconds a link takes to come up, or not
+to, are not counted as the node's time to answer.
+
 ## Old and new together
 
 | Node | Collector or updater | |
