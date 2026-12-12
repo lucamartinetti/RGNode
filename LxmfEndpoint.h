@@ -89,6 +89,7 @@ static const double   LINK_IDLE_S           = LXMF_LINK_IDLE_S;
 // When a new link wants the place of one whose other end is known, that one
 // must have been quiet this long.
 static const double   LINK_SPARE_S          = 60;
+static const double   LINK_SETUP_S          = 30;    // a link has this long to come up before its place may go to another
 // An answer goes on a link no sooner than this after its other end showed
 // who it is: LXMF does that and only then starts to listen on the link.
 static const double   LINK_SETTLE_S         = 0.25;
@@ -219,12 +220,17 @@ static void close_link(RNS::Link link, const char* why) {
 }
 
 // Makes room for one more link: true when there is room, or was made. The
-// link that goes is one still being set up, the oldest first; then one
-// whose other end has not shown who it is; then the one of somebody known
-// that has been quiet longest, if that is LINK_SPARE_S or more.
+// link that goes is one that did not come up in LINK_SETUP_S, the oldest
+// first; then the one of somebody known that has been quiet longest, if
+// that is LINK_SPARE_S or more. A link that is being set up, or is up and
+// waits for its other end to say who it is, keeps its place: the node has
+// answered its request, and whoever asks next cannot tell the node that
+// they matter more. Such a link is gone in half a minute if nothing comes
+// of it (LINK_SETUP_S, LINK_STRANGER_S).
 static bool room_for_a_link() {
     const std::set<RNS::Link> links(state->destination.links());
     if (links.size() < LINKS) { return true; }
+    const double now = RNS::Utilities::OS::time();
     RNS::Link going = {RNS::Type::NONE};
     int rank = 0;
     double key = 0;
@@ -233,8 +239,12 @@ static bool room_for_a_link() {
         const Held* slot = held(candidate);
         int its_rank;
         double its_key;
-        if (slot == nullptr) { its_rank = 3; its_key = -candidate.request_time(); }
-        else if (!slot->peer) { its_rank = 2; its_key = -slot->up_at; }
+        if (slot == nullptr) {
+            if (now - candidate.request_time() < LINK_SETUP_S) { continue; }
+            its_rank = 2;
+            its_key = -candidate.request_time();
+        }
+        else if (!slot->peer) { continue; }
         else {
             const double quiet = candidate.no_data_for();
             if (quiet < LINK_SPARE_S) { continue; }
