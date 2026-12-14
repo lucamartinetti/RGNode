@@ -197,6 +197,11 @@ struct FirewallState {
     // Frames passing through between two far ends are not sent while the
     // last hour's airtime is at this or above (TransitCap.h); 0 = off.
     float    transit_airtime_limit;
+    // The LoRa interface in Reticulum's access point mode: no announce is
+    // broadcast on it, the node's own included; path responses still go
+    // (RETICULUM_BEHAVIOUR.md §17). Off unless turned on. In NVS, not in the
+    // EEPROM image; applied at boot.
+    bool     lora_access_point;
 
     // mDNS / Bonjour service.  When disabled the device publishes nothing on
     // multicast and is only reachable by IP.  Enabled by default.
@@ -329,6 +334,36 @@ inline bool firewall_ble_has_psram() {
     return ESP.getPsramSize() > 0;
 }
 
+// The LoRa interface in access point mode or not (FirewallState's
+// lora_access_point), kept in its own NVS namespace.
+#define FIREWALL_RADIO_NVS_NS  "radio"
+#define FIREWALL_RADIO_NVS_AP  "ap"
+
+inline bool firewall_lora_access_point_load() {
+#if defined(ESP32)
+    Preferences store;
+    if (!store.begin(FIREWALL_RADIO_NVS_NS, true)) return false;
+    const bool on = store.getUChar(FIREWALL_RADIO_NVS_AP, 0) == 1;
+    store.end();
+    return on;
+#else
+    return false;
+#endif
+}
+
+inline bool firewall_lora_access_point_store(bool on) {
+#if defined(ESP32)
+    Preferences store;
+    if (!store.begin(FIREWALL_RADIO_NVS_NS, false)) return false;
+    const bool stored = store.putUChar(FIREWALL_RADIO_NVS_AP, on ? 1 : 0) == 1;
+    store.end();
+    return stored;
+#else
+    (void)on;
+    return false;
+#endif
+}
+
 inline void firewall_load_config() {
     // Check if firewall mode is configured
     uint8_t bmode = EEPROM.read(config_addr(ADDR_CONF_BMODE));
@@ -368,6 +403,7 @@ inline void firewall_load_config() {
         st_airtime_limit = 0.0f;
         lt_airtime_limit = 0.0f;
         firewall_state.transit_airtime_limit = transit_cap::limit_from_byte(0xFF);
+        firewall_state.lora_access_point = false;
         firewall_state.mdns_enabled = true;
         firewall_state.mdns_hostname[0] = '\0';
         firewall_state.telemetry_enabled = false;
@@ -580,6 +616,10 @@ inline void firewall_load_config() {
         if (unset) memset(firewall_state.update_keys[k], 0, FIREWALL_UPDATE_KEY_LEN);
     }
 
+    // The LoRa interface's mode: in NVS, as the EEPROM image has no room
+    // left. Never stored: off.
+    firewall_state.lora_access_point = firewall_lora_access_point_load();
+
     // Reset runtime state
     firewall_state.packets_bridged_lora_to_tcp = 0;
     firewall_state.packets_bridged_tcp_to_lora = 0;
@@ -728,6 +768,11 @@ inline void firewall_save_config() {
     EEPROM.write(config_addr(ADDR_CONF_APP_MARKER0), FIREWALL_APP_MARKER0);
     EEPROM.write(config_addr(ADDR_CONF_APP_MARKER1), FIREWALL_APP_MARKER1);
     EEPROM.write(config_addr(ADDR_CONF_APP_VERSION), FIREWALL_APP_VERSION);
+
+    // In NVS, written at once.
+    if (firewall_lora_access_point_load() != firewall_state.lora_access_point) {
+        firewall_lora_access_point_store(firewall_state.lora_access_point);
+    }
 
     EEPROM.commit();
 }

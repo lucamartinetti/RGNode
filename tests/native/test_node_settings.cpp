@@ -175,6 +175,8 @@ static void test_values() {
     check(takes(LORA_BANDWIDTH, number(250000, 4)) && takes(LORA_BANDWIDTH, number(7800, 4)), "a bandwidth the radio has");
     check(!takes(LORA_BANDWIDTH, number(200000, 4)), "and none it has not");
     check(takes(AIRTIME_TRANSIT, {0}) && takes(AIRTIME_TRANSIT, {250}) && !takes(AIRTIME_TRANSIT, {251}), "a limit up to 25%");
+    check(takes(LORA_ACCESS_POINT, {1}) && takes(LORA_ACCESS_POINT, {0}) && !takes(LORA_ACCESS_POINT, {2}),
+          "the LoRa interface's access point mode is a flag");
     check(takes(GUARD_SLEEP_MV, number(3400, 2)) && !takes(GUARD_SLEEP_MV, number(1000, 2)), "a battery level");
 
     check(takes(NODE_NAME, text("roof, north")) && takes(NODE_NAME, {}), "a text, or an empty one");

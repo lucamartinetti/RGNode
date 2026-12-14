@@ -382,6 +382,18 @@ static double path_staleness(double age, uint8_t hops) {
 	return age * h * h;
 }
 
+// How long a path heard on an interface lasts, as Reticulum's
+// path_timeout_from_interface(): shorter in access point and roaming mode
+// (RETICULUM_BEHAVIOUR.md §17). The times are this library's, a seventh of
+// Reticulum's (Type.h).
+static uint32_t path_time_for(const Interface& iface) {
+	if (iface) {
+		if (iface.mode() == Type::Interface::MODE_ACCESS_POINT) return AP_PATH_TIME;
+		if (iface.mode() == Type::Interface::MODE_ROAMING) return ROAMING_PATH_TIME;
+	}
+	return PATHFINDER_E;
+}
+
 // FIREWALL MODE: Check if an interface is the backbone
 static bool is_backbone_interface(const Interface& iface) {
 	return iface.is_backbone();
@@ -1428,17 +1440,26 @@ static uint32_t ingress_dropped = 0;
 
 				if (packet.packet_type() == Type::Packet::ANNOUNCE) {
 #ifdef FIREWALL_MODE
-					// Firewall mode: announce broadcasts are always allowed.
-					// No mode gating — LAN announces go to every interface
-					// including WAN, and whitelisted WAN announces go to every
-					// LAN interface. Only slow interfaces (LoRa) have an
-					// announce cap (RETICULUM_BEHAVIOUR.md §7).
+					// Firewall mode: announce broadcasts are allowed on every
+					// interface but one in access point mode — LAN announces
+					// go to every interface including WAN, and whitelisted WAN
+					// announces go to every LAN interface. Only slow
+					// interfaces (LoRa) have an announce cap
+					// (RETICULUM_BEHAVIOUR.md §7). The other modes' rules are
+					// not applied here.
 					if (packet.attached_interface() && interface == packet.attached_interface()) {
 						// If the announce is pinned to a specific interface,
-						// only transmit on that one.
+						// only transmit on that one: a path response goes out
+						// in access point mode too.
 					} else if (!packet.attached_interface()) {
-						// No attached_interface means broadcast to all.
-						if (!announce_cap_allows(interface, packet, outbound_time)) {
+						// No attached_interface means broadcast to all. As in
+						// Reticulum, none is broadcast on an interface in
+						// access point mode, the node's own included
+						// (RETICULUM_BEHAVIOUR.md §17).
+						if (interface.mode() == Type::Interface::MODE_ACCESS_POINT) {
+							TRACE("Blocking announce broadcast on " + interface.toString() + " due to AP mode");
+							should_transmit = false;
+						} else if (!announce_cap_allows(interface, packet, outbound_time)) {
 							should_transmit = false;
 						}
 					} else {
@@ -2938,7 +2959,7 @@ static uint32_t ingress_dropped = 0;
 						
 						double retransmit_timeout = now + (Cryptography::random() * PATHFINDER_RW);
 
-						double expires = now + PATHFINDER_E;
+						double expires = now + path_time_for(packet.receiving_interface());
 
 						// ── Multi-Path Insertion ────────────────────────────
 						// 1. Build PathEntry from announce fields

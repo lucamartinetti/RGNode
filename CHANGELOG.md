@@ -6,6 +6,25 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- **The LoRa interface in access point mode.** A gateway put every announce
+  its backbone handed over, and those of its radio neighbours, on the
+  channel, up to the 2% announce cap, all day. Gateways in range then
+  learned internet destinations by radio through it and pulled their
+  traffic across the channel. A new setting, "LoRa announces" on the setup
+  page and `lora_access_point` (`0x38`) for the updater, puts the LoRa
+  interface in Reticulum's access point mode: no announce is broadcast on
+  it, the node's own included; path responses still go, so radios find
+  destinations by asking; paths heard by radio expire after 6 hours
+  instead of 24. Off unless turned on, kept in NVS (namespace `radio`),
+  applied at the next start (RETICULUM_BEHAVIOUR.md §17). The firewall
+  mode had ignored interface modes for announces altogether; it now
+  applies this one. Tests: `tests/host/test_lora_access_point.cpp` (19
+  checks), the settings table.
+
 ## 2.0.6 (2026-12-13)
 
 ### Added

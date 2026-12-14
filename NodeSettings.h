@@ -65,6 +65,7 @@ enum Id : uint8_t {
     AIRTIME_15S          = 0x35,   // tenths of a percent; 0: no limit
     AIRTIME_1H           = 0x36,
     AIRTIME_TRANSIT      = 0x37,   // for traffic passing through; 0: no limit
+    LORA_ACCESS_POINT    = 0x38,   // the LoRa interface in access point mode
 
     IFAC_ENABLED         = 0x40,
     IFAC_NAME            = 0x41,
@@ -146,6 +147,7 @@ static const Spec SPECS[] = {
     { AIRTIME_15S,           Type::Number8,  0, 250 },
     { AIRTIME_1H,            Type::Number8,  0, 250 },
     { AIRTIME_TRANSIT,       Type::Number8,  0, 250 },
+    { LORA_ACCESS_POINT,     Type::Flag,     0, 1 },
     { IFAC_ENABLED,          Type::Flag,     0, 1 },
     { IFAC_NAME,             Type::Text,     0, 32 },
     { IFAC_PASSPHRASE,       Type::Secret,   0, 32 },

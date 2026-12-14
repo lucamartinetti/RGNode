@@ -130,6 +130,7 @@ SETTINGS_TABLE = [
     (0x35, "airtime_limit_15s_percent", "number8", 0, 250, "percent"),
     (0x36, "airtime_limit_1h_percent", "number8", 0, 250, "percent"),
     (0x37, "transit_limit_1h_percent", "number8", 0, 250, "percent"),
+    (0x38, "lora_access_point", "flag", 0, 1, ""),
     (0x40, "ifac", "flag", 0, 1, ""),
     (0x41, "ifac_name", "text", 0, 32, ""),
     (0x42, "ifac_passphrase", "secret", 0, 32, ""),

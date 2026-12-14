@@ -809,6 +809,21 @@ static void config_send_html() {
               "0 = off. The default is 10, what a node may transmit in the 869.4&ndash;869.65 MHz sub-band; "
               "those other frames may take it a little past, and a lower limit keeps room for them.</p>");
 
+    // The LoRa interface's mode (FirewallMode.h, RETICULUM_BEHAVIOUR.md §17).
+    html += F("<label>LoRa announces</label><select name='lora_ap'>");
+    html += F("<option value='0'");
+    if (!firewall_state.lora_access_point) html += F(" selected");
+    html += F(">Broadcast (full mode)</option>");
+    html += F("<option value='1'");
+    if (firewall_state.lora_access_point) html += F(" selected");
+    html += F(">Not broadcast (access point mode)</option>");
+    html += F("</select>");
+    html += F("<p class='note'>In access point mode the node broadcasts no announces on LoRa: not those "
+              "from the backbone, not those of other radios, not its own. Radios still find any destination "
+              "by asking for a path, and the node still answers. Paths heard on LoRa expire after 6 hours "
+              "instead of 24. For a gateway whose backbone would otherwise fill the channel with internet "
+              "announces. Takes effect after the restart.</p>");
+
     // ── IFAC (Interface Access Code) Section ──
     html += F(
         "<h2>&#x1f512; Network Access (IFAC)</h2>"
@@ -1225,6 +1240,12 @@ static void config_handle_save() {
 
     // ── rnprobe responder ──
     firewall_state.probe_enabled = (config_server->arg("probe_en").toInt() == 1);
+
+    // ── The LoRa interface's mode ──
+    // A page from before this field leaves it as it was.
+    if (config_server->hasArg("lora_ap")) {
+        firewall_state.lora_access_point = (config_server->arg("lora_ap").toInt() == 1);
+    }
 
     // ── Telemetry ──
     // A field that does not hold an address is saved as no address.

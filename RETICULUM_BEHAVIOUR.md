@@ -1306,3 +1306,39 @@ While a reply is unacknowledged the node keeps only the route it uses
 (`keep_newest_path()`, §9). That was the route taken last, which after a
 late copy of an older announce was the older's: the newer announce's
 route went. Both found with a model of the node's routing.
+
+## 17. The LoRa interface in access point mode
+
+*Code: the announce rule in `Transport::outbound()` and `path_time_for()` in
+`Transport.cpp`; the setting in `FirewallMode.h`, `NodeSettings.h` (number
+`0x38`, `lora_access_point`) and the setup page's "LoRa announces". Test:
+`tests/host/test_lora_access_point.cpp`.*
+
+A gateway passes on by radio every announce its backbone hands over that the
+firewall lets through, up to the announce cap (§7), and every announce its
+radio neighbours send. With a busy backbone that is the cap, all day. Other
+gateways in range then learn internet destinations "by radio, through this
+node", sometimes over fewer hops than their own backbone offers, and pull
+traffic for them across the channel.
+
+Reticulum's answer is an interface mode, and RGNode takes it as it is. The
+LoRa interface is in full mode unless the setting puts it in **access point
+mode**. Then:
+
+- **No announce is broadcast on it.** Not one from the backbone, not one a
+  radio neighbour sent, not the node's own. Announces heard by radio still go
+  to the backbone and the node's other interfaces.
+- **A path response still goes.** It is sent to the one interface the
+  request came from, not broadcast. Radios find any destination, the node's
+  own included, by asking for a path: an access point looks for one it does
+  not know on their behalf, as in Reticulum.
+- **A path heard on it expires sooner:** after `AP_PATH_TIME` instead of
+  `PATHFINDER_E`, as Reticulum's `path_timeout_from_interface()` has it. The
+  times are this library's, a seventh of Reticulum's: 6 hours and a day, for
+  Reticulum's day and week. A roaming interface's paths get
+  `ROAMING_PATH_TIME` the same way; RGNode has none.
+
+In firewall mode the node applies no other mode rule: announces go to every
+other interface, subject to the firewall and the cap. The setting takes
+effect at the next start; it is in NVS (namespace `radio`), as the EEPROM
+image has no room left.

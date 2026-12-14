@@ -1278,8 +1278,13 @@ void setup() {
         }
       }
 
-      // All interfaces use GATEWAY — allows announce forwarding in all modes
-      lora_interface.mode(RNS::Type::Interface::MODE_FULL);
+      // Full unless set to access point (RETICULUM_BEHAVIOUR.md §17): then no
+      // announce is broadcast on LoRa, and paths heard there expire sooner.
+      lora_interface.mode(firewall_state.lora_access_point ? RNS::Type::Interface::MODE_ACCESS_POINT
+                                                           : RNS::Type::Interface::MODE_FULL);
+      if (firewall_state.lora_access_point) {
+        HEAD("LoRa interface in access point mode: no announces broadcast on it", RNS::LOG_NOTICE);
+      }
 
       // Start WiFi if enabled
       if (firewall_state.wifi_enabled) {
