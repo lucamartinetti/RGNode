@@ -10,20 +10,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
-- **The LoRa interface in access point mode.** A gateway put every announce
-  its backbone handed over, and those of its radio neighbours, on the
-  channel, up to the 2% announce cap, all day. Gateways in range then
-  learned internet destinations by radio through it and pulled their
-  traffic across the channel. A new setting, "LoRa announces" on the setup
-  page and `lora_access_point` (`0x38`) for the updater, puts the LoRa
-  interface in Reticulum's access point mode: no announce is broadcast on
-  it, the node's own included; path responses still go, so radios find
-  destinations by asking; paths heard by radio expire after 6 hours
-  instead of 24. Off unless turned on, kept in NVS (namespace `radio`),
-  applied at the next start (RETICULUM_BEHAVIOUR.md §17). The firewall
-  mode had ignored interface modes for announces altogether; it now
-  applies this one. Tests: `tests/host/test_lora_access_point.cpp` (19
-  checks), the settings table.
+- **Which announces go on LoRa.** A gateway put every announce its
+  backbones handed over, and those of its radio neighbours, on the channel,
+  up to the 2% announce cap, all day. Gateways in range then learned
+  internet destinations by radio through it and pulled their traffic across
+  the channel. A new setting, "LoRa announces" on the setup page and
+  `lora_announces` (`0x38`) for the updater, takes three values: all (0, the
+  default, as before); none from the backbones (1): no announce whose route
+  leads to a backbone, while the node's own and its radio neighbours' still
+  go; none (2): Reticulum's access point mode, no announce at all, the
+  node's own included, and paths heard by radio expire after 6 hours
+  instead of 24. Path responses go whatever the value, so radios still find
+  any destination by asking. Kept in NVS (namespace `radio`), applied at the
+  next start (RETICULUM_BEHAVIOUR.md §17). The firewall mode had ignored
+  interface modes for announces altogether; it now applies access point
+  mode. Tests: `tests/host/test_lora_announces.cpp` (34 checks), the
+  settings table.
 
 ## 2.0.6 (2026-12-13)
 

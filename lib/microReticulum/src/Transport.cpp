@@ -398,6 +398,16 @@ static uint32_t path_time_for(const Interface& iface) {
 static bool is_backbone_interface(const Interface& iface) {
 	return iface.is_backbone();
 }
+
+// Whether an announce for the destination is one from a backbone
+// (RETICULUM_BEHAVIOUR.md §17): not one of the node's own destinations, and
+// its route leads out of a backbone interface. As Reticulum's rule for
+// announces_from_internal, by the route the announce gave.
+static bool route_leads_to_backbone(const Bytes& destination_hash) {
+	if (Transport::find_destination_from_hash(destination_hash)) return false;
+	const Interface from = Transport::next_hop_interface(destination_hash);
+	return from && is_backbone_interface(from);
+}
 static bool is_trusted_local_interface(const Interface& iface) {
 	return iface.is_local_client();
 }
@@ -1440,24 +1450,28 @@ static uint32_t ingress_dropped = 0;
 
 				if (packet.packet_type() == Type::Packet::ANNOUNCE) {
 #ifdef FIREWALL_MODE
-					// Firewall mode: announce broadcasts are allowed on every
-					// interface but one in access point mode — LAN announces
-					// go to every interface including WAN, and whitelisted WAN
-					// announces go to every LAN interface. Only slow
-					// interfaces (LoRa) have an announce cap
-					// (RETICULUM_BEHAVIOUR.md §7). The other modes' rules are
-					// not applied here.
+					// Firewall mode: LAN announces go to every interface
+					// including WAN, and whitelisted WAN announces go to every
+					// LAN interface, but for the two rules of
+					// RETICULUM_BEHAVIOUR.md §17. Only slow interfaces (LoRa)
+					// have an announce cap (§7). Reticulum's other mode rules
+					// are not applied here.
 					if (packet.attached_interface() && interface == packet.attached_interface()) {
 						// If the announce is pinned to a specific interface,
 						// only transmit on that one: a path response goes out
-						// in access point mode too.
+						// whatever the interface's rules.
 					} else if (!packet.attached_interface()) {
-						// No attached_interface means broadcast to all. As in
-						// Reticulum, none is broadcast on an interface in
-						// access point mode, the node's own included
-						// (RETICULUM_BEHAVIOUR.md §17).
+						// No attached_interface means broadcast to all.
 						if (interface.mode() == Type::Interface::MODE_ACCESS_POINT) {
+							// As in Reticulum: none on an interface in access
+							// point mode, the node's own included.
 							TRACE("Blocking announce broadcast on " + interface.toString() + " due to AP mode");
+							should_transmit = false;
+						} else if (!interface.announces_from_backbone() && route_leads_to_backbone(packet.destination_hash())) {
+							// None whose route leads to a backbone, on an
+							// interface that takes none from there; the
+							// node's own and its other neighbours' still go.
+							TRACE("Blocking announce broadcast on " + interface.toString() + ": its route leads to a backbone");
 							should_transmit = false;
 						} else if (!announce_cap_allows(interface, packet, outbound_time)) {
 							should_transmit = false;

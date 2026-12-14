@@ -809,20 +809,25 @@ static void config_send_html() {
               "0 = off. The default is 10, what a node may transmit in the 869.4&ndash;869.65 MHz sub-band; "
               "those other frames may take it a little past, and a lower limit keeps room for them.</p>");
 
-    // The LoRa interface's mode (FirewallMode.h, RETICULUM_BEHAVIOUR.md §17).
-    html += F("<label>LoRa announces</label><select name='lora_ap'>");
+    // Which announces go on LoRa (FirewallMode.h, RETICULUM_BEHAVIOUR.md §17).
+    html += F("<label>LoRa announces</label><select name='lora_ann'>");
     html += F("<option value='0'");
-    if (!firewall_state.lora_access_point) html += F(" selected");
-    html += F(">Broadcast (full mode)</option>");
+    if (firewall_state.lora_announces == LORA_ANNOUNCES_ALL) html += F(" selected");
+    html += F(">All (full mode)</option>");
     html += F("<option value='1'");
-    if (firewall_state.lora_access_point) html += F(" selected");
-    html += F(">Not broadcast (access point mode)</option>");
+    if (firewall_state.lora_announces == LORA_ANNOUNCES_LOCAL) html += F(" selected");
+    html += F(">None from the backbones</option>");
+    html += F("<option value='2'");
+    if (firewall_state.lora_announces == LORA_ANNOUNCES_NONE) html += F(" selected");
+    html += F(">None (access point mode)</option>");
     html += F("</select>");
-    html += F("<p class='note'>In access point mode the node broadcasts no announces on LoRa: not those "
-              "from the backbone, not those of other radios, not its own. Radios still find any destination "
-              "by asking for a path, and the node still answers. Paths heard on LoRa expire after 6 hours "
-              "instead of 24. For a gateway whose backbone would otherwise fill the channel with internet "
-              "announces. Takes effect after the restart.</p>");
+    html += F("<p class='note'>For a gateway whose backbones would otherwise fill the channel with "
+              "internet announces. <b>None from the backbones</b>: announces that reached the node over a "
+              "backbone are not broadcast on LoRa; its own and those of other radios still are. "
+              "<b>None</b>: Reticulum's access point mode, no announce at all on LoRa, the node's own "
+              "included, and paths heard on LoRa expire after 6 hours instead of 24. Either way radios "
+              "still find any destination by asking for a path, and the node still answers. Takes effect "
+              "after the restart.</p>");
 
     // ── IFAC (Interface Access Code) Section ──
     html += F(
@@ -1241,10 +1246,12 @@ static void config_handle_save() {
     // ── rnprobe responder ──
     firewall_state.probe_enabled = (config_server->arg("probe_en").toInt() == 1);
 
-    // ── The LoRa interface's mode ──
-    // A page from before this field leaves it as it was.
-    if (config_server->hasArg("lora_ap")) {
-        firewall_state.lora_access_point = (config_server->arg("lora_ap").toInt() == 1);
+    // ── Which announces go on LoRa ──
+    // A page from before this field leaves it as it was; one it does not know, all.
+    if (config_server->hasArg("lora_ann")) {
+        const long value = config_server->arg("lora_ann").toInt();
+        firewall_state.lora_announces = (value >= LORA_ANNOUNCES_ALL && value <= LORA_ANNOUNCES_NONE)
+                                        ? (uint8_t)value : LORA_ANNOUNCES_ALL;
     }
 
     // ── Telemetry ──

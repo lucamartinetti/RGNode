@@ -1307,38 +1307,73 @@ While a reply is unacknowledged the node keeps only the route it uses
 late copy of an older announce was the older's: the newer announce's
 route went. Both found with a model of the node's routing.
 
-## 17. The LoRa interface in access point mode
+## 17. Which announces go on LoRa
 
-*Code: the announce rule in `Transport::outbound()` and `path_time_for()` in
-`Transport.cpp`; the setting in `FirewallMode.h`, `NodeSettings.h` (number
-`0x38`, `lora_access_point`) and the setup page's "LoRa announces". Test:
-`tests/host/test_lora_access_point.cpp`.*
+*Code: the announce rules in `Transport::outbound()`, `route_leads_to_backbone()`
+and `path_time_for()` in `Transport.cpp`, the interface's
+`announces_from_backbone` in `Interface.h`; the setting in `FirewallMode.h`
+(`LORA_ANNOUNCES_*`), `NodeSettings.h` (number `0x38`, `lora_announces`),
+`RNode_Firmware.ino` (where the LoRa interface is set up) and the setup page's
+"LoRa announces". Test: `tests/host/test_lora_announces.cpp`.*
 
-A gateway passes on by radio every announce its backbone hands over that the
+A gateway passes on by radio every announce its backbones hand over that the
 firewall lets through, up to the announce cap (§7), and every announce its
-radio neighbours send. With a busy backbone that is the cap, all day. Other
-gateways in range then learn internet destinations "by radio, through this
-node", sometimes over fewer hops than their own backbone offers, and pull
-traffic for them across the channel.
+radio neighbours send. The firewall lets a backbone's announce through once
+anything on the node's LAN side, a radio included, has named that
+destination; with a busy backbone and busy radio neighbours that is the cap,
+all day. Other gateways in range then learn internet destinations "by radio,
+through this node", sometimes over fewer hops than their own backbones offer,
+and pull traffic for them across the channel.
 
-Reticulum's answer is an interface mode, and RGNode takes it as it is. The
-LoRa interface is in full mode unless the setting puts it in **access point
-mode**. Then:
+One setting, three values:
 
-- **No announce is broadcast on it.** Not one from the backbone, not one a
-  radio neighbour sent, not the node's own. Announces heard by radio still go
-  to the backbone and the node's other interfaces.
+| Value | Setup page | On LoRa |
+|---|---|---|
+| 0 (default) | All (full mode) | every announce, as before the setting |
+| 1 | None from the backbones | none whose route leads to a backbone; the node's own and its radio neighbours' still go |
+| 2 | None (access point mode) | none at all, the node's own included |
+
+Whatever the value:
+
 - **A path response still goes.** It is sent to the one interface the
-  request came from, not broadcast. Radios find any destination, the node's
-  own included, by asking for a path: an access point looks for one it does
-  not know on their behalf, as in Reticulum.
+  request came from, not broadcast. Radios find any destination, internet
+  ones included, by asking for a path; the node answers from its path table,
+  or asks its backbones and answers when they do (a request it forwards is
+  answered on the interface it came from, as in Reticulum).
+- **Only LoRa is concerned.** The backbones, the LAN and Bluetooth get the
+  same announces as before.
+- **It takes effect at the next start.** It is in NVS (namespace `radio`,
+  key `announces`), as the EEPROM image has no room left; a value this
+  firmware does not know counts as 0.
+
+**None from the backbones (1)** is RGNode's own rule; Reticulum has none
+quite like it. An announce is "from a backbone" when the node's route to its
+destination leads out of a backbone interface: the shape of Reticulum's
+`announces_from_internal`, which judges an announce by the interface the
+route to its destination leads out of. The node's own destinations never
+are. The LoRa interface stays in full mode:
+its paths last as long as before. An announce that came by radio counts as a
+radio neighbour's even when another gateway took it from the internet: this
+setting stops the node's own backbones, not someone else's.
+
+Reticulum's modes do not give this. With the LoRa interface roaming and the
+backbones in boundary mode, as close as they come, announces heard by radio
+would no longer reach the backbones, and radio-only nodes would vanish from
+the internet.
+
+**None (2)** is Reticulum's access point mode, as Reticulum has it:
+
+- **No announce is broadcast on the interface.** Not one from a backbone, not
+  one a radio neighbour sent, not the node's own. Announces heard by radio
+  still go to the backbones and the node's other interfaces.
 - **A path heard on it expires sooner:** after `AP_PATH_TIME` instead of
   `PATHFINDER_E`, as Reticulum's `path_timeout_from_interface()` has it. The
   times are this library's, a seventh of Reticulum's: 6 hours and a day, for
   Reticulum's day and week. A roaming interface's paths get
   `ROAMING_PATH_TIME` the same way; RGNode has none.
 
+Radios that hear only this node then learn of each other only by asking for
+paths, which takes a request and an answer each time a route is old.
+
 In firewall mode the node applies no other mode rule: announces go to every
-other interface, subject to the firewall and the cap. The setting takes
-effect at the next start; it is in NVS (namespace `radio`), as the EEPROM
-image has no room left.
+other interface, subject to the firewall and the cap.

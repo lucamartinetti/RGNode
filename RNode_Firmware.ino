@@ -1278,11 +1278,15 @@ void setup() {
         }
       }
 
-      // Full unless set to access point (RETICULUM_BEHAVIOUR.md §17): then no
-      // announce is broadcast on LoRa, and paths heard there expire sooner.
-      lora_interface.mode(firewall_state.lora_access_point ? RNS::Type::Interface::MODE_ACCESS_POINT
-                                                           : RNS::Type::Interface::MODE_FULL);
-      if (firewall_state.lora_access_point) {
+      // Which announces are broadcast on LoRa (RETICULUM_BEHAVIOUR.md §17):
+      // all; none from a backbone; or none, in access point mode, where the
+      // paths heard on LoRa also expire sooner.
+      lora_interface.mode(firewall_state.lora_announces == LORA_ANNOUNCES_NONE ? RNS::Type::Interface::MODE_ACCESS_POINT
+                                                                               : RNS::Type::Interface::MODE_FULL);
+      lora_interface.announces_from_backbone(firewall_state.lora_announces == LORA_ANNOUNCES_ALL);
+      if (firewall_state.lora_announces == LORA_ANNOUNCES_LOCAL) {
+        HEAD("LoRa: no announces from the backbones broadcast on it", RNS::LOG_NOTICE);
+      } else if (firewall_state.lora_announces == LORA_ANNOUNCES_NONE) {
         HEAD("LoRa interface in access point mode: no announces broadcast on it", RNS::LOG_NOTICE);
       }
 

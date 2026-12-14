@@ -507,7 +507,7 @@ page keeps them, and a value is checked as the page checks it.
 | `airtime_limit_15s_percent` | `0x35` | 0 to 25, in tenths | 0: no limit |
 | `airtime_limit_1h_percent` | `0x36` | 0 to 25, in tenths | 0: no limit |
 | `transit_limit_1h_percent` | `0x37` | 0 to 25, in tenths | for traffic passing through; 0: no limit |
-| `lora_access_point` | `0x38` | on or off | the LoRa interface in access point mode: no announces broadcast on it (RETICULUM_BEHAVIOUR.md §17) |
+| `lora_announces` | `0x38` | 0, 1 or 2 | which announces are broadcast on LoRa: 0 all; 1 none from the backbones (the node's own and its radio neighbours' still); 2 none, in access point mode (RETICULUM_BEHAVIOUR.md §17) |
 | `ifac` | `0x40` | on or off | the interface access code |
 | `ifac_name` | `0x41` | text, up to 32 bytes | its network name |
 | `ifac_passphrase` | `0x42` | text; read back as set or not set, up to 32 bytes | its passphrase |
