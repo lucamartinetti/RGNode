@@ -963,12 +963,14 @@ static void config_send_html() {
         if (mode == portal_access::Mode::Fixed) html += F(" selected");
         html += F(">A passphrase of my own</option>");
         html += F("</select>");
-        html += F("<label>Passphrase of my own (8 to 32 characters)</label>");
+        html += F("<div id='setup-passphrase'>"
+                  "<label for='setup-pass'>Passphrase of my own (8 to 32 characters)</label>");
         // Like the WiFi password: never sent back, empty keeps it.
-        html += F("<input name='setup_pass' type='password' minlength='8' maxlength='32' ");
+        html += F("<input name='setup_pass' id='setup-pass' type='password' minlength='8' maxlength='32' ");
         html += has_passphrase ? F("data-saved='1' placeholder='Saved; leave empty to keep it")
                                : F("placeholder='Only for a passphrase of my own");
         html += F("' value=''>");
+        html += F("</div>");
         html += F("<p class='note'>Takes effect the next time setup starts. A new passphrase each time is "
                   "shown with a QR code that joins the network, and written to the USB serial console "
                   "(115200 baud) for a node whose display cannot be read. Typing <b>?</b> there during "

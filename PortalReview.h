@@ -111,16 +111,20 @@ static const char portal_review[] PROGMEM = R"HTML(
     return Boolean(fields.ifac_pass.value || clear);
   }
 
-  // The save handler refuses a passphrase of the owner's when none is typed
-  // and none is saved, so the browser asks for it before the review opens.
-  function requireSetupPassphrase() {
-    const pass = fields.setup_pass;
-    pass.required = fields.setup_mode.value === '2' && !pass.hasAttribute('data-saved');
-  }
-  if (fields.setup_mode && fields.setup_pass) {
-    fields.setup_mode.addEventListener('change', requireSetupPassphrase);
-    window.addEventListener('pageshow', requireSetupPassphrase);
-    requireSetupPassphrase();
+  const setupMode = fields.setup_mode;
+  const setupPassphrase = fields.setup_pass;
+  const setupPassphraseRow = document.getElementById('setup-passphrase');
+  if (setupMode && setupPassphrase && setupPassphraseRow) {
+    function updateSetupPassphrase() {
+      const fixed = setupMode.value === '2';
+      setupPassphraseRow.hidden = !fixed;
+      setupPassphrase.disabled = !fixed;
+      setupPassphrase.required = fixed && !setupPassphrase.hasAttribute('data-saved');
+    }
+
+    setupMode.addEventListener('change', updateSetupPassphrase);
+    window.addEventListener('pageshow', updateSetupPassphrase);
+    updateSetupPassphrase();
   }
 
   function changes() {
@@ -129,8 +133,7 @@ static const char portal_review[] PROGMEM = R"HTML(
       const name = field.name;
       if (!name || field.disabled || field.type === 'checkbox') continue;
       if (field.type === 'password') {
-        // The remove box takes precedence. Setup only stores a fixed passphrase in mode 2.
-        if (name === 'setup_pass' && fields.setup_mode.value !== '2') continue;
+        // The remove box takes precedence.
         const clear = fields[name + '_clear'];
         const remove = clear && clear.checked;
         if (!remove && !field.value) continue;

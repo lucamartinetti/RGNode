@@ -30,8 +30,14 @@ def sample_page():
     </select>
     <label>Network Name</label><input name="ifac_name">
     <input name="ifac_pass" type="password"><input type="checkbox" name="ifac_pass_clear" value="1">
-    <select name="setup_mode"><option value="0" selected>Open</option><option value="2">Fixed</option></select>
-    <input name="setup_pass" data-saved="1" type="password">
+    <label>Setup WiFi</label><select name="setup_mode">
+      <option value="0" selected>Open</option><option value="1">Random</option>
+      <option value="2">A passphrase of my own</option>
+    </select>
+    <div id="setup-passphrase">
+      <label for="setup-pass">Passphrase of my own (8 to 32 characters)</label>
+      <input name="setup_pass" id="setup-pass" data-saved="1" type="password" minlength="8">
+    </div>
     <label>Display Blanking</label><select name="disp_blank">
       <option value="1">1 minute</option><option value="5" selected>5 minutes</option>
     </select>""" + tail
@@ -100,7 +106,9 @@ def test_secrets_and_untrusted_text(portal):
     page.fill("[name=psk]", "example-one")
     page.check("[name=psk_clear]")
     page.fill("[name=ifac_pass]", "example-two")
+    page.select_option("[name=setup_mode]", "2")
     page.fill("[name=setup_pass]", "example-three")
+    page.select_option("[name=setup_mode]", "0")
     page.fill("[name=bb2_host]", "<b>demo</b>")
     page.tap("#review-open")
     assert rows(page) == [
@@ -166,3 +174,25 @@ def test_own_setup_passphrase_is_asked_for_when_none_is_saved(portal):
     page.fill("[name=setup_pass]", "example-four")
     page.tap("#review-open")
     assert ["Setup passphrase", "Not set", "→", "Set"] in rows(page) and not posts
+
+
+def test_setup_passphrase_visibility_and_submission(portal):
+    page, posts = portal
+    mode = page.locator("[name=setup_mode]")
+    passphrase = page.locator("[name=setup_pass]")
+    label = page.locator("label[for=setup-pass]")
+    assert not label.is_visible() and passphrase.is_disabled()
+    mode.select_option("2")
+    assert label.is_visible() and passphrase.is_enabled()
+    passphrase.fill("example-fixed")
+    mode.select_option("1")
+    assert not label.is_visible() and passphrase.is_disabled()
+    mode.select_option("2")
+    assert passphrase.input_value() == "example-fixed"
+    mode.select_option("1")
+    page.tap("#review-open")
+    assert rows(page) == [["Setup WiFi", "Open", "→", "Random"]]
+    with page.expect_response("**/save"):
+        page.tap("#review-save")
+    assert len(posts) == 1 and posts[0]["setup_mode"] == ["1"]
+    assert "setup_pass" not in posts[0]
