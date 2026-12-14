@@ -103,6 +103,26 @@ static const char portal_review[] PROGMEM = R"HTML(
     return value;
   }
 
+  // Whether the node has an IFAC passphrase once this form is saved. The
+  // remove box is on the page only when one is saved.
+  function ifacPassphraseAfter() {
+    const clear = fields.ifac_pass_clear;
+    if (clear && clear.checked) return false;
+    return Boolean(fields.ifac_pass.value || clear);
+  }
+
+  // The save handler refuses a passphrase of the owner's when none is typed
+  // and none is saved, so the browser asks for it before the review opens.
+  function requireSetupPassphrase() {
+    const pass = fields.setup_pass;
+    pass.required = fields.setup_mode.value === '2' && !pass.hasAttribute('data-saved');
+  }
+  if (fields.setup_mode && fields.setup_pass) {
+    fields.setup_mode.addEventListener('change', requireSetupPassphrase);
+    window.addEventListener('pageshow', requireSetupPassphrase);
+    requireSetupPassphrase();
+  }
+
   function changes() {
     const rows = [];
     for (const field of fields) {
@@ -121,11 +141,17 @@ static const char portal_review[] PROGMEM = R"HTML(
       }
       let before, after;
       if (field.tagName === 'SELECT') {
-        const original = Array.from(field.options).find(o => o.defaultSelected) || field.options[0];
-        before = original.text;
+        // A saved value the list does not offer has no option of its own: the
+        // browser sends the first one, so that row is shown as a change.
+        const original = Array.from(field.options).find(o => o.defaultSelected);
+        before = original ? original.text : 'Unknown';
         after = field.options[field.selectedIndex].text;
         if (/^bb\d+_en$/.test(name) && !fields[name.replace('_en', '_host')].value.trim()) {
           after = field.options[0].text;
+        }
+        // The save handler turns IFAC off when it has neither a name nor a passphrase.
+        if (name === 'ifac_en' && field.value === '1' && !fields.ifac_name.value && !ifacPassphraseAfter()) {
+          after = Array.from(field.options).find(o => o.value === '0').text;
         }
       } else {
         before = display(field, field.defaultValue);

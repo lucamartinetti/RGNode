@@ -25,8 +25,12 @@ def sample_page():
       <option value="7" selected>SF7</option><option value="8">SF8</option>
     </select>
     <label>TX Power (dBm)</label><input type="number" min="2" max="28" name="txp" value="10">
+    <label>IFAC</label><select name="ifac_en">
+      <option value="0">Disabled</option><option value="1" selected>Enabled</option>
+    </select>
+    <label>Network Name</label><input name="ifac_name">
     <input name="ifac_pass" type="password"><input type="checkbox" name="ifac_pass_clear" value="1">
-    <select name="setup_mode"><option value="0">Open</option><option value="2">Fixed</option></select>
+    <select name="setup_mode"><option value="0" selected>Open</option><option value="2">Fixed</option></select>
     <input name="setup_pass" data-saved="1" type="password">
     <label>Display Blanking</label><select name="disp_blank">
       <option value="1">1 minute</option><option value="5" selected>5 minutes</option>
@@ -123,3 +127,42 @@ def test_no_changes_and_invalid_input(portal):
     page.fill("[name=txp]", "99")
     page.tap("#review-open")
     assert not page.is_visible("#review") and not posts
+
+
+def test_ifac_without_name_or_passphrase_is_shown_off(portal):
+    # The save handler turns IFAC off when neither is left.
+    page, posts = portal
+    page.check("[name=ifac_pass_clear]")
+    page.tap("#review-open")
+    assert rows(page) == [
+        ["IFAC", "Enabled", "→", "Disabled"],
+        ["IFAC passphrase", "Saved", "→", "Removed"],
+    ]
+    page.tap("#review-cancel")
+    page.fill("[name=ifac_name]", "demo")
+    page.tap("#review-open")
+    assert ["IFAC", "Enabled", "→", "Disabled"] not in rows(page) and not posts
+
+
+def test_saved_value_missing_from_a_list_is_a_change(portal):
+    # With no option of its own the browser sends the first one.
+    page, posts = portal
+    page.eval_on_selector("[name=bw] option[selected]", "o => o.removeAttribute('selected')")
+    page.tap("#review-open")
+    assert rows(page) == [["Bandwidth", "Unknown", "→", "125 kHz"]] and not posts
+
+
+def test_own_setup_passphrase_is_asked_for_when_none_is_saved(portal):
+    page, posts = portal
+    page.select_option("[name=setup_mode]", "2")
+    page.tap("#review-open")
+    assert page.is_visible("#review")  # One is saved: the mode alone can change.
+    page.tap("#review-cancel")
+    page.eval_on_selector("[name=setup_pass]", "p => p.removeAttribute('data-saved')")
+    page.select_option("[name=setup_mode]", "0")
+    page.select_option("[name=setup_mode]", "2")
+    page.tap("#review-open")
+    assert not page.is_visible("#review")
+    page.fill("[name=setup_pass]", "example-four")
+    page.tap("#review-open")
+    assert ["Setup passphrase", "Not set", "→", "Set"] in rows(page) and not posts
