@@ -5,7 +5,8 @@
 //  The settings are the setup page's (FirewallConfig.h), kept where the page
 //  keeps them: the firewall's configuration and the WiFi name and password
 //  in the EEPROM's CONFIG area, the LoRa parameters and the display's in its
-//  RNode area, the battery guard's in its own NVS namespace. set() changes
+//  RNode area, the battery guard's and the LoRa interface's mode in their own
+//  NVS namespaces. set() changes
 //  what is in memory; commit() writes it, as the page's save does.
 //
 //  Include after FirewallConfig.h and, where there is one, PowerGuardEsp32.h.
@@ -78,6 +79,7 @@ public:
             case AIRTIME_15S:       return number(tenths(firewall_state.st_airtime_limit), 1, out, length);
             case AIRTIME_1H:        return number(tenths(firewall_state.lt_airtime_limit), 1, out, length);
             case AIRTIME_TRANSIT:   return number(tenths(firewall_state.transit_airtime_limit), 1, out, length);
+            case LORA_ANNOUNCES:    return number(firewall_state.lora_announces, 1, out, length);
             case IFAC_ENABLED:      return flag(firewall_state.ifac_enabled, out, length);
             case IFAC_NAME:         return text(firewall_state.ifac_netname, sizeof(firewall_state.ifac_netname), out, length);
             case IFAC_PASSPHRASE:   return text(firewall_state.ifac_passphrase, sizeof(firewall_state.ifac_passphrase), out, length);
@@ -153,6 +155,7 @@ public:
             case AIRTIME_15S:       firewall_state.st_airtime_limit = n / 1000.0f; return true;
             case AIRTIME_1H:        firewall_state.lt_airtime_limit = n / 1000.0f; return true;
             case AIRTIME_TRANSIT:   firewall_state.transit_airtime_limit = n / 1000.0f; return true;
+            case LORA_ANNOUNCES:    firewall_state.lora_announces = (uint8_t)n; return true;
             case IFAC_ENABLED:      firewall_state.ifac_enabled = on; return true;
             case IFAC_NAME:         take(firewall_state.ifac_netname, sizeof(firewall_state.ifac_netname), value, length); return true;
             case IFAC_PASSPHRASE:   take(firewall_state.ifac_passphrase, sizeof(firewall_state.ifac_passphrase), value, length); return true;

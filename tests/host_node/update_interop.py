@@ -583,7 +583,7 @@ def settings(binary, python, work, port, report):
 
         # A change, confirmed.
         change = [["name", "terrace"], ["bluetooth", "on"], ["transit_limit_1h_percent", "9.5"], ["wifi_password", "a new password"],
-                  ["telemetry_requester0", "ab" * 16], ["advert_latitude", "-45.123456"]]
+                  ["telemetry_requester0", "ab" * 16], ["advert_latitude", "-45.123456"], ["lora_announces", "1"]]
         status = updater.call("set", address=address, values=change)
         report.check("change-taken", status["ok"] and status["state"] == SETTINGS_RESTARTING, status.get("text", status.get("error")))
         change_id = status.get("change_id", "00000000")
@@ -601,7 +601,7 @@ def settings(binary, python, work, port, report):
         got = updater.call("settings", address=address, names=[name for name, _ in change])
         report.check("read-back", got["ok"] and got["values"] == {
             "name": "terrace", "bluetooth": "on", "transit_limit_1h_percent": "9.5", "wifi_password": "set (not shown)",
-            "telemetry_requester0": "ab" * 16, "advert_latitude": "-45.123456"}, json.dumps(got.get("values", got.get("error"))))
+            "telemetry_requester0": "ab" * 16, "advert_latitude": "-45.123456", "lora_announces": "1"}, json.dumps(got.get("values", got.get("error"))))
         node.restart()
         report.check("stays", name_running() == "terrace" and " phase 0 " in node.said("HOSTNODE settings "), node.said("HOSTNODE settings "))
 

@@ -175,6 +175,9 @@ static void test_values() {
     check(takes(LORA_BANDWIDTH, number(250000, 4)) && takes(LORA_BANDWIDTH, number(7800, 4)), "a bandwidth the radio has");
     check(!takes(LORA_BANDWIDTH, number(200000, 4)), "and none it has not");
     check(takes(AIRTIME_TRANSIT, {0}) && takes(AIRTIME_TRANSIT, {250}) && !takes(AIRTIME_TRANSIT, {251}), "a limit up to 25%");
+    check(takes(LORA_ANNOUNCES, {0}) && takes(LORA_ANNOUNCES, {1}) && takes(LORA_ANNOUNCES, {2}),
+          "the announces on LoRa: all, none from a backbone, none");
+    check(!takes(LORA_ANNOUNCES, {3}) && !takes(LORA_ANNOUNCES, number(1, 2)), "and no other value");
     check(takes(GUARD_SLEEP_MV, number(3400, 2)) && !takes(GUARD_SLEEP_MV, number(1000, 2)), "a battery level");
 
     check(takes(NODE_NAME, text("roof, north")) && takes(NODE_NAME, {}), "a text, or an empty one");
