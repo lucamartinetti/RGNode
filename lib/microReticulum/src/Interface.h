@@ -111,6 +111,10 @@ namespace RNS {
 		bool _is_local_shared_instance = false;
 		bool _is_backbone = false;
 		bool _is_local_client = false;
+		// Whether announces whose route leads to a backbone are broadcast on
+		// this interface (RETICULUM_BEHAVIOUR.md §17), as Reticulum's
+		// announces_from_internal does for internal interfaces.
+		bool _announces_from_backbone = true;
 		// Tunnel synthesis (RETICULUM_BEHAVIOUR.md §14): set by a connection
 		// that has just been made; Transport's jobs send and clear it.
 		bool _wants_tunnel = false;
@@ -272,6 +276,8 @@ namespace RNS {
 			_impl->_remote_version = version;
 		}
 		inline void is_local_client(bool val) { assert(_impl); _impl->_is_local_client = val; }
+		inline bool announces_from_backbone() const { assert(_impl); return _impl->_announces_from_backbone; }
+		inline void announces_from_backbone(bool val) { assert(_impl); _impl->_announces_from_backbone = val; }
 		inline bool isConnected() const { assert(_impl); return _impl->isConnected(); }
 		// Reticulum packets and their bytes through this interface since it
 		// was made. They wrap round at 32 bits.

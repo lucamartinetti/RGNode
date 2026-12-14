@@ -197,6 +197,10 @@ struct FirewallState {
     // Frames passing through between two far ends are not sent while the
     // last hour's airtime is at this or above (TransitCap.h); 0 = off.
     float    transit_airtime_limit;
+    // Which announces are broadcast on LoRa (RETICULUM_BEHAVIOUR.md §17): one
+    // of LORA_ANNOUNCES_*, all unless set. Path responses go whatever it is.
+    // In NVS, not in the EEPROM image; applied at boot.
+    uint8_t  lora_announces;
 
     // mDNS / Bonjour service.  When disabled the device publishes nothing on
     // multicast and is only reachable by IP.  Enabled by default.
@@ -329,6 +333,40 @@ inline bool firewall_ble_has_psram() {
     return ESP.getPsramSize() > 0;
 }
 
+// Which announces are broadcast on LoRa (FirewallState's lora_announces;
+// RETICULUM_BEHAVIOUR.md §17), kept in its own NVS namespace.
+#define LORA_ANNOUNCES_ALL       0   // all, as Reticulum's full mode
+#define LORA_ANNOUNCES_LOCAL     1   // none whose route leads to a backbone
+#define LORA_ANNOUNCES_NONE      2   // none, as Reticulum's access point mode
+#define FIREWALL_RADIO_NVS_NS    "radio"
+#define FIREWALL_RADIO_NVS_ANN   "announces"
+
+inline uint8_t firewall_lora_announces_load() {
+#if defined(ESP32)
+    Preferences store;
+    if (!store.begin(FIREWALL_RADIO_NVS_NS, true)) return LORA_ANNOUNCES_ALL;
+    const uint8_t value = store.getUChar(FIREWALL_RADIO_NVS_ANN, LORA_ANNOUNCES_ALL);
+    store.end();
+    // One this firmware does not know: all, as before the setting.
+    return value <= LORA_ANNOUNCES_NONE ? value : LORA_ANNOUNCES_ALL;
+#else
+    return LORA_ANNOUNCES_ALL;
+#endif
+}
+
+inline bool firewall_lora_announces_store(uint8_t value) {
+#if defined(ESP32)
+    Preferences store;
+    if (!store.begin(FIREWALL_RADIO_NVS_NS, false)) return false;
+    const bool stored = store.putUChar(FIREWALL_RADIO_NVS_ANN, value) == 1;
+    store.end();
+    return stored;
+#else
+    (void)value;
+    return false;
+#endif
+}
+
 inline void firewall_load_config() {
     // Check if firewall mode is configured
     uint8_t bmode = EEPROM.read(config_addr(ADDR_CONF_BMODE));
@@ -368,6 +406,7 @@ inline void firewall_load_config() {
         st_airtime_limit = 0.0f;
         lt_airtime_limit = 0.0f;
         firewall_state.transit_airtime_limit = transit_cap::limit_from_byte(0xFF);
+        firewall_state.lora_announces = LORA_ANNOUNCES_ALL;
         firewall_state.mdns_enabled = true;
         firewall_state.mdns_hostname[0] = '\0';
         firewall_state.telemetry_enabled = false;
@@ -580,6 +619,10 @@ inline void firewall_load_config() {
         if (unset) memset(firewall_state.update_keys[k], 0, FIREWALL_UPDATE_KEY_LEN);
     }
 
+    // Which announces go on LoRa: in NVS, as the EEPROM image has no room
+    // left. Never stored: all.
+    firewall_state.lora_announces = firewall_lora_announces_load();
+
     // Reset runtime state
     firewall_state.packets_bridged_lora_to_tcp = 0;
     firewall_state.packets_bridged_tcp_to_lora = 0;
@@ -728,6 +771,11 @@ inline void firewall_save_config() {
     EEPROM.write(config_addr(ADDR_CONF_APP_MARKER0), FIREWALL_APP_MARKER0);
     EEPROM.write(config_addr(ADDR_CONF_APP_MARKER1), FIREWALL_APP_MARKER1);
     EEPROM.write(config_addr(ADDR_CONF_APP_VERSION), FIREWALL_APP_VERSION);
+
+    // In NVS, written at once.
+    if (firewall_lora_announces_load() != firewall_state.lora_announces) {
+        firewall_lora_announces_store(firewall_state.lora_announces);
+    }
 
     EEPROM.commit();
 }
