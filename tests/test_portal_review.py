@@ -1,0 +1,125 @@
+"""Run with pytest after installing playwright and running playwright install webkit."""
+
+from pathlib import Path
+from urllib.parse import parse_qs
+
+import pytest
+
+playwright = pytest.importorskip("playwright.sync_api")
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def sample_page():
+    # Exercise the actual embedded script offline. The form varies by board.
+    tail = (ROOT / "PortalReview.h").read_text().split('R"HTML(')[1].split(')HTML"')[0]
+    return """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+    <form id="setup" method="POST" action="/save">
+    <label>Name</label><input name="node_name" value="Demo">
+    <input type="password" name="psk"><input type="checkbox" name="psk_clear" value="1">
+    <label>Host</label><input name="bb2_host">
+    <label>Frequency (MHz)</label><input name="freq" value="869.525000">
+    <label>Bandwidth</label><select name="bw">
+      <option value="125000" selected>125 kHz</option><option value="250000">250 kHz</option>
+    </select>
+    <label>Spreading Factor</label><select name="sf">
+      <option value="7" selected>SF7</option><option value="8">SF8</option>
+    </select>
+    <label>TX Power (dBm)</label><input type="number" min="2" max="28" name="txp" value="10">
+    <input name="ifac_pass" type="password"><input type="checkbox" name="ifac_pass_clear" value="1">
+    <select name="setup_mode"><option value="0">Open</option><option value="2">Fixed</option></select>
+    <input name="setup_pass" data-saved="1" type="password">
+    <label>Display Blanking</label><select name="disp_blank">
+      <option value="1">1 minute</option><option value="5" selected>5 minutes</option>
+    </select>""" + tail
+
+
+@pytest.fixture
+def portal():
+    with playwright.sync_playwright() as pw:
+        browser = pw.webkit.launch()
+        page = browser.new_page(viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True)
+        page.set_default_timeout(10000)
+        posts = []
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+        def serve(route):
+            if route.request.method == "POST":
+                assert route.request.url == "http://setup.test/save"
+                posts.append(parse_qs(route.request.post_data))
+                route.fulfill(status=204)
+            else:
+                route.fulfill(content_type="text/html; charset=utf-8", body=sample_page())
+
+        page.route("**/*", serve)
+        page.goto("http://setup.test/")
+        yield page, posts
+        browser.close()
+        assert not errors
+
+
+def rows(page):
+    return page.locator("#review tbody tr").evaluate_all(
+        "rows => rows.map(row => Array.from(row.cells, cell => cell.textContent))"
+    )
+
+
+@pytest.mark.parametrize("width, height", [(393, 852), (1440, 900)])
+def test_review_and_confirm_once(portal, width, height):
+    page, posts = portal
+    page.set_viewport_size({"width": width, "height": height})
+    page.fill("[name=freq]", "869525000")  # Same value as the MHz default.
+    page.select_option("[name=bw]", "250000")
+    page.select_option("[name=sf]", "8")
+    page.fill("[name=txp]", "14")
+    page.select_option("[name=disp_blank]", "1")
+    page.tap("#review-open")
+    assert rows(page) == [
+        ["Bandwidth", "125 kHz", "→", "250 kHz"],
+        ["Spreading Factor", "SF7", "→", "SF8"],
+        ["TX Power", "10 dBm", "→", "14 dBm"],
+        ["Display Blanking", "5 minutes", "→", "1 minute"],
+    ]
+    assert page.locator("#review").evaluate("d => d.scrollWidth <= d.clientWidth && d.scrollHeight <= d.clientHeight")
+    page.tap("#review-cancel")
+    assert not page.is_visible("#review") and page.input_value("[name=txp]") == "14"
+    page.fill("[name=txp]", "10")
+    page.press("[name=node_name]", "Enter")
+    assert len(rows(page)) == 3 and not posts
+    with page.expect_response("**/save"):
+        page.eval_on_selector("#review-save", "b => { b.click(); b.click(); }")
+    assert len(posts) == 1 and posts[0]["bw"] == ["250000"] and posts[0]["txp"] == ["10"]
+
+
+def test_secrets_and_untrusted_text(portal):
+    page, posts = portal
+    page.fill("[name=psk]", "example-one")
+    page.check("[name=psk_clear]")
+    page.fill("[name=ifac_pass]", "example-two")
+    page.fill("[name=setup_pass]", "example-three")
+    page.fill("[name=bb2_host]", "<b>demo</b>")
+    page.tap("#review-open")
+    assert rows(page) == [
+        ["WiFi password", "Saved", "→", "Removed"],
+        ["Backbone 3 host", "Not set", "→", "<b>demo</b>"],
+        ["IFAC passphrase", "Saved", "→", "Replaced"],
+    ]
+    assert not page.locator("#review tbody b").count()
+    page.tap("#review-close")
+    page.select_option("[name=setup_mode]", "2")
+    page.tap("#review-open")
+    assert ["Setup passphrase", "Saved", "→", "Replaced"] in rows(page)
+    assert "example-" not in page.inner_html("#review")
+    page.keyboard.press("Escape")
+    assert not page.is_visible("#review") and not posts
+
+
+def test_no_changes_and_invalid_input(portal):
+    page, posts = portal
+    page.tap("#review-open")
+    assert not page.is_visible("#review table")
+    assert page.inner_text("#review-count") == "No settings have changed."
+    page.tap("#review-cancel")
+    page.fill("[name=txp]", "99")
+    page.tap("#review-open")
+    assert not page.is_visible("#review") and not posts

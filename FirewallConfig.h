@@ -28,6 +28,7 @@
 #include "CoordinateInput.h"
 #include "FrequencyInput.h"
 #include "PortalPolicy.h"
+#include "PortalReview.h"
 #include "PortalAccess.h"
 #if HAS_DISPLAY
 #include "PortalScreen.h"
@@ -317,7 +318,7 @@ static void config_send_html() {
         html += F("</div><div class='rr-note'>Captured before an automatic reboot. Clears on power cycle.</div></div>");
     }
 
-    html += F("<form method='POST' action='/save'>");
+    html += F("<form id='setup' method='POST' action='/save'>");
 
     // ── Node Name Section ──
     html += F(
@@ -940,8 +941,9 @@ static void config_send_html() {
         html += F("</select>");
         html += F("<label>Passphrase of my own (8 to 32 characters)</label>");
         // Like the WiFi password: never sent back, empty keeps it.
-        html += F("<input name='setup_pass' type='password' minlength='8' maxlength='32' placeholder='");
-        html += has_passphrase ? F("Saved; leave empty to keep it") : F("Only for a passphrase of my own");
+        html += F("<input name='setup_pass' type='password' minlength='8' maxlength='32' ");
+        html += has_passphrase ? F("data-saved='1' placeholder='Saved; leave empty to keep it")
+                               : F("placeholder='Only for a passphrase of my own");
         html += F("' value=''>");
         html += F("<p class='note'>Takes effect the next time setup starts. A new passphrase each time is "
                   "shown with a QR code that joins the network, and written to the USB serial console "
@@ -1001,13 +1003,10 @@ static void config_send_html() {
     html += F("<p class='note'>Choose the orientation that matches your OLED mounting. "
               "Landscape modes place the two status panes side by side; portrait modes stack them.</p>");
 
-    // ── Submit ──
-    html += F(
-        "<button type='submit'>Save &amp; Reboot</button>"
-        "</form></body></html>"
-    );
-
-    config_server->send(200, "text/html", html);
+    // Send the static end of the form from flash, without growing the page String.
+    config_server->setContentLength(html.length() + sizeof(portal_review) - 1);
+    config_server->send(200, "text/html; charset=utf-8", html);
+    config_server->sendContent_P(portal_review, sizeof(portal_review) - 1);
 }
 
 // ─── Handle POST /save ──────────────────────────────────────────────────────
