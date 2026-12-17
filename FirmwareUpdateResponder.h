@@ -124,6 +124,12 @@ inline uint8_t  update_state() { return started() ? (uint8_t)state->receiver.sta
 inline uint32_t sequence()     { return started() ? state->receiver.sequence() : 0; }
 inline uint16_t stored_share() { return started() ? state->receiver.stored_share() : 0; }
 inline uint16_t fallbacks()    { return started() ? state->receiver.fallbacks() : 0; }
+// While an update is being received: its blocks, those stored, and the
+// pieces stored of the block whose pieces are coming in.
+inline bool     receiving()     { return started() && state->receiver.state() == FwBundle::State::Receiving; }
+inline uint16_t blocks()        { return started() ? state->receiver.blocks() : 0; }
+inline uint16_t blocks_stored() { return started() ? state->receiver.blocks_stored() : 0; }
+inline uint8_t  pieces_stored() { return started() ? state->receiver.pieces_stored() : 0; }
 
 static uint32_t uptime_s() { return (uint32_t)(RNS::Utilities::OS::ltime() / 1000); }
 

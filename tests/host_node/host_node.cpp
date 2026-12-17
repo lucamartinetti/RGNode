@@ -237,7 +237,9 @@ private:
 
 #ifdef HOST_NODE_TELEMETRY
 // What a board measures, made up: the same every time, so that a test knows
-// what to expect. The counters of the two links are real.
+// what to expect. The counters of the two links are real, and so is the way
+// back, which the responder sets (TelemetryResponder.h): the LAN side stands
+// for LoRa, the backbone for the WAN.
 static RNS::Interface telemetry_lan = {RNS::Type::NONE};
 static RNS::Interface telemetry_wan = {RNS::Type::NONE};
 
@@ -264,7 +266,20 @@ static void collect_telemetry(Metrics::Sample& sample, Metrics::Battery& battery
     sample.set(No::TelemetryReplies, telemetry::replies());
     sample.set(No::TelemetryRejected, telemetry::rejected());
     sample.set(No::FirmwareRelease, 0x020001);   // 2.0.1, as the firmware sends it
+    // An update coming in, as Telemetry.h tells of one.
+    sample.set(No::UpdateBlocksStored, 120);
+    sample.set(No::UpdateBlocks, 412);
+    sample.set(No::UpdatePiecesStored, 5);
     battery = { true, 87, false };
+    battery.temperature_known = true;
+    battery.celsius = 31;
+}
+
+static uint8_t telemetry_side_of(const RNS::Interface& interface) {
+    if (!interface) return 0;
+    if (telemetry_wan && interface.get_hash() == telemetry_wan.get_hash()) return Metrics::Side::Wan;
+    if (telemetry_lan && interface.get_hash() == telemetry_lan.get_hash()) return Metrics::Side::Lora;
+    return 0;
 }
 
 // Addresses in hex with commas between; false when one is not an address.
@@ -599,6 +614,7 @@ int main(int argc, char** argv) {
             return 2;
         }
         settings.announce_interval_s = telemetry_announce_interval;
+        settings.side_of = telemetry_side_of;
         telemetry_lan = lan;
         telemetry_wan = wan;
         telemetry::begin(settings, collect_telemetry);

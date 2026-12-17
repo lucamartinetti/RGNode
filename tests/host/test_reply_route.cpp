@@ -14,6 +14,11 @@
 // holds the answer up to ten seconds for it. A route whose answers are
 // acknowledged is left alone, and a route is never dropped for want of an
 // acknowledgement alone.
+//
+// Each reply also says what the way back was (TELEMETRY.md, "The
+// values"): the hops, the next hop and the side of the route it went by, the
+// age of the announce that route came with, and how many answers went
+// unacknowledged and routes were doubted for it since the node started.
 #include "harness.h"
 #include "../../TelemetryResponder.h"
 
@@ -28,9 +33,42 @@ static Bytes key(uint8_t first) {
     return k;
 }
 
+// The values of the last reply: the responder sets the way back before it
+// asks for the rest.
+static Metrics::Sample last_reply;
+
 static void collect(Metrics::Sample& sample, Metrics::Battery& battery) {
+    last_reply = sample;
     sample.set(Metrics::No::Boots, 7);
     battery = {true, 87, false};
+}
+
+static uint8_t side_of(const RNS::Interface& interface) { return interface ? Metrics::Side::Lora : 0; }
+
+// The way back as the last reply has it; -1 for a value it does not have.
+struct Way {
+    int64_t hops = -1, next_hop = -1, side = -1, age_minutes = -1, unacknowledged = -1, doubts = -1;
+};
+
+static Way way_of(const Metrics::Sample& sample) {
+    namespace No = Metrics::No;
+    Way back;
+    sample.get(No::ReplyRouteHops, back.hops);
+    sample.get(No::ReplyRouteNextHop, back.next_hop);
+    sample.get(No::ReplyRouteSide, back.side);
+    sample.get(No::ReplyRouteAgeMinutes, back.age_minutes);
+    sample.get(No::RepliesUnacknowledged, back.unacknowledged);
+    sample.get(No::RouteDoubts, back.doubts);
+    return back;
+}
+
+// The way back, were a reply written now with the requester's time `at`.
+static Way way_now(double at) {
+    Metrics::Sample sample;
+    telemetry::Requester requester;
+    requester.address = collector_address;
+    telemetry::way_back(sample, requester, at);
+    return way_of(sample);
 }
 
 // A telemetry request from the collector, signed and encrypted as LXMF does.
@@ -144,6 +182,7 @@ int main() {
     settings.name = "Way back test";
     settings.requester_count = 1;
     memcpy(settings.requesters[0], collector_address.data(), LxmfLite::HASH_LENGTH);
+    settings.side_of = side_of;
     CHECK(telemetry::begin(settings, collect), "telemetry starts");
 
     auto steps = [&](double seconds) {
@@ -158,10 +197,28 @@ int main() {
     const Bytes relay         = host::hex("33333333333333333333333333333333");
     const Bytes far_relay     = host::hex("44444444444444444444444444444444");
 
+    // ── With no route there is no way back to tell of ──
+    Way back = way_now(RNS::Utilities::OS::time());
+    CHECK(back.hops < 0 && back.next_hop < 0 && back.side < 0 && back.age_minutes < 0,
+          "with no route a reply has no hops, next hop, side or age");
+    CHECK(back.unacknowledged == 0 && back.doubts == 0, "and counts no unacknowledged answer and no doubt");
+
     // ── The node hears the collector through a neighbour and answers that way ──
     lora.receive(relayed(next_announce(node), old_neighbour, 1));
     steps(2);
     CHECK(RNS::Transport::hops_to(collector_address) == 2, "the collector is two hops away, through the neighbour");
+
+    // The age is the announce's, on the collector's clock: the time in its
+    // request, and what has passed since.
+    const double now = RNS::Utilities::OS::time();
+    back = way_now(now + 600);
+    CHECK(back.hops == 2 && back.next_hop == 0x11111111 && back.side == Metrics::Side::Lora,
+          "the way back is two hops, through the neighbour, on LoRa");
+    CHECK(back.age_minutes == 10, "by an announce ten minutes old, ten minutes on");
+    CHECK(way_now(now).age_minutes == 0 && way_now(now - 30).age_minutes == 0,
+          "an announce from now, or a little after by the requester's clock, is no minutes old");
+    CHECK(way_now(1000.0).age_minutes < 0 && way_now(1000.0).hops == 2,
+          "a request on another clock than the announce's gives no age, and the rest");
 
     size_t mark = lora.sent.size();
     lora.receive(request(1000.0));
@@ -169,10 +226,14 @@ int main() {
     std::vector<Frame> sent = answers(lora, mark);
     CHECK(sent.size() == 1 && sent[0].via == old_neighbour, "the answer goes through that neighbour");
     CHECK(path_requests(lora, mark) == 0, "and the node asks nobody for the path");
+    back = way_of(last_reply);
+    CHECK(back.hops == 2 && back.next_hop == 0x11111111 && back.side == Metrics::Side::Lora && back.age_minutes < 0,
+          "the reply says so (its request is not on the announce's clock: no age)");
 
     // ── The node is moved: that answer is never acknowledged. The collector's
     //    next announce reaches it through a gateway, farther away. ──
     steps(70);
+    CHECK(lxmf_endpoint::unacknowledged_answers() == 1, "the answer is counted as unacknowledged once it times out");
     lora.receive(relayed(next_announce(node), gateway, 3));
     steps(2);
 
@@ -184,6 +245,9 @@ int main() {
     CHECK(sent.size() == 1 && sent[0].via == gateway, "through the gateway the newer announce came by, not the old neighbour");
     CHECK(path_requests(lora, mark) == 0, "without asking: a newer announce had come already");
     CHECK(RNS::Transport::hops_to(collector_address) == 4, "the old route is gone");
+    back = way_of(last_reply);
+    CHECK(back.hops == 4 && back.next_hop == 0x22222222, "the reply says it went four hops, through the gateway");
+    CHECK(back.unacknowledged == 1 && back.doubts == 1, "after one unacknowledged answer and the one route it dropped");
 
     // ── Unacknowledged again, and no newer announce has come: the node asks
     //    its neighbours and holds the answer for what they say. ──
@@ -193,11 +257,16 @@ int main() {
     steps(4);
     CHECK(path_requests(lora, mark) == 1, "it asks for the collector's path");
     CHECK(answers(lora, mark).empty(), "and holds the answer meanwhile");
+    CHECK(lxmf_endpoint::route_doubts() == 2, "the route in doubt is counted");
     lora.receive(relayed(next_announce(node), relay, 2));
     steps(3);
     sent = answers(lora, mark);
     CHECK(sent.size() == 1 && sent[0].via == relay, "the answer goes by the announce that came");
     CHECK(RNS::Transport::hops_to(collector_address) == 3, "which is the one route left");
+    back = way_of(last_reply);
+    CHECK(back.hops == 3 && back.next_hop == 0x33333333 && back.side == Metrics::Side::Lora,
+          "after the doubt the reply says it went by the new route, three hops through the relay");
+    CHECK(back.unacknowledged == 2 && back.doubts == 3, "after two unacknowledged answers, a doubt, and the doubted route dropped");
 
     // ── That answer is acknowledged: the route works. A newer announce
     //    comes through a far relay: as in Reticulum, the next answer goes by
@@ -214,6 +283,9 @@ int main() {
     CHECK(sent.size() == 1 && sent[0].via == far_relay, "the answer goes by the newest announce, though it came by a longer way");
     CHECK(path_requests(lora, mark) == 0, "and nobody is asked");
     CHECK(RNS::Transport::select_all_paths(collector_address).size() == 2, "both routes are kept");
+    back = way_of(last_reply);
+    CHECK(back.hops == 6 && back.next_hop == 0x44444444, "the reply says it went the far way");
+    CHECK(back.unacknowledged == 2 && back.doubts == 3, "an acknowledged answer counts nothing");
 
     // ── Unacknowledged, and a newer announce has come since, through the
     //    gateway: the newest announce's route is the one kept. It is not
@@ -371,6 +443,13 @@ int main() {
     sent = answers(lora, mark);
     CHECK(sent.size() == 1 && sent[0].via == gateway, "then the answer goes once, by the route the node has");
     CHECK(path_requests(lora, mark) == 0, "which counts as heard from: it is not asked for again");
+
+    // ── The collector next to the node: no next hop ──
+    lora.receive(next_announce(node));
+    steps(2);
+    back = way_now(RNS::Utilities::OS::time());
+    CHECK(back.hops == 1 && back.next_hop == 0 && back.side == Metrics::Side::Lora && back.age_minutes == 0,
+          "a neighbour's way back is one hop, with no next hop");
 
     return host::report("test_reply_route");
 }

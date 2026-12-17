@@ -306,6 +306,8 @@ static void test_whole_update() {
     board.expected_image = NEW;
     Node node(board);
     check(node.receiver->state() == State::Idle && node.receiver->sequence() == 0, "a new node is idle");
+    check(node.receiver->blocks() == 0 && node.receiver->blocks_stored() == 0 && node.receiver->pieces_stored() == 0,
+          "with no blocks to tell of");
     Sender sender = delta();
 
     // The offer: parts of the manifest, the last one answered.
@@ -337,6 +339,8 @@ static void test_whole_update() {
     node.run(State::Checking);
     status = node.status();
     check(status.state == State::Receiving && status.reason == Reason::None && status.progress == 0 && status.pieces == 0, "then the node waits for blocks");
+    check(node.receiver->blocks() == sender.blocks() && node.receiver->blocks_stored() == 0 && node.receiver->pieces_stored() == 0,
+          "telemetry: the update's blocks, none of them stored");
 
     // Pieces.
     Data d = sender.piece(0, 3);
@@ -345,6 +349,10 @@ static void test_whole_update() {
     check(!node.receiver->wants(d), "a piece held is not wanted again");
     status = node.status();
     check(status.progress == 0 && status.pieces == 0x0008, "the pieces held of the first block missing");
+    check(node.receiver->pieces_stored() == 1, "telemetry: one piece of the block in hand");
+    node.receiver->on_data(sender.piece(0, 7));
+    node.receiver->on_data(sender.piece(0, 9));
+    check(node.receiver->pieces_stored() == 3 && node.receiver->blocks_stored() == 0, "telemetry: three, and no block yet");
     Data wrong = d;
     wrong.update_id[0] ^= 1;
     check(!node.receiver->wants(wrong), "a piece of another update is not wanted");
@@ -364,6 +372,7 @@ static void test_whole_update() {
     sender.send_block(node, 0);
     status = node.status();
     check(status.progress == 1 && status.pieces == 0, "a whole block is stored");
+    check(node.receiver->blocks_stored() == 1 && node.receiver->pieces_stored() == 0, "telemetry: one block stored, no pieces in hand");
     check(!node.receiver->wants(sender.piece(0, 0)), "a piece of a stored block is not wanted");
     check(node.receiver->stored_share() == 10000 / 3, "a third of the payload is stored");
     sender.send_all(node);

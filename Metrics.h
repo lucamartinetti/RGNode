@@ -79,6 +79,28 @@ namespace No {
         GuardLastSleepMv       = 47,
         FirmwareRelease        = 48,  // major * 65536 + minor * 256 + patch
         TransitHeld            = 49,
+        // The way back to the requester of this reply, when the reply was
+        // written (TelemetryResponder.h).
+        ReplyRouteHops         = 50,
+        ReplyRouteNextHop      = 51,  // the first 4 bytes of the next hop's transport id; 0: none, the requester is a neighbour
+        ReplyRouteSide         = 52,  // Side
+        ReplyRouteAgeMinutes   = 53,
+        RepliesUnacknowledged  = 54,
+        RouteDoubts            = 55,
+        // While a firmware update is being received.
+        UpdateBlocksStored     = 56,
+        UpdateBlocks           = 57,
+        UpdatePiecesStored     = 58,
+    };
+}
+
+// No::ReplyRouteSide: the firewall's sides, and Bluetooth.
+namespace Side {
+    enum : uint8_t {
+        Lora      = 1,
+        Wan       = 2,
+        Lan       = 3,
+        Bluetooth = 4,
     };
 }
 
@@ -140,6 +162,14 @@ static const Metric TABLE[] = {
     { No::GuardSleeps,            "rgnode_battery_guard_sleeps_total",     "",              Type::Counter, 1,      "Times the battery guard put the node to sleep, since power was last cut." },
     { No::GuardLastSleepReason,   "rgnode_battery_guard_last_sleep_reason", "",             Type::Gauge,   1,      "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts." },
     { No::GuardLastSleepMv,       "rgnode_battery_guard_last_sleep_volts", "",              Type::Gauge,   0.001,  "Battery voltage when the battery guard last put the node to sleep." },
+    { No::ReplyRouteHops,         "rgnode_reply_route_hops",               "",              Type::Gauge,   1,      "Hops to the requester by the route the reply went." },
+    { No::ReplyRouteSide,         "rgnode_reply_route_side",               "",              Type::Gauge,   1,      "Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth." },
+    { No::ReplyRouteAgeMinutes,   "rgnode_reply_route_age_seconds",        "",              Type::Gauge,   60,     "Age of the requester's announce that the reply's route came with, on the requester's clock." },
+    { No::RepliesUnacknowledged,  "rgnode_replies_unacknowledged_total",   "",              Type::Counter, 1,      "Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater." },
+    { No::RouteDoubts,            "rgnode_route_doubts_total",             "",              Type::Counter, 1,      "Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged." },
+    { No::UpdateBlocksStored,     "rgnode_update_blocks_stored",           "",              Type::Gauge,   1,      "Blocks of the firmware update being received that are stored." },
+    { No::UpdateBlocks,           "rgnode_update_blocks",                  "",              Type::Gauge,   1,      "Blocks in the firmware update being received." },
+    { No::UpdatePiecesStored,     "rgnode_update_pieces_stored",           "",              Type::Gauge,   1,      "Pieces stored of the block being received, of up to 16." },
 };
 static const size_t TABLE_SIZE = sizeof(TABLE) / sizeof(TABLE[0]);
 
@@ -181,13 +211,18 @@ static const size_t STATE_BITS_SIZE = sizeof(STATE_BITS) / sizeof(STATE_BITS[0])
 
 // No::FirmwareRelease (from a node before 2.0.2, No::FirmwareVersion)
 // becomes the version label of rgnode_info, whose value is 1.
+// No::ReplyRouteNextHop becomes the next_hop label of
+// rgnode_reply_route_next_hop, in eight hex digits ("none" for 0), whose
+// value is 1.
+static const char NEXT_HOP_NAME[] = "rgnode_reply_route_next_hop";
+static const char NEXT_HOP_HELP[] = "The neighbour the reply went through: the start of its transport id, in the next_hop label.";
 
 // ─── A sample: the values of one reply ──────────────────────────────────────
 // Values are packed in the order they were set, and when a reply has no room
 // for all of them it is the last ones set that are left out.
 class Sample {
 public:
-    static const uint8_t CAPACITY = 48;
+    static const uint8_t CAPACITY = 64;
 
     void set(uint8_t number, int64_t value) {
         if (_count < CAPACITY) {
@@ -199,6 +234,13 @@ public:
     uint8_t count() const { return _count; }
     uint8_t number(uint8_t i) const { return _numbers[i]; }
     int64_t value(uint8_t i) const { return _values[i]; }
+    // The value set under `number`; false when there is none.
+    bool get(uint8_t number, int64_t& value) const {
+        for (uint8_t i = 0; i < _count; i++) {
+            if (_numbers[i] == number) { value = _values[i]; return true; }
+        }
+        return false;
+    }
 
 private:
     uint8_t  _count = 0;
@@ -206,11 +248,15 @@ private:
     int64_t  _values[CAPACITY];
 };
 
-// What Sideband's battery sensor holds. `known` false leaves the sensor out.
+// What Sideband's battery sensor holds. `known` false leaves the sensor out,
+// and the temperature with it. The temperature is the chip's, in whole
+// degrees Celsius; without one the slot is nil.
 struct Battery {
     bool    known;
     uint8_t percent;
     bool    charging;
+    bool    temperature_known = false;
+    int16_t celsius = 0;
 };
 
 // ─── Sideband telemetry (the wire format) ───────────────────────────────────
@@ -232,13 +278,15 @@ inline size_t pack_telemetry(uint8_t* out, size_t capacity, uint32_t utc, const 
     w.unsigned_int(utc);
 
     if (battery.known) {
-        // Charge in percent, whether it is charging, and a temperature the
-        // node does not have.
+        // Charge in percent, whether it is charging, and a temperature or
+        // nil. Sideband takes the temperature as it comes; the node sends
+        // the chip's.
         w.unsigned_int(SENSOR_BATTERY);
         w.array(3);
         w.unsigned_int(battery.percent);
         w.flag(battery.charging);
-        w.nil();
+        if (battery.temperature_known) { w.signed_int(battery.celsius); }
+        else { w.nil(); }
     }
 
     // The custom sensor is a list of entries, each a label and a pair: a

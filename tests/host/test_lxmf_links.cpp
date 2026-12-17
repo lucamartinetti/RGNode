@@ -45,9 +45,27 @@ Bytes key(uint8_t first) {
     return k;
 }
 
+// The values of the last reply: the responder sets the way back before it
+// asks for the rest.
+Metrics::Sample last_reply;
+
 void collect(Metrics::Sample& sample, Metrics::Battery& battery) {
+    last_reply = sample;
     sample.set(Metrics::No::Boots, 7);
     battery = {true, 87, false};
+}
+
+uint8_t side_of(const RNS::Interface& interface) { return interface ? Metrics::Side::Lora : 0; }
+
+bool has(uint8_t number) {
+    int64_t value;
+    return last_reply.get(number, value);
+}
+
+int64_t value_of(uint8_t number) {
+    int64_t value = -1;
+    last_reply.get(number, value);
+    return value;
 }
 
 void on_log(const char* msg, RNS::LogLevel) { logged.push_back(msg); }
@@ -84,6 +102,7 @@ void start() {
         address[name] = delivery.hash();
         memcpy(settings.requesters[i++], delivery.hash().data(), LxmfLite::HASH_LENGTH);
     }
+    settings.side_of = side_of;
     telemetry::begin(settings, collect);
     own_address = lxmf_endpoint::address();
 }
@@ -213,6 +232,13 @@ void being_set_up() {
     up(1); show(1, "c"); request(1, "c", 1000.0);
     settle();
     CHECK(sent(1) == 1, "and its request is answered on it");
+    // On a link the reply takes no route: it says where the link is, and
+    // has no hops, next hop or age.
+    namespace No = Metrics::No;
+    CHECK(value_of(No::ReplyRouteSide) == Metrics::Side::Lora, "the reply says it went out on the link's side");
+    CHECK(!has(No::ReplyRouteHops) && !has(No::ReplyRouteNextHop) && !has(No::ReplyRouteAgeMinutes),
+          "with no hops, next hop or age");
+    CHECK(value_of(No::RepliesUnacknowledged) == 0 && value_of(No::RouteDoubts) == 0, "and the two counts, at 0");
 }
 
 // ... and while it is up and has not yet said whose it is.

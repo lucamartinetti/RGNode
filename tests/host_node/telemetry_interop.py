@@ -65,7 +65,38 @@ MADE_UP = {
     "rgnode_lora_noise_floor_dbm": -112,
     "rgnode_lora_last_snr_db": -9.25,
     'rgnode_info{version="2.0.1"}': 1,
+    "rgnode_update_blocks_stored": 120,
+    "rgnode_update_blocks": 412,
+    "rgnode_update_pieces_stored": 5,
+    "rgnode_chip_temperature_celsius": 31,
 }
+
+# The way back the reply took (TELEMETRY.md, "The values"): real, not made
+# up. Side: 1 the node's LAN side, which stands for LoRa; 2 its backbone.
+LORA, WAN = 1, 2
+
+
+def way_back(metrics):
+    """(hops, next hop, side, age in seconds, unacknowledged, doubts) of a reply; None for what it lacks."""
+    next_hops = [name.split('"')[1] for name in metrics if name.startswith("rgnode_reply_route_next_hop{")]
+    return (metrics.get("rgnode_reply_route_hops"), next_hops[0] if len(next_hops) == 1 else None,
+            metrics.get("rgnode_reply_route_side"), metrics.get("rgnode_reply_route_age_seconds"),
+            metrics.get("rgnode_replies_unacknowledged_total"), metrics.get("rgnode_route_doubts_total"))
+
+
+def check_way_back(report, name, metrics, hops, side, next_hop=True, unacknowledged=0, doubts=0):
+    """A reply that went by a route: its hops and side as given, a next hop (or "none"), an age of under
+    ten minutes, and the counts. hops None: one over a link, with a side and no route."""
+    got_hops, got_next, got_side, age, got_unack, got_doubts = way_back(metrics)
+    if hops is None:
+        ok = got_hops is None and got_next is None and age is None and got_side == side
+    else:
+        ok = (got_hops == hops and got_side == side and (got_next not in (None, "none") if next_hop else got_next == "none")
+              and age is not None and 0 <= age < 600)
+    ok = ok and (unacknowledged is None or got_unack == unacknowledged) and (doubts is None or got_doubts == doubts)
+    report.check(name, ok, "hops %r, next hop %r, side %r, age %r s, unacknowledged %r, doubts %r"
+                 % (got_hops, got_next, got_side, age, got_unack, got_doubts))
+    return got_next
 
 
 class Collector(Agent):
@@ -224,6 +255,7 @@ def gateway(binary, python, work, port, report):
         report.check("request-confirmed", first.get("confirmed") == 1, "the collector counts %r confirmed" % first.get("confirmed"))
         wrong = values_as_made_up(first["metrics"], backbone=True)
         report.check("values", not wrong, "; ".join(wrong))
+        check_way_back(report, "way-back", first["metrics"], 2, WAN)
         report.check("counts-its-replies", first["metrics"].get("rgnode_telemetry_replies_total") == replies,
                      "says %r before this one" % first["metrics"].get("rgnode_telemetry_replies_total"))
         replies += 1
@@ -332,11 +364,15 @@ def lora_only(binary, python, work, port, report):
             return
         wrong = values_as_made_up(first["metrics"], backbone=False)
         report.check("values", not wrong, "; ".join(wrong))
+        # collector, server, node A, the air (a transport node), node B
+        check_way_back(report, "way-back", first["metrics"], 4, LORA)
 
         # The same over a link, which passes through the node with the backbone.
         time.sleep(REPLY_INTERVAL + 2)
         linked = collector.pull(address, 60, over="link")
         report.check("over-a-link", linked["answered"] and linked["link_up"], linked.get("outcome", ""))
+        if linked["answered"]:
+            check_way_back(report, "way-back-on-a-link", linked["metrics"], None, LORA)
 
         time.sleep(STALE_AFTER + 8)
         stale = collector.pull(address, 40)
@@ -397,6 +433,8 @@ def links(binary, python, work, port, report):
         wrong = values_as_made_up(linked["metrics"], backbone=True) if linked["answered"] else ["no answer"]
         report.check("link-values", not wrong and linked["metrics"].get("rgnode_telemetry_replies_total") == replies,
                      "; ".join(wrong) or "replies before it %r" % linked["metrics"].get("rgnode_telemetry_replies_total"))
+        if linked["answered"]:
+            check_way_back(report, "way-back-on-a-link", linked["metrics"], None, WAN)
         replies += 1 if linked["answered"] else 0
 
         # A requester the node lists and has never heard announce: no key to
@@ -560,6 +598,7 @@ def moved(binary, python, work, port, report):
         report.check("answered", first["answered"], "%.1f s" % first["seconds"] if first["answered"] else "")
         if not first["answered"]:
             return
+        near_hop = check_way_back(report, "way-back", first["metrics"], 3, LORA)
         time.sleep(REPLY_INTERVAL + 2)
         asked("answered-again", True, 12, "through the near neighbour")
         time.sleep(1)
@@ -596,6 +635,20 @@ def moved(binary, python, work, port, report):
                      "the node asked its neighbours %d time(s) and took the answer of the one that is not the failed route's" % said("asking the neighbours", mark))
         time.sleep(REPLY_INTERVAL + 2)
         asked("new-answer-acknowledged", True, 12, "through the new neighbour")
+
+        # What the replies tell of it: the answer lost, and the route that
+        # was doubted for it and then dropped. The way back is now the new
+        # neighbour: collector, core, new uplink, new neighbour, node.
+        time.sleep(REPLY_INTERVAL + 2)
+        last = collector.pull(address, 30)
+        report.check("last-answered", last["answered"], "%.1f s" % last["seconds"] if last["answered"] else "no answer")
+        if last["answered"]:
+            new_hop = check_way_back(report, "way-back-after-doubt", last["metrics"], 4, LORA, unacknowledged=None, doubts=None)
+            unacknowledged, doubts = way_back(last["metrics"])[4:]
+            report.check("doubts-counted", unacknowledged is not None and unacknowledged >= 1 and doubts is not None and doubts >= 1
+                         and new_hop != near_hop,
+                         "%r answer(s) unacknowledged, %r route(s) doubted or dropped; next hop %r, at first %r"
+                         % (unacknowledged, doubts, new_hop, near_hop))
     finally:
         if node:
             node.stop()

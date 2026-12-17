@@ -585,3 +585,18 @@ so such a packet's receipt always timed out. Behind the stub,
 `Link::validate()` ignored what `verify()` answered (Python's raises,
 libsodium's returns) and took any signature. **Fix:** both, as Reticulum;
 a proof also sets the link's `last_proof`. Test: `test_link_proof`.
+
+## 11. A Receipt's Timeout Callback Never Called (FIXED)
+
+Found adding telemetry's count of unacknowledged answers (TELEMETRY.md).
+
+### Bug 11a — `PacketReceipt::check_timeout()` set the status and stopped
+
+When a receipt runs out of time Reticulum sets it to `FAILED` (or `CULLED`)
+and calls its timeout callback (`PacketReceipt.check_timeout`). The node's
+`check_timeout()` set the status, and the branch that should call the
+callback was empty: `set_timeout_callback()` took one that never ran.
+Nothing in the firmware set one until now. **Fix:** called as Reticulum
+calls it, in the jobs pass that finds the receipt timed out (Reticulum
+starts a thread for it), with an exception logged as the delivery callback's
+is. Test: `test_reply_route`.

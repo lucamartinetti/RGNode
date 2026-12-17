@@ -53,14 +53,20 @@ static const double   REQUESTER_WAIT_S      = 20;
 static const double   PATH_REQUEST_INTERVAL_S = 30;
 static const uint32_t DEFAULT_ANNOUNCE_INTERVAL_S = lxmf_endpoint::DEFAULT_ANNOUNCE_INTERVAL_S;
 
+// The side an interface is on (Metrics::Side), 0 for none: the firmware
+// knows its interfaces (Telemetry.h), this file does not.
+typedef uint8_t (*SideOf)(const RNS::Interface& interface);
+
 struct Settings {
     const char* name;                    // the address's display name, in its announce
     uint32_t    announce_interval_s;     // 0: DEFAULT_ANNOUNCE_INTERVAL_S
     uint8_t     requester_count;
     uint8_t     requesters[REQUESTERS][LxmfLite::HASH_LENGTH];
+    SideOf      side_of;                 // none: the replies say no side
 };
 
-// Fills in what the node measures. Called once for each reply.
+// Fills in what the node measures. Called once for each reply, after the
+// way back (way_back()), which comes first.
 typedef void (*Collect)(Metrics::Sample& sample, Metrics::Battery& battery);
 
 // ─── Module state ───────────────────────────────────────────────────────────
@@ -89,6 +95,7 @@ enum class Step : uint8_t {
 
 struct State {
     Collect          collect = nullptr;
+    SideOf           side_of = nullptr;
     Requester        requesters[REQUESTERS];
     uint8_t          requester_count = 0;
     uint32_t         replies = 0;
@@ -304,6 +311,38 @@ static void prove() {
     state->step = Step::Build;
 }
 
+// The way back to the requester of this reply, as the reply is written,
+// and what became of the answers before it: first in the reply, ahead of
+// what collect() sets (Metrics.h; TELEMETRY.md has what each means). On a
+// link the reply takes no route: its side is where the link is, and there
+// are no hops, next hop or age.
+static void way_back(Metrics::Sample& sample, const Requester& requester, double reply_time) {
+    namespace No = Metrics::No;
+    RNS::Interface out = {RNS::Type::NONE};
+    lxmf_endpoint::Route route;
+    if (state->link) { out = state->link.attached_interface(); }
+    else {
+        route = lxmf_endpoint::route_now(requester.address);
+        out = route.interface;
+    }
+    if (route.known) {
+        sample.set(No::ReplyRouteHops, route.hops);
+        sample.set(No::ReplyRouteNextHop, route.next_hop);
+    }
+    const uint8_t side = (out && state->side_of) ? state->side_of(out) : 0;
+    if (side) { sample.set(No::ReplyRouteSide, side); }
+    // The announce's time and the reply's are both the requester's clock.
+    // The announce has whole seconds; one from much later than the reply
+    // is not of this clock, and its age is left out.
+    const double age = reply_time - (double)route.emitted;
+    if (route.known && route.emitted != 0 && age > -60) {
+        const double minutes = age > 0 ? age / 60 : 0;
+        sample.set(No::ReplyRouteAgeMinutes, minutes < 65535 ? (int64_t)minutes : 65535);
+    }
+    sample.set(No::RepliesUnacknowledged, lxmf_endpoint::unacknowledged_answers());
+    sample.set(No::RouteDoubts, lxmf_endpoint::route_doubts());
+}
+
 static void build() {
     Requester& requester = state->requesters[state->requester];
     const double now = RNS::Utilities::OS::time();
@@ -333,13 +372,14 @@ static void build() {
     }
     state->waiting = false;
 
-    Metrics::Sample sample;
-    Metrics::Battery battery = { false, 0, false };
-    if (state->collect) { state->collect(sample, battery); }
-
     // The node has no clock: the time is the requester's, from its request,
     // and what has passed since.
     const double reply_time = state->timestamp + (now - state->received_at);
+    Metrics::Sample sample;
+    Metrics::Battery battery = { false, 0, false };
+    way_back(sample, requester, reply_time);
+    if (state->collect) { state->collect(sample, battery); }
+
     const uint32_t reply_seconds = reply_time >= 0 && reply_time < 4294967295.0 ? (uint32_t)reply_time : 0;
     uint8_t telemetry[LxmfLite::TELEMETRY_MAX];
     const size_t telemetry_length = Metrics::pack_telemetry(telemetry, sizeof(telemetry), reply_seconds, battery, sample);
@@ -440,6 +480,7 @@ inline bool begin(const Settings& settings, Collect collect) {
         lxmf_endpoint::mention(requester.address);
     }
     state->collect = collect;
+    state->side_of = settings.side_of;
     if (!lxmf_endpoint::add_handler(on_message)) {
         delete state;
         state = nullptr;

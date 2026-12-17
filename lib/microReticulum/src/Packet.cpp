@@ -965,7 +965,16 @@ void PacketReceipt::check_timeout() {
 
 		_object->_concluded_at = Utilities::OS::time();
 
+		// As Reticulum calls it (on a thread of its own there). The
+		// callback could be set and was never called.
 		if (_object->_callbacks._timeout) {
+			try {
+				_object->_callbacks._timeout(*this);
+			}
+			catch (std::exception& e) {
+				ERROR("An error occurred while evaluating external timeout callback");
+				ERROR("The contained exception was: " + std::string(e.what()));
+			}
 		}
 	}
 }
