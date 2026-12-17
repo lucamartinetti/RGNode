@@ -232,7 +232,7 @@ static const Metric TABLE[] = {
     { No::ReplyRouteSide,         "rgnode_reply_route_side",               "",              Type::Gauge,   1,      "Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth." },
     { No::ReplyRouteAgeMinutes,   "rgnode_reply_route_age_seconds",        "",              Type::Gauge,   60,     "Age of the requester's announce that the reply's route came with, on the requester's clock." },
     { No::RepliesUnacknowledged,  "rgnode_replies_unacknowledged_total",   "",              Type::Counter, 1,      "Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater." },
-    { No::RouteDoubts,            "rgnode_route_doubts_total",             "",              Type::Counter, 1,      "Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged." },
+    { No::RouteDoubts,            "rgnode_route_doubts_total",             "",              Type::Counter, 1,      "Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged, and routes taken in doubt dropped again because the first answer along them was not." },
     { No::UpdateBlocksStored,     "rgnode_update_blocks_stored",           "",              Type::Gauge,   1,      "Blocks of the firmware update being received that are stored." },
     { No::UpdateBlocks,           "rgnode_update_blocks",                  "",              Type::Gauge,   1,      "Blocks in the firmware update being received." },
     { No::UpdatePiecesStored,     "rgnode_update_pieces_stored",           "",              Type::Gauge,   1,      "Pieces stored of the block being received, of up to 16." },

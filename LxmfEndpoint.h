@@ -108,6 +108,7 @@ struct WayBack {
     RNS::Interface     heard_on = {RNS::Type::NONE};   // where the peer's last message came in, while an answer waits
     double             asked_at = 0;
     double             wait_until = 0;   // an answer waits until then for a route; 0: for none
+    RNS::PacketReceipt trial = {RNS::Type::NONE};      // of the first answer along a route taken in doubt
     bool               asked = false;
     bool               told = false;     // the log has said what became of the last answer
 };
@@ -457,14 +458,19 @@ inline void ask_for(Peer& peer) {
 //    it holds, which the node has usually heard before: for ROUTE_DOUBT_S
 //    it is taken all the same (Transport::doubt_path()), from any neighbour
 //    but the failed route's own, and is then the route. A neighbour whose
-//    answer arrives is one the node reaches and hears.
+//    answer arrives is one the node reaches and hears;
+//  - that route is on trial (Transport::end_trial()): the route it replaced
+//    is kept aside until the first answer along it is acknowledged or not.
+//    Not acknowledged, the node goes back to the route it had.
 //
 // LXMF on Reticulum does the second for a message of its own that stays
 // unproved: it drops the path, asks for it and takes what answers first.
-// The node keeps the route it has until another neighbour answers, so that
-// a route is never lost for want of an acknowledgement alone: on a link
-// that loses most of what goes over it, the acknowledgement is lost more
-// often than the answer.
+// The node keeps the route it has until another neighbour answers, and
+// keeps it aside until that neighbour's route has carried an answer, so
+// that a route is never lost for want of an acknowledgement alone: on a
+// link that loses most of what goes over it, the acknowledgement is lost
+// more often than the answer, and the failed route's own neighbour's answer
+// more often than another neighbour's.
 
 // The route a packet to `address` takes now: the neighbour it is handed to
 // and the interface it goes out on.
@@ -493,10 +499,26 @@ static void keep_newest(const RNS::Bytes& address) {
     if (before > after) { routes_doubted += (uint32_t)(before - after); }
 }
 
+// The first answer along a route taken in doubt was acknowledged, or not:
+// the route stays, or the one it replaced comes back (Transport::end_trial()).
+static void settle_trial(const RNS::Bytes& address, WayBack& way) {
+    if (!way.trial || way.trial.status() == RNS::Type::PacketReceipt::SENT) { return; }
+    const bool acknowledged = way.trial.status() == RNS::Type::PacketReceipt::DELIVERED;
+    const bool last = way.trial == way.receipt;
+    way.trial = {RNS::Type::NONE};
+    if (RNS::Transport::end_trial(address, acknowledged)) {
+        routes_doubted++;
+        if (last) { way.told = true; }
+        RNS::notice("[LXMF] Way back to " + address.toHex().substr(0, 8)
+                    + ": the answer along the neighbour's route was not acknowledged, back to the route before");
+    }
+}
+
 // A message that only the peer at `address` can have sent has arrived over
 // `interface`: its signature was checked. Call before answering it.
 inline void heard(const RNS::Bytes& address, WayBack& way, const RNS::Interface& interface) {
     const std::string peer = address.toHex().substr(0, 8);
+    settle_trial(address, way);
     if (way.receipt && !way.told && way.receipt.status() == RNS::Type::PacketReceipt::DELIVERED) {
         way.told = true;
         RNS::verbose("[LXMF] The last answer to " + peer + " was acknowledged");
@@ -562,6 +584,8 @@ inline void sent(const RNS::Bytes& address, WayBack& way, const RNS::Packet& pac
     way.sent_with = RNS::Transport::newest_path_announce(address);
     way.sent_by = route_to(address);
     way.told = false;
+    // The first answer along a route taken in doubt decides whether it stays.
+    if (!way.trial && way.receipt && RNS::Transport::path_on_trial(address)) { way.trial = way.receipt; }
 }
 
 // The route a packet to `address` takes now, as telemetry reports it: the

@@ -124,6 +124,7 @@ static void flatset_insert(std::vector<Bytes>& vec, const Bytes& key) {
 /*static*/ double Transport::_announce_rate_culled = 0;
 /*static*/ std::vector<std::pair<Bytes, double>> Transport::_path_requests;
 /*static*/ std::vector<std::pair<Bytes, Transport::DoubtedPath>> Transport::_doubted_paths;
+/*static*/ std::vector<std::pair<Bytes, Transport::TriedPath>> Transport::_tried_paths;
 
 /*static*/ std::vector<std::pair<Bytes, Transport::PathRequestEntry>> Transport::_discovery_path_requests;
 /*static*/ std::set<Bytes> Transport::_discovery_pr_tags;
@@ -3023,6 +3024,36 @@ static uint32_t ingress_dropped = 0;
 						auto& deque = _destination_table[packet.destination_hash()];
 						bool is_new_dest = deque.empty();
 
+						// A path response taken in doubt replaces the route in
+						// doubt, as LXMF on Reticulum drops the path and takes
+						// what answers. Its announce is often no newer than
+						// that route's, which select_path() would go on
+						// choosing. The route in doubt is kept aside until the
+						// node knows whether the new one works (end_trial());
+						// any other route taken ends a trial.
+						flatmap_erase(_tried_paths, packet.destination_hash());
+						if (doubt_answered) {
+							auto doubted = flatmap_find(_doubted_paths, packet.destination_hash());
+							if (doubted != _doubted_paths.end()) {
+								const DoubtedPath route = doubted->second;
+								TriedPath tried;
+								tried.packet_hash = new_entry.packet_hash;
+								tried.next_hop = new_entry.next_hop;
+								tried.interface_hash = new_entry.receiving_interface;
+								for (const PathEntry& e : deque) {
+									if (e.next_hop == route.next_hop && e.receiving_interface == route.interface_hash) { tried.replaced.push_back(e); }
+								}
+								deque.erase(std::remove_if(deque.begin(), deque.end(),
+									[&route](const PathEntry& e) {
+										return e.next_hop == route.next_hop && e.receiving_interface == route.interface_hash;
+									}), deque.end());
+								if (!tried.replaced.empty()) {
+									if (_tried_paths.size() >= MAX_DOUBTED_PATHS) { _tried_paths.erase(_tried_paths.begin()); }
+									_tried_paths.push_back({packet.destination_hash(), tried});
+								}
+							}
+						}
+
 						// Remove any existing entry with the same packet_hash
 						// (same announce), and one through the same neighbour
 						// and interface from the same second: the broadcast
@@ -3034,22 +3065,6 @@ static uint32_t ingress_dropped = 0;
 									|| (e.emitted == new_entry.emitted && e.next_hop == new_entry.next_hop
 									    && e.receiving_interface == new_entry.receiving_interface);
 							}), deque.end());
-
-						// A path response taken in doubt replaces the route in
-						// doubt, as LXMF on Reticulum drops the path and takes
-						// what answers. Its announce is often no newer than
-						// that route's, which select_path() would go on
-						// choosing.
-						if (doubt_answered) {
-							auto doubted = flatmap_find(_doubted_paths, packet.destination_hash());
-							if (doubted != _doubted_paths.end()) {
-								const DoubtedPath route = doubted->second;
-								deque.erase(std::remove_if(deque.begin(), deque.end(),
-									[&route](const PathEntry& e) {
-										return e.next_hop == route.next_hop && e.receiving_interface == route.interface_hash;
-									}), deque.end());
-							}
-						}
 
 						// Prepend newest entry
 						deque.push_front(new_entry);
@@ -4336,6 +4351,40 @@ static bool route_before(const Transport::PathEntry& a, double score_a, const Tr
 		return next_hop != doubted.second.next_hop || interface_hash != doubted.second.interface_hash;
 	}
 	return false;
+}
+
+/*static*/ bool Transport::path_on_trial(const Bytes& destination_hash) {
+	auto tried = flatmap_find(_tried_paths, destination_hash);
+	if (tried == _tried_paths.end()) return false;
+	const PathEntry* route = select_path(destination_hash);
+	return route && route->packet_hash == tried->second.packet_hash && route->next_hop == tried->second.next_hop
+		&& route->receiving_interface == tried->second.interface_hash;
+}
+
+/*static*/ bool Transport::end_trial(const Bytes& destination_hash, bool acknowledged) {
+	auto tried = flatmap_find(_tried_paths, destination_hash);
+	if (tried == _tried_paths.end()) return false;
+	const TriedPath trial = tried->second;
+	_tried_paths.erase(tried);
+	if (acknowledged) return false;
+
+	auto iter = _destination_table.find(destination_hash);
+	if (iter == _destination_table.end()) return false;
+	auto& deque = iter->second;
+	const size_t before = deque.size();
+	deque.erase(std::remove_if(deque.begin(), deque.end(),
+		[&trial](const PathEntry& e) {
+			return e.packet_hash == trial.packet_hash && e.next_hop == trial.next_hop && e.receiving_interface == trial.interface_hash;
+		}), deque.end());
+	// The route on trial is gone already (a newer route ended the trial
+	// before this): nothing comes back.
+	if (deque.size() == before) return false;
+	const double now = OS::time();
+	for (const PathEntry& e : trial.replaced) {
+		if (!e.is_expired(now) && deque.size() < MAX_PATHS_PER_DEST) { deque.push_back(e); }
+	}
+	if (deque.empty()) { _destination_table.erase(iter); }
+	return true;
 }
 
 /*static*/ Bytes Transport::newest_path_announce(const Bytes& destination_hash) {

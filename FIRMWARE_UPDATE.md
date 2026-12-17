@@ -709,7 +709,8 @@ listed updaters and its custom type is `rgfw`. Nobody else is answered.
   minutes, holds the next answer up to 10 seconds for what they say, and
   takes the route of a neighbour that answers: a node that was moved, or
   whose neighbour is gone, otherwise goes on answering along a route that
-  no longer works
+  no longer works. The route it had comes back if the first answer along
+  the neighbour's is not acknowledged either
   ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9, "The way back").
 - **Over a link.** The messages can also come over a Reticulum link to the
   node's LXMF address, as LXMF's direct delivery sends them, and the

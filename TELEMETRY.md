@@ -277,7 +277,7 @@ either; the column "Sent in" says which do ("Not in every reply", below).
 | 52 | `rgnode_reply_route_side` | gauge | as it is | every reply | Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth. |
 | 53 | `rgnode_reply_route_age_seconds` | gauge | minutes | every reply | Age of the requester's announce that the reply's route came with, on the requester's clock. |
 | 54 | `rgnode_replies_unacknowledged_total` | counter | as it is | every reply | Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater. |
-| 55 | `rgnode_route_doubts_total` | counter | as it is | every reply | Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged. |
+| 55 | `rgnode_route_doubts_total` | counter | as it is | every reply | Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged, and routes taken in doubt dropped again because the first answer along them was not. |
 | 56 | `rgnode_update_blocks_stored` | gauge | as it is | every reply | Blocks of the firmware update being received that are stored. |
 | 57 | `rgnode_update_blocks` | gauge | as it is | every reply | Blocks in the firmware update being received. |
 | 58 | `rgnode_update_pieces_stored` | gauge | as it is | every reply | Pieces stored of the block being received, of up to 16. |
@@ -395,8 +395,10 @@ Notes on some of them:
 - **`rgnode_route_doubts_total`** counts what the node did about it
   (RETICULUM_BEHAVIOUR.md §9, "The way back"): each route to a requester or
   an updater it dropped, keeping the route of the newest announce or of a
-  neighbour's answer, and each time it put the route left in doubt and
-  asked its neighbours for another.
+  neighbour's answer, each time it put the route left in doubt and asked
+  its neighbours for another, and each neighbour's route it took in doubt
+  and dropped again because the first answer along it was not acknowledged
+  either.
 
   ```
   increase(rgnode_replies_unacknowledged_total[6h])                  # answers not acknowledged in six hours

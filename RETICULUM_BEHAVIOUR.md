@@ -650,9 +650,10 @@ passes over the sensors it does not know. Those RGNode sends:
 and `loop()` in `TelemetryResponder.h`; `lxmf_endpoint::heard()`,
 `awaiting_route()` and `sent()` in `LxmfEndpoint.h`;
 `Transport::heard_from()`, `Transport::keep_newest_path()`,
-`Transport::doubt_path()` and `Transport::firewall_mention()` in
-`Transport.cpp`; `Telemetry.h`. Tests: `tests/host/test_reply_route.cpp`
-for the way back, and the run "moved" of
+`Transport::doubt_path()`, `Transport::end_trial()` and
+`Transport::firewall_mention()` in `Transport.cpp`; `Telemetry.h`. Tests:
+`tests/host/test_reply_route.cpp` and `test_lossy_way_back.cpp` for the
+way back, and the run "moved" of
 `tests/host_node/telemetry_interop.py` for the same against Python
 Reticulum and LXMF ([CONTRACT_TESTS.md](CONTRACT_TESTS.md)).*
 
@@ -794,10 +795,16 @@ packet takes on the first hop):
   node would keep the failed route until the requester's next announce. For
   two minutes from asking (`Transport::doubt_path()`) such a path response
   is taken all the same, from any neighbour but the failed route's, and the
-  first one taken is the route from then on: the failed route goes. Its
-  announce is often no newer than the failed route's, which would
-  otherwise still be the one used. A neighbour whose answer
-  arrives is one that hears the node and that the node hears.
+  first one taken is the route from then on. Its announce is often no newer
+  than the failed route's, which would otherwise still be the one used. A
+  neighbour whose answer arrives is one that hears the node and that the
+  node hears;
+- that route is on trial (`Transport::end_trial()`): the failed route is
+  kept aside, out of the table, until the first reply along the new one is
+  acknowledged or not. Acknowledged, the failed route goes. Not
+  acknowledged, the new route goes and the failed one is back, and the
+  next reply goes by it without asking anybody. A newer announce taken
+  meanwhile ends the trial, and what was kept aside goes.
 
 The neighbour of the failed route answers as well, from what it holds, and
 usually first: it does not know that what lies behind it is gone. Its
@@ -808,6 +815,19 @@ A reply that was acknowledged changes nothing: the routes are kept and
 chosen as before. A route is never dropped only because an acknowledgement
 did not come: where most packets are lost the acknowledgement is lost more
 often than the reply, and the route may be the only one there is.
+
+Up to 2.0.7 the route taken in doubt stayed, and the failed route went at
+once. On a way that loses many packets that cost the route that worked:
+one lost acknowledgement, and the first neighbour to answer other than the
+failed route's own was often one heard well that held an old route leading
+nowhere. The replies then went along it, all lost, until the node asked
+again ten minutes later and the near neighbour's answer got through. In a
+simulation of the node's own code (a near neighbour losing 30% of packets,
+acknowledgements among them; a far one holding a route five hops long to a
+requester that announced once and is no longer behind it) an updater's
+answers went the far way 73% of the time, and 39% of them arrived; with
+the trial, 15% and 56%, and five times the blocks an hour. Where the far
+route works, and after a move, the figures are as before.
 
 What this does not mend:
 
@@ -820,12 +840,15 @@ What this does not mend:
   `rgnode_telemetry.py` announces sooner when a node stops answering
   ([TELEMETRY.md](TELEMETRY.md)).
 - A neighbour that answers from a route that is itself out of date. Its
-  answer is taken, the reply fails again, and ten minutes later the node
-  asks again and takes another neighbour's.
+  answer is taken, and costs one reply: that one is lost, and the node
+  goes back to the route it had. When that route was the failed one with
+  nothing behind it either, ten minutes later the node asks again.
 - A way that loses most of what goes over it. The acknowledgements are lost
-  too, so the node asks every ten minutes and moves between the neighbours
-  that answer. Each of them hears the node and holds a route; none of this
-  makes the way lose less.
+  too, so the node asks every ten minutes, tries a neighbour's route for a
+  reply, and keeps it only when that reply is acknowledged. A reply whose
+  acknowledgement alone was lost so sends the node back to the lossy route,
+  and one acknowledged by chance keeps a poor route. None of this makes the
+  way lose less.
 
 A path response taken in doubt is an announce the requester signed, checked
 as every announce is, but it may be an old one that somebody in radio range
@@ -844,7 +867,7 @@ among Python transport nodes):
 | Routes to a destination | one, that of the newest announce taken; a newer announce replaces it, also over more hops | up to three, that of the newest announce used; while a reply is unacknowledged, only that one is kept |
 | A request arrives | changes no route | the routes through that interface count as fresh (`heard_from()`), which stops the node sending on every route older than 72 seconds and asking for each |
 | A message nobody acknowledges | LXMF sends it again, up to five times, 10 seconds apart | not sent again: the requester asks again, and airtime is what a node has least of |
-| The route of that message | dropped after the second try, and asked for; whatever answers first is taken | kept until a neighbour other than its own answers; asked for at the next request, not at once |
+| The route of that message | dropped after the second try, and asked for; whatever answers first is taken | kept until a neighbour other than its own answers, then aside until the first reply along that neighbour's route is acknowledged, and back if it is not; asked for at the next request, not at once |
 | An announce heard before | refused, unless the path was dropped, or was marked unresponsive after a link over it failed | refused, unless it is a path response from another neighbour within two minutes of asking in doubt |
 | The failed route's own neighbour answers first | its answer is the route again | its answer is not taken |
 | No path | the first try goes out on every interface, then the path is asked for | nothing is sent: the node asks, waits up to 20 seconds, then drops the request |

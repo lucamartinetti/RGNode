@@ -59,6 +59,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   too large left out its last values before. The serial log's reply line
   says which groups went (TELEMETRY.md, "Not in every reply"). An older
   collector shows the settings only from the replies that carry them.
+- **A route taken in doubt is on trial.** After an unacknowledged answer
+  the node asks its neighbours for the way back and takes the first answer
+  from a neighbour other than the failed route's (2.0.4). On a way that
+  loses many packets that was often a neighbour heard well that held a
+  route leading nowhere, and the route that worked was dropped for it: the
+  answers then went the dead way until the node asked again, ten minutes
+  later at the soonest. Now the route it replaced is kept aside until the
+  first answer along the new one is acknowledged; if it is not, that route
+  goes and the old one comes back. In a simulation of the node's code with
+  a near neighbour losing 30% of packets and a far one holding a dead
+  route, an updater's answers arriving went from 39% to 56%, and the
+  blocks a node took an hour fivefold; with the far route working, or
+  after a move, nothing changed. A route dropped so counts in
+  `rgnode_route_doubts_total` (RETICULUM_BEHAVIOUR.md §9).
 
 ### Fixed
 
@@ -76,7 +90,10 @@ transport count where the node does what it counts
 (`tests/native/test_csma.cpp`); any values packed for any room
 (`tests/fuzz/fuzz_metrics.cpp`); the way back with no route, by
 relays, from a neighbour, over a link and after a doubt, with the two
-counters (`tests/host/test_reply_route.cpp`, `test_lxmf_links.cpp`); the
+counters (`tests/host/test_reply_route.cpp`, `test_lxmf_links.cpp`); a
+route taken in doubt kept, given back, or ended by a newer announce, on a
+way that loses packets (`test_lossy_way_back.cpp`, which fails on the
+rule before); the
 update's progress (`test_fw_receiver.cpp`); the collector's reading of each,
 and its keeping of the settings (`tests/collector_checks.py`,
 `lxmf_vectors.py`), and the run against
