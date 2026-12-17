@@ -6,6 +6,18 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- A backbone could block the node's public IP address if it repeatedly
+  accepted and closed a connection. RGNode now increases the retry delay
+  for sessions shorter than 25 seconds. After four short sessions to the
+  same IP address, it pauses retries for 12 hours. NVS keeps the count
+  and the time of the last short session across restarts. Sessions that a
+  restart cuts short count too. During a pause RGNode still looks up the
+  backbone's name, and connects if it leads to another IP address.
+
 ## 2.0.7 (2026-12-14)
 
 ### Added

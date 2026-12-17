@@ -19,7 +19,7 @@ struct Backoff {
     uint32_t max_ms;
     uint32_t interval_ms;
     uint32_t last_ms = 0;      // millis() the current wait started
-    uint32_t failures = 0;     // in a row, since the last connection
+    uint32_t failures = 0;     // in a row, since the last stable connection
 
     Backoff(uint32_t min, uint32_t max) : min_ms(min), max_ms(max), interval_ms(min) {}
 
