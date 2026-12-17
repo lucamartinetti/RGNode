@@ -396,10 +396,19 @@ int main() {
     sent = answers(lora, mark);
     CHECK(sent.size() == 1 && sent[0].via == gateway, "a neighbour's late answer is the route of the next answer");
     CHECK(path_requests(lora, mark) == 0, "without asking again");
+    CHECK(RNS::Transport::path_on_trial(collector_address), "on trial until the answer along it is acknowledged, or not");
+    if (sent.size() == 1) lora.receive(acknowledgement(sent[0]));
     steps(120);
     lora.receive(path_response(held, old_neighbour, 1));
     steps(1);
     CHECK(RNS::Transport::hops_to(collector_address) == 4, "two minutes after asking, the doubt is over");
+    mark = lora.sent.size();
+    lora.receive(request(2100.0));
+    steps(5);
+    sent = answers(lora, mark);
+    CHECK(sent.size() == 1 && sent[0].via == gateway && !RNS::Transport::path_on_trial(collector_address),
+          "acknowledged, the route stays and is on trial no longer");
+    if (sent.size() == 1) lora.receive(acknowledgement(sent[0]));
 
     // ── An updater sends many messages between two answers. One that comes
     //    while an answer waits for a newer route must not make the route

@@ -86,7 +86,7 @@ TABLE = [
     (52, "rgnode_reply_route_side", "", "gauge", 1, "Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth."),
     (53, "rgnode_reply_route_age_seconds", "", "gauge", 60, "Age of the requester's announce that the reply's route came with, on the requester's clock."),
     (54, "rgnode_replies_unacknowledged_total", "", "counter", 1, "Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater."),
-    (55, "rgnode_route_doubts_total", "", "counter", 1, "Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged."),
+    (55, "rgnode_route_doubts_total", "", "counter", 1, "Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged, and routes taken in doubt dropped again because the first answer along them was not."),
     (56, "rgnode_update_blocks_stored", "", "gauge", 1, "Blocks of the firmware update being received that are stored."),
     (57, "rgnode_update_blocks", "", "gauge", 1, "Blocks in the firmware update being received."),
     (58, "rgnode_update_pieces_stored", "", "gauge", 1, "Pieces stored of the block being received, of up to 16."),

@@ -457,8 +457,9 @@ namespace RNS {
 		// `seconds` a path response for the destination from another
 		// neighbour than that route's is taken as a route though its
 		// announce was heard before; the first one taken ends the doubt,
-		// and the route in doubt goes. Its announce is often no newer than
-		// that route's, which would otherwise still be the one used.
+		// and the route in doubt is put aside (end_trial()). Its announce is
+		// often no newer than that route's, which would otherwise still be
+		// the one used.
 		// The replay check would refuse it, and the node would keep the
 		// route that failed until a newer announce reached it. The route's
 		// own neighbour answers too, from what it holds, and usually first:
@@ -473,6 +474,20 @@ namespace RNS {
 		// Whether a path response for the destination that came from
 		// `next_hop` over the interface is such an answer.
 		static bool answers_doubt(const Bytes& destination_hash, const Bytes& next_hop, const Bytes& interface_hash);
+		// A route taken in doubt is on trial: the routes it replaced are
+		// kept aside, out of the table, until the node knows whether the
+		// first packet it sent along it was acknowledged. path_on_trial():
+		// whether the route in use is one on trial. end_trial(): with the
+		// packet acknowledged the routes kept aside go; without, the route
+		// on trial goes and they come back, those not expired. True when
+		// the table changed. Any other route taken for the destination, as
+		// from a newer announce, ends the trial: what was kept aside goes.
+		// A route that worked is so not lost to a neighbour's answer that
+		// leads nowhere: the neighbour may hold a route that is out of
+		// date, and on a way that loses many packets its answer arrives
+		// where the failed route's own neighbour's is lost.
+		static bool path_on_trial(const Bytes& destination_hash);
+		static bool end_trial(const Bytes& destination_hash, bool acknowledged);
 		static bool mark_path_unresponsive(const Bytes& destination_hash, const Bytes& blocked_interface = {});
 		//static void request_path(const Bytes& destination_hash, const Interface& on_interface = {Type::NONE}, const Bytes& tag = {}, bool recursive = false);
 		// far: a request passed on for someone beyond another transport node
@@ -720,6 +735,15 @@ namespace RNS {
 		};
 		static const uint8_t MAX_DOUBTED_PATHS = 8;
 		static std::vector<std::pair<Bytes, DoubtedPath>> _doubted_paths;
+		// Routes taken in doubt and on trial (end_trial()): which route,
+		// and the routes it replaced. As many as there are doubts.
+		struct TriedPath {
+			Bytes packet_hash;
+			Bytes next_hop;
+			Bytes interface_hash;
+			std::vector<PathEntry> replaced;
+		};
+		static std::vector<std::pair<Bytes, TriedPath>> _tried_paths;
 
 		static std::vector<std::pair<Bytes, PathRequestEntry>> _discovery_path_requests;       // Flat vector for waiting path requests (no tree nodes)
 		static std::set<Bytes> _discovery_pr_tags;       // A table for keeping track of tagged path requests
