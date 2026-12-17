@@ -12,6 +12,7 @@ trap 'rm -rf "$out"' EXIT
 #   // build-c: <C sources, from the repository's root>   compiled as they are (not ours: no warnings asked)
 #   // build-libs: <libraries to link>
 #   // build-flags: <more flags for every compile of this test>
+#   // build-stubs: <directory of stand-ins for board headers, from the repository's root>
 root=$(cd "$here/../.." && pwd)
 status=0
 for test_source in "$here"/test_*.cpp; do
@@ -19,6 +20,7 @@ for test_source in "$here"/test_*.cpp; do
     c_sources=$(sed -n 's|^// build-c: ||p' "$test_source")
     libs=$(sed -n 's|^// build-libs: ||p' "$test_source")
     flags=$(sed -n 's|^// build-flags: ||p' "$test_source")
+    stubs=$(sed -n 's|^// build-stubs: ||p' "$test_source")
     objects=""
     for c_source in $c_sources; do
         object="$out/$name.$(basename "$c_source" .c).o"
@@ -27,7 +29,7 @@ for test_source in "$here"/test_*.cpp; do
         objects="$objects $object"
     done
     # shellcheck disable=SC2086
-    c++ -std=c++17 -Wall -Wextra -Werror $flags -o "$out/$name" "$test_source" $objects $libs
+    c++ -std=c++17 -Wall -Wextra -Werror $flags ${stubs:+-isystem "$root/$stubs"} -o "$out/$name" "$test_source" $objects $libs
     "$out/$name" || status=1
 done
 exit $status

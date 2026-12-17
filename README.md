@@ -388,11 +388,15 @@ is configured.
 Some backbones block a public IP address after repeated short connections.
 RGNode counts sessions shorter than 25 seconds for each backbone IP address.
 After four such sessions, RGNode waits 12 hours before it tries that address
-again. A stable connection resets the retry delay. The count resets only
-after 12 hours without a short session.
+again. During the wait it looks up the backbone's name about every 10
+minutes, and connects if the name leads to another address. A stable
+connection resets the retry delay. The count resets only after 12 hours
+without a short session.
 
 RGNode saves the counts in non-volatile storage (NVS). The timer uses the
 running time that Reticulum saves. Time with the power off does not count.
+A session that a restart cuts short counts too, but not one that a power loss
+cuts short.
 
 ### Optional Local TCP Server
 

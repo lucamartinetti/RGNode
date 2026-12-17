@@ -235,7 +235,7 @@ public:
             uint32_t now = millis();
             if (_connect_step != ConnectStep::Idle) {
                 _connect_continue();
-            } else if (_reconnect.due(now) && (!_resume_at || RNS::Utilities::OS::ltime() >= _resume_at)) {
+            } else if (_reconnect.due(now)) {
                 if (WiFi.status() == WL_CONNECTED || ethernet_usb::has_address()) {
                     _connect_client();
                 } else {
@@ -244,6 +244,10 @@ public:
                 }
             }
         }
+
+        // A connection this old is not a short session, even if the node
+        // restarts before it ends.
+        if (_unsettled && RNS::Utilities::OS::ltime() - _connected_at >= backbone::stable_ms) _settle();
 
         // Send keepalive (empty HDLC frames) to detect dead connections quickly.
         // Checking the write result catches half-open connections (remote host
@@ -414,11 +418,13 @@ private:
                 if (!backbone::history.save()) {
                     ethernet_usb::log_line("[TcpIF] Cannot save short sessions to NVS");
                 }
-                _resume_at = backbone::history.paused_until(_resolved_ip, now);
-                ethernet_usb::logf("[TcpIF] %s: %u short sessions, retry in %lus\r\n",
+                const bool paused = backbone::history.paused_until(_resolved_ip, now) != 0;
+                ethernet_usb::logf("[TcpIF] %s: %u short sessions, %s in %lus\r\n",
                                    _target_host, (unsigned)count,
-                                   (unsigned long)((_resume_at ? backbone::window_ms : _reconnect.interval_ms) / 1000));
+                                   paused ? "address paused, next lookup" : "retry",
+                                   (unsigned long)(_reconnect.interval_ms / 1000));
             }
+            _settle();  // after the save: a restart in between must not lose it
         }
 
         uint32_t heap_before = ESP.getFreeHeap();
@@ -450,6 +456,13 @@ private:
         ethernet_usb::logf("[TcpIF] Client %d %s (heap: %u -> %u, delta: %+d)\r\n",
                            idx, reason, (unsigned)heap_before, (unsigned)heap_after,
                            (int)(heap_after - heap_before));
+    }
+
+    // The current connection no longer counts as cut short by a restart.
+    void _settle() {
+        if (!_unsettled) return;
+        backbone::unsettled.remove(_resolved_ip);
+        _unsettled = false;
     }
 
     // Ingress control (RETICULUM_BEHAVIOUR.md §1): each client is its own
@@ -672,12 +685,17 @@ private:
     // Opens a non-blocking socket and starts the connect.
     void _connect_start(uint32_t ip) {
         // Check both cached and freshly resolved IPs, including the first
-        // connection after a restart. No socket opens during a pause.
+        // connection after a restart. No socket opens during a pause, but
+        // only this IP is paused: the next attempt looks the name up again,
+        // as the backbone may have moved to another one.
         const uint64_t now = RNS::Utilities::OS::ltime();
-        _resume_at = backbone::history.paused_until(ip, now);
-        if (_resume_at) {
-            ethernet_usb::logf("[TcpIF] %s paused for %lus after short sessions\r\n",
-                               _target_host, (unsigned long)((_resume_at - now + 999) / 1000));
+        const uint64_t resume_at = backbone::history.paused_until(ip, now);
+        if (resume_at) {
+            _resolved_ip = 0;
+            _reconnect.failed(millis());
+            ethernet_usb::logf("[TcpIF] %s: address paused for %lus after short sessions, next lookup in %lus\r\n",
+                               _target_host, (unsigned long)((resume_at - now + 999) / 1000),
+                               (unsigned long)(_reconnect.interval_ms / 1000));
             return;
         }
         int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -808,6 +826,8 @@ private:
         _clients[0].frames_dropped = 0;
         _num_clients = 1;
         _connected_at = RNS::Utilities::OS::ltime();
+        _unsettled = true;
+        backbone::unsettled.add(_resolved_ip);
         // Say who this node is, first thing on a new connection
         // (RETICULUM_BEHAVIOUR.md §14); Transport::loop() sends it.
         _wants_tunnel = true;
@@ -838,7 +858,7 @@ private:
     uint32_t    _last_keepalive;
     backoff::Backoff _reconnect;
     uint64_t    _connected_at = 0;
-    uint64_t    _resume_at = 0;    // Reticulum milliseconds, zero when not paused
+    bool        _unsettled = false;  // client mode: connected, in backbone::unsettled
     uint32_t    _read_timeout;
     uint32_t    _resolved_ip;      // IPv4, network order; 0: look the name up
     bool        _started;

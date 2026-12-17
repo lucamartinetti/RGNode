@@ -25,6 +25,25 @@ inline bool ended_early(backoff::Backoff& retry, uint64_t duration_ms, uint32_t 
     return false;
 }
 
+// The connections younger than 25 seconds, by backbone IP. A restart (a
+// crash, a watchdog, one the node chooses) ends them without a cleanup, but
+// the backbone can still count them. RTC memory keeps this table through a
+// restart, not through a power loss. No constructor: startup must not clear it.
+struct Unsettled {
+    static constexpr uint32_t valid = 0x4242554E;
+    uint32_t magic;
+    uint32_t ip[4];    // one for each configured backbone
+
+    void add(uint32_t address) {
+        for (auto& e : ip) if (!e) { e = address; return; }
+    }
+    void remove(uint32_t address) {
+        for (auto& e : ip) if (e == address) { e = 0; return; }
+    }
+};
+
+extern Unsettled unsettled;    // RTC_NOINIT_ATTR, in RNode_Firmware.ino
+
 struct History {
     struct Entry {
         uint64_t last_ms;
@@ -36,11 +55,23 @@ struct History {
 
 #ifdef ESP32
     // A single versioned NVS blob. Only a short session writes to flash.
-    void load() {
-        Preferences prefs;
-        if (prefs.begin("rgnode", true) && prefs.getBytesLength("bb_short_v1") == sizeof(entries)) {
-            prefs.getBytes("bb_short_v1", entries, sizeof(entries));
+    // Counts the connections that a restart cut short, and returns their number.
+    uint32_t load(Unsettled& cut, uint64_t now) {
+        {
+            Preferences prefs;
+            if (prefs.begin("rgnode", true) && prefs.getBytesLength("bb_short_v1") == sizeof(entries)) {
+                prefs.getBytes("bb_short_v1", entries, sizeof(entries));
+            }
         }
+        uint32_t found = 0;
+        if (cut.magic == Unsettled::valid) {
+            for (uint32_t ip : cut.ip) {
+                if (ip) { record(ip, now); ++found; }
+            }
+            if (found) save();
+        }
+        cut = {Unsettled::valid, {}};
+        return found;
     }
 
     bool save() const {

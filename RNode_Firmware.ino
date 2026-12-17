@@ -361,6 +361,11 @@ RTC_NOINIT_ATTR uint32_t bootloop_magic;
 RTC_NOINIT_ATTR uint32_t bootloop_count;
 RTC_NOINIT_ATTR uint32_t bootloop_first_boot_ms;
 
+// Backbone connections too young to count as stable (BackboneSessions.h)
+RTC_NOINIT_ATTR backbone::Unsettled backbone::unsettled;
+static_assert(sizeof(backbone::Unsettled::ip) / sizeof(uint32_t) == FIREWALL_BACKBONE_SLOTS,
+              "one entry for each backbone");
+
 // Node public hash — cached in RTC so the config portal can display it without
 // needing to start RNS.  Populated after the transport destination is created
 // on a normal boot; survives software reboots into the captive portal.
@@ -1426,7 +1431,9 @@ void setup() {
       reticulum.start();
 #ifdef FIREWALL_MODE
       identity_keep::keep(identity_copy);
-      backbone::history.load();
+      if (uint32_t cut = backbone::history.load(backbone::unsettled, RNS::Utilities::OS::ltime())) {
+        Serial.printf("[RGNode] The restart cut %lu short backbone sessions\r\n", (unsigned long)cut);
+      }
 #endif
 
 #ifdef FIREWALL_MODE
