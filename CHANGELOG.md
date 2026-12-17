@@ -6,6 +6,58 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- **The way back, in every telemetry reply.** A collector saw that a node's
+  replies stopped coming, and not which way they went. Each reply now says
+  the route it goes by, as the node writes it: the hops to the requester,
+  the neighbour it goes through (the start of its transport id, in the
+  `next_hop` label; `none` for a requester next to the node), the side it
+  goes out on, and the age of the requester's announce the route came with
+  (numbers 50 to 53). Two counters since the node started: answers in a
+  packet of their own that were not acknowledged (54), and the routes
+  dropped or put in doubt for them (55). A reply on a link says only its
+  side. These come first in a reply. Nothing about the routes changes:
+  the node only reports them.
+- **Firmware update progress.** While a node receives an update, its replies
+  carry the blocks stored, the blocks in all, and the pieces stored of the
+  block coming in (56 to 58).
+- **The chip's temperature**, in whole degrees, in the temperature slot of
+  Sideband's battery sensor, which was nil; the collector gives it out as
+  `rgnode_chip_temperature_celsius`. It is read once a reply with the
+  ESP-IDF's driver, which shares the radio's lock on the sensor; not with
+  the old call that hung a WiFi board (Power.h). Built with
+  `-DTELEMETRY_CHIP_TEMPERATURE=0` the slot stays nil.
+- The collector (`tools/rgnode_telemetry.py`) reads all of these. An older
+  collector passes over the new numbers and reads the battery as before.
+  TELEMETRY.md explains each, with PromQL.
+
+### Changed
+
+- **The LoRa settings come last in a reply.** A reply that would not fit its
+  packet leaves out its last values. That happens only at its very largest,
+  on a node with WiFi, a backbone and the local TCP server and every
+  counter past 65,535. It then leaves out settings that do not change while
+  the node runs, where it would have left out the firmware's version and
+  the update's state, which came after them (TELEMETRY.md, "Limits").
+
+### Fixed
+
+- **A packet receipt's timeout callback never ran.** The branch that calls
+  it was empty; Reticulum calls it. Nothing set one before
+  (MICRORETICULUM_BUGS.md, bug 11a).
+
+Tests: `tests/native/test_metrics.cpp` weighs the largest reply of five
+kinds of node and fails should any value but a LoRa setting be left out;
+the temperature in the battery sensor; the way back with no route, by
+relays, from a neighbour, over a link and after a doubt, with the two
+counters (`tests/host/test_reply_route.cpp`, `test_lxmf_links.cpp`); the
+update's progress (`test_fw_receiver.cpp`); the collector's reading of each
+(`tests/collector_checks.py`, `lxmf_vectors.py`), and the run against
+Python Reticulum 1.6.2 and LXMF 1.3.2 (`telemetry_interop.py`).
+
 ## 2.0.7 (2026-12-14)
 
 ### Added

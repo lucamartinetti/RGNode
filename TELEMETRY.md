@@ -272,6 +272,14 @@ before the radio has measured it.
 | 45 | `rgnode_battery_guard_sleeps_total` | counter | as it is | Times the battery guard put the node to sleep, since power was last cut. |
 | 46 | `rgnode_battery_guard_last_sleep_reason` | gauge | as it is | Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts. |
 | 47 | `rgnode_battery_guard_last_sleep_volts` | gauge | thousandths | Battery voltage when the battery guard last put the node to sleep. |
+| 50 | `rgnode_reply_route_hops` | gauge | as it is | Hops to the requester by the route the reply went. |
+| 52 | `rgnode_reply_route_side` | gauge | as it is | Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth. |
+| 53 | `rgnode_reply_route_age_seconds` | gauge | minutes | Age of the requester's announce that the reply's route came with, on the requester's clock. |
+| 54 | `rgnode_replies_unacknowledged_total` | counter | as it is | Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater. |
+| 55 | `rgnode_route_doubts_total` | counter | as it is | Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged. |
+| 56 | `rgnode_update_blocks_stored` | gauge | as it is | Blocks of the firmware update being received that are stored. |
+| 57 | `rgnode_update_blocks` | gauge | as it is | Blocks in the firmware update being received. |
+| 58 | `rgnode_update_pieces_stored` | gauge | as it is | Pieces stored of the block being received, of up to 16. |
 | 4, bit 0 | `rgnode_lora_online` | gauge | 0 or 1 | The LoRa radio is on. |
 | 4, bit 1 | `rgnode_wifi_connected` | gauge | 0 or 1 | WiFi is connected. |
 | 4, bit 2 | `rgnode_backbone_connected` | gauge | 0 or 1 | At least one backbone connection is up. |
@@ -284,8 +292,10 @@ before the radio has measured it.
 | 4, bit 9 | `rgnode_lora_transit_limited` | gauge | 0 or 1 | Frames passing through between far ends are held back: the last hour's airtime is at the transit limit. |
 | 42 | `rgnode_info{version="…"}` | gauge, always 1 | major × 256 + the last number | The firmware version, in the version label. Sent before 2.0.2; read as major.0.last. |
 | 48 | `rgnode_info{version="…"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | The firmware version, in the version label. |
+| 51 | `rgnode_reply_route_next_hop{next_hop="…"}` | gauge, always 1 | its first 4 bytes, as a number; 0 for none | The neighbour the reply went through: the start of its transport id, in the next_hop label. |
 | — | `rgnode_up` | gauge | added by the collector | Whether the node answered the last request. |
 | — | `rgnode_battery_percent` | gauge | added by the collector | Battery charge, as the node estimates it from the voltage. |
+| — | `rgnode_chip_temperature_celsius` | gauge | added by the collector | Temperature of the node's chip, in whole degrees. |
 | — | `rgnode_telemetry_last_reply_timestamp_seconds` | gauge | added by the collector | When the node last answered, on the collector's clock. |
 | — | `rgnode_telemetry_reply_duration_seconds` | gauge | added by the collector | How long the last answer took, from request to reply. |
 | — | `rgnode_telemetry_requests_total` | counter | added by the collector | Requests the collector has sent to the node. |
@@ -335,6 +345,69 @@ Notes on some of them:
   up is in the log as "no answer: the link to it did not come up", and is
   neither confirmed nor answered; with `auto` it went in a packet instead,
   and the log line ends "(no link to it came up)".
+- **The way back** (`rgnode_reply_route_*`) is the route the reply went by,
+  as the node had it when it wrote the reply: the hops to the requester,
+  the neighbour it went through, the side it went out on (1 lora, 2 wan,
+  3 lan, 4 bluetooth) and the age of the requester's announce the route
+  came with. It is the route of the newest announce, the one the node
+  sends on first. Should nothing have come over that route for 72 seconds,
+  the node sends the reply on its next route as well, and the reply does
+  not show that one. The neighbour is the first eight hex digits of its
+  transport identity's hash, in the `next_hop` label, as `rnpath` shows the
+  next hop in full; `none` is a requester that is itself a neighbour. The
+  age is on the requester's clock: the time in its request, plus what passed
+  until the reply, less the time in its announce, in whole minutes. It is
+  left out when the announce does not say when it was sent, or says a time
+  more than a minute after the reply's: the request was then not made on
+  the clock the announce was. A reply on a link goes by no route, and says
+  only the side of the link.
+
+  ```
+  last_over_time(rgnode_reply_route_hops[40m])                       # hops back to the collector
+  count by (node, next_hop) (last_over_time(rgnode_reply_route_next_hop[40m]))   # the neighbour the replies go through
+  count by (node) (count_over_time(rgnode_reply_route_next_hop[1d]))  # how many neighbours they went through today
+  last_over_time(rgnode_reply_route_age_seconds[40m]) / 3600         # hours since the collector's announce the route came with
+  ```
+
+  The announces of a collector go out every two hours, so an age of more
+  than that says no newer one has reached the node: the route is what the
+  last one to arrive said.
+- **`rgnode_replies_unacknowledged_total`** counts the node's answers sent in
+  a packet of their own, telemetry replies and answers to an updater, that
+  were not acknowledged in time: Reticulum waits some seconds a hop. A reply
+  on a link is not counted. A reply the collector got but whose
+  acknowledgement was lost counts too, so this is an upper bound on the
+  replies lost.
+- **`rgnode_route_doubts_total`** counts what the node did about it
+  (RETICULUM_BEHAVIOUR.md §9, "The way back"): each route to a requester or
+  an updater it dropped, keeping the route of the newest announce or of a
+  neighbour's answer, and each time it put the route left in doubt and
+  asked its neighbours for another.
+
+  ```
+  increase(rgnode_replies_unacknowledged_total[6h])                  # answers not acknowledged in six hours
+  increase(rgnode_route_doubts_total[6h])                            # routes dropped or doubted for them
+  ```
+
+  Both start at 0 when the node starts.
+- **`rgnode_update_blocks_stored`**, **`rgnode_update_blocks`** and
+  **`rgnode_update_pieces_stored`** are there while the node receives a
+  firmware update (`rgnode_update_state` 3), and not otherwise. A block is
+  up to 16 pieces; the pieces are those of the block that is coming in.
+
+  ```
+  last_over_time(rgnode_update_blocks_stored[40m]) / last_over_time(rgnode_update_blocks[40m])   # share of the update stored
+  ```
+
+- **`rgnode_chip_temperature_celsius`** is the temperature of the node's
+  ESP32 chip, in whole degrees, read once a reply. A board in the sun, or
+  one working hard, runs warmer than the air around it, so it says how hot
+  the box gets, not the weather. It travels in the temperature slot of
+  Sideband's battery sensor ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md)
+  §9), and is sent by a node that also sends its battery. The sensor is set
+  up for 10 to 50 °C, where it is most precise; outside that it reads less
+  well. Firmware built with `-DTELEMETRY_CHIP_TEMPERATURE=0` leaves the slot
+  nil, as releases before it did.
 
 ## In the serial log
 
@@ -410,9 +483,16 @@ sent 0.65 ([LXMF_LINKS.md](LXMF_LINKS.md)).
   delivery, which is what Sideband uses, and not against either app.
 - **The node has no clock.** The time in a reply is the time in the request
   plus what passed in between, so it is the collector's clock.
-- **A reply is one packet**, 284 bytes of telemetry at most. The table at
-  its largest takes 268. Should it outgrow a packet, the node leaves out
-  the values at the end of its list, not the reply.
+- **A reply is one packet**, 284 bytes of telemetry at most. With every
+  counter past 65,535 and every other value at its largest, a node with
+  LoRa and Bluetooth sends 235 bytes, 245 while it receives an update. One
+  with WiFi and a backbone sends 262; with the local TCP server as well,
+  286, and 296 while it also receives an update. Should a reply outgrow its
+  packet, the node leaves out the values at the end of its list, not the
+  reply: those are the LoRa settings, which do not change while it runs. So
+  the last two send them without the transmit power, and with the frequency
+  alone. `tests/native/test_metrics.cpp` weighs these replies, and fails
+  should any other value be left out.
 - **A requester whose clock is set back** gets no reply until its clock has
   passed the time of the last request the node answered, or the node
   restarts.

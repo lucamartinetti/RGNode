@@ -37,6 +37,7 @@
 #include <string.h>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "LxmfLite.h"
 
@@ -155,8 +156,17 @@ struct State {
 // of this, and one with it holds it where Reticulum's other objects are.
 static State* state = nullptr;
 
+// What became of the answers sent in a packet of their own, since the node
+// started (telemetry: rgnode_replies_unacknowledged_total and
+// rgnode_route_doubts_total). Outside State: a receipt can time out at any
+// moment.
+static uint32_t answers_unacknowledged = 0;   // receipts that timed out
+static uint32_t routes_doubted = 0;           // routes dropped, or put in doubt, for that
+
 inline bool     started()   { return state != nullptr; }
 inline uint32_t unclaimed() { return started() ? state->unclaimed : 0; }
+inline uint32_t unacknowledged_answers() { return answers_unacknowledged; }
+inline uint32_t route_doubts()           { return routes_doubted; }
 // The node's LXMF address; empty until begin().
 inline RNS::Bytes address() { return started() ? state->destination.hash() : RNS::Bytes(); }
 
@@ -470,6 +480,19 @@ inline bool unacknowledged(const WayBack& way) {
     return way.receipt && way.receipt.status() == RNS::Type::PacketReceipt::FAILED;
 }
 
+// Called by Transport when an answer's receipt times out without a proof.
+static void on_answer_timeout(const RNS::PacketReceipt& receipt) {
+    if (receipt.status() == RNS::Type::PacketReceipt::FAILED) { answers_unacknowledged++; }
+}
+
+// Transport::keep_newest_path(), with the routes it drops counted.
+static void keep_newest(const RNS::Bytes& address) {
+    const size_t before = RNS::Transport::select_all_paths(address).size();
+    if (!RNS::Transport::keep_newest_path(address)) { return; }
+    const size_t after = RNS::Transport::select_all_paths(address).size();
+    if (before > after) { routes_doubted += (uint32_t)(before - after); }
+}
+
 // A message that only the peer at `address` can have sent has arrived over
 // `interface`: its signature was checked. Call before answering it.
 inline void heard(const RNS::Bytes& address, WayBack& way, const RNS::Interface& interface) {
@@ -479,7 +502,7 @@ inline void heard(const RNS::Bytes& address, WayBack& way, const RNS::Interface&
         RNS::verbose("[LXMF] The last answer to " + peer + " was acknowledged");
     }
     if (way.wait_until == 0 && unacknowledged(way)) {
-        RNS::Transport::keep_newest_path(address);
+        keep_newest(address);
         const double now = RNS::Utilities::OS::time();
         const RNS::Bytes newest = RNS::Transport::newest_path_announce(address);
         // The route left is the one that answer took, and no announce has
@@ -500,6 +523,7 @@ inline void heard(const RNS::Bytes& address, WayBack& way, const RNS::Interface&
             way.asked_with = newest;
             way.wait_until = now + ROUTE_WAIT_S;
             RNS::Transport::doubt_path(address, ROUTE_DOUBT_S);
+            routes_doubted++;
             RNS::Transport::request_path(address);
         }
     }
@@ -521,7 +545,7 @@ inline bool awaiting_route(const RNS::Bytes& address, WayBack& way) {
     const bool came = !RNS::Transport::path_doubted(address) || RNS::Transport::newest_path_announce(address) != way.asked_with;
     if (!came && RNS::Utilities::OS::time() < way.wait_until) { return true; }
     way.wait_until = 0;
-    if (came) { RNS::Transport::keep_newest_path(address); }
+    if (came) { keep_newest(address); }
     RNS::notice("[LXMF] Way back to " + address.toHex().substr(0, 8) + ": "
                 + (came ? "a neighbour answered, " + std::to_string((unsigned)RNS::Transport::hops_to(address)) + " hops"
                         : "nobody answered, the route is kept"));
@@ -534,9 +558,38 @@ inline bool awaiting_route(const RNS::Bytes& address, WayBack& way) {
 // it was acknowledged.
 inline void sent(const RNS::Bytes& address, WayBack& way, const RNS::Packet& packet) {
     way.receipt = packet.receipt();
+    if (way.receipt) { way.receipt.set_timeout_callback(on_answer_timeout); }
     way.sent_with = RNS::Transport::newest_path_announce(address);
     way.sent_by = route_to(address);
     way.told = false;
+}
+
+// The route a packet to `address` takes now, as telemetry reports it: the
+// first that Transport::outbound() sends on, that of the newest announce.
+struct Route {
+    bool           known = false;
+    uint8_t        hops = 0;
+    uint32_t       next_hop = 0;      // the first 4 bytes of the next hop's transport id; 0: none, the peer is a neighbour
+    RNS::Interface interface = {RNS::Type::NONE};   // where it goes out
+    uint64_t       emitted = 0;       // when the peer sent that announce, on its own clock; 0: not known
+};
+
+inline Route route_now(const RNS::Bytes& address) {
+    Route route;
+    for (const RNS::Transport::PathEntry& path : RNS::Transport::select_all_paths(address)) {
+        const RNS::Interface interface = RNS::Transport::find_interface_from_hash(path.receiving_interface);
+        if (!interface) { continue; }
+        route.known = true;
+        route.hops = path.hops;
+        if (path.next_hop != address && path.next_hop.size() >= 4) {
+            const uint8_t* id = path.next_hop.data();
+            route.next_hop = ((uint32_t)id[0] << 24) | ((uint32_t)id[1] << 16) | ((uint32_t)id[2] << 8) | (uint32_t)id[3];
+        }
+        route.interface = interface;
+        route.emitted = path.emitted;
+        break;
+    }
+    return route;
 }
 
 // ─── Answering on a link ────────────────────────────────────────────────────

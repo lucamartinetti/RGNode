@@ -196,8 +196,9 @@ def check(sideband=None):
     name = lines["name"]
 
     # The telemetry, as MessagePack.
+    temperature = int(lines["temperature"]) if "temperature" in lines else None
     unpacked = umsgpack.unpackb(telemetry)
-    expect(unpacked == {0x01: utc, 0x04: [int(lines["percent"]), lines["charging"] == "1", None],
+    expect(unpacked == {0x01: utc, 0x04: [int(lines["percent"]), lines["charging"] == "1", temperature],
                         0xFF: [["rgnode", [values, None]]]},
            "the telemetry unpacks to something else: %r" % (unpacked,))
 
@@ -229,6 +230,11 @@ def check(sideband=None):
             got = metrics.get((metric, labels))
             expect(got is not None and abs(got - values[number] * scale) < 1e-9,
                    "the collector reads %s as %r, not %r" % (metric, got, values[number] * scale))
+    if rgnode_telemetry.NEXT_HOP_NUMBER in values:
+        label = 'next_hop="%08x"' % values[rgnode_telemetry.NEXT_HOP_NUMBER]
+        expect(metrics.get((rgnode_telemetry.NEXT_HOP_NAME, label)) == 1, "the collector has no %s{%s}" % (rgnode_telemetry.NEXT_HOP_NAME, label))
+    expect(metrics.get(("rgnode_chip_temperature_celsius", "")) == temperature,
+           "the collector reads the temperature as %r" % (metrics.get(("rgnode_chip_temperature_celsius", "")),))
 
     if sideband:
         telemeter = sideband_telemeter(sideband).from_packed(telemetry)
@@ -237,7 +243,7 @@ def check(sideband=None):
             read = telemeter.read_all()
             expect(read.get("time") == {"utc": utc}, "Sideband reads another time: %r" % (read.get("time"),))
             expect(read.get("battery") == {"charge_percent": int(lines["percent"]), "charging": lines["charging"] == "1",
-                                           "temperature": None},
+                                           "temperature": temperature},
                    "Sideband reads another battery: %r" % (read.get("battery"),))
             expect(read.get("custom") == {"rgnode": [values, None]}, "Sideband reads other values: %r" % (read.get("custom"),))
 

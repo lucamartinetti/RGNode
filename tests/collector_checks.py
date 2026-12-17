@@ -119,6 +119,14 @@ def exposition_checks():
     check("the requests a node confirmed receiving are counted beside those it answered",
           'rgnode_telemetry_confirmed_total{node="a"} 3\n' in collector.exposition([node], 2700, 1001.0)
           and "# TYPE rgnode_telemetry_confirmed_total counter\n" in collector.exposition([node], 2700, 1001.0))
+    node.metrics[("rgnode_reply_route_next_hop", 'next_hop="0a1b2c3d"')] = 1
+    node.metrics[("rgnode_chip_temperature_celsius", "")] = 31
+    text = collector.exposition([node], 2700, 1001.0)
+    check("the next hop is a label, and the chip's temperature a gauge, each with its help",
+          'rgnode_reply_route_next_hop{node="a",next_hop="0a1b2c3d"} 1 1000250\n' in text
+          and "# HELP rgnode_reply_route_next_hop " in text and "# TYPE rgnode_reply_route_next_hop gauge\n" in text
+          and 'rgnode_chip_temperature_celsius{node="a"} 31 1000250\n' in text
+          and "# TYPE rgnode_chip_temperature_celsius gauge\n" in text, text)
 
     node.up = False
     text = collector.exposition([node], 2700, 1100.0)
@@ -493,6 +501,30 @@ def decode_checks():
     check("from a node without 48, 2.0.1 is 2.0.1, not 2.1",
           collector.decode(umsgpack.packb(two)) == {("rgnode_info", 'version="2.0.1"'): 1},
           collector.decode(umsgpack.packb(two)))
+    way = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{50: 3, 51: 0x0A1B2C3D, 52: 1, 53: 47, 54: 2, 55: 5}]]]}
+    check("the way back: hops, next hop, side, age in seconds, and the two counts",
+          collector.decode(umsgpack.packb(way)) == {
+              ("rgnode_reply_route_hops", ""): 3, ("rgnode_reply_route_next_hop", 'next_hop="0a1b2c3d"'): 1,
+              ("rgnode_reply_route_side", ""): 1, ("rgnode_reply_route_age_seconds", ""): 47 * 60,
+              ("rgnode_replies_unacknowledged_total", ""): 2, ("rgnode_route_doubts_total", ""): 5},
+          collector.decode(umsgpack.packb(way)))
+    direct = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{51: 0}]]]}
+    check("a next hop of 0 is none: the requester is a neighbour",
+          collector.decode(umsgpack.packb(direct)) == {("rgnode_reply_route_next_hop", 'next_hop="none"'): 1},
+          collector.decode(umsgpack.packb(direct)))
+    for wrong in (-1, 0x100000000, True, 1.5, "a"):
+        check("a next hop that is no 32-bit number (%r) is left out" % (wrong,),
+              collector.decode(umsgpack.packb({collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{51: wrong}]]]})) == {})
+    for battery, metrics in [
+        ([87, True, 31], {("rgnode_battery_percent", ""): 87, ("rgnode_chip_temperature_celsius", ""): 31}),
+        ([87, False, -12], {("rgnode_battery_percent", ""): 87, ("rgnode_chip_temperature_celsius", ""): -12}),
+        ([87, False, None], {("rgnode_battery_percent", ""): 87}),
+        ([87, False, True], {("rgnode_battery_percent", ""): 87}),
+        ([87, False], {("rgnode_battery_percent", ""): 87}),
+    ]:
+        sensors = {collector.SENSOR_BATTERY: battery, collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{}]]]}
+        check("the battery sensor %r" % (battery,), collector.decode(umsgpack.packb(sensors)) == metrics,
+              collector.decode(umsgpack.packb(sensors)))
     other = {collector.SENSOR_CUSTOM: [["sideband", [{collector.VERSION_NUMBER: 0x0136}]]]}
     try:
         collector.decode(umsgpack.packb(other))

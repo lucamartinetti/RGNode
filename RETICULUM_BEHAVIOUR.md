@@ -641,7 +641,7 @@ passes over the sensors it does not know. Those RGNode sends:
 | No. | Sensor | Data |
 |---|---|---|
 | `0x01` | time | Unix seconds, a whole number. Sideband keeps no telemetry without it. |
-| `0x04` | battery | a list: the charge in percent, whether it is charging, and a temperature or nil |
+| `0x04` | battery | a list: the charge in percent, whether it is charging, and a temperature or nil. Sideband passes the temperature on as it comes and names no unit; RGNode sends its chip's, a whole number of degrees Celsius, or nil when it cannot read it |
 | `0xFF` | custom | a list of entries, each a label and a pair: a value of any kind, and an icon's name or nil |
 
 ### What the node does
@@ -857,15 +857,26 @@ forwards unless the proof comes back through it. That is as it was.
 The firmware updates' answers to an updater go the same way
 ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Taking the messages").
 
+Each reply tells what the node knows of this: the route it goes by (hops,
+next hop, side, and the age of the announce the route came with), the
+answers left unacknowledged since the node started, and the routes it
+dropped or doubted for them ([TELEMETRY.md](TELEMETRY.md), "The values"). Telemetry only
+reads these: what the node does is as above.
+
 **The reply** is a message whose list is the time, an empty title, an empty
 content, and the one field `0x02`. The node has no clock: the time is the
 one in the request plus what has passed since it arrived. The telemetry is
 the time sensor, the battery sensor on a board that reads its battery, and
 one custom entry labelled `rgnode` (`rtnode` from RTNode's firmware) whose
 value is a map from the numbers in [TELEMETRY.md](TELEMETRY.md)'s table to
-whole numbers. A reply's list is 19
-bytes around its telemetry, which leaves the telemetry 284; the table at
-its largest takes 268.
+whole numbers. The first of them are the way back: the route the reply
+goes by as the node writes it, from `Transport::select_all_paths()`, the
+route `Transport::outbound()` sends on first, and the answers left
+unacknowledged and routes doubted so far. A reply's list is 19
+bytes around its telemetry, which leaves the telemetry 284. A node with
+LoRa and Bluetooth takes 245 at most; one that also has WiFi, a backbone
+and the local TCP server, and receives an update, could take 296, and then
+leaves out the last values, the LoRa settings (TELEMETRY.md, "Limits").
 
 **On a node with a backbone** the firewall would drop requests from the
 backbone, which name only the node's own address, and the requesters'

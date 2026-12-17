@@ -546,9 +546,22 @@ public:
     uint16_t stored_share() const {
         if (!_have_manifest || _manifest.blocks == 0) { return 0; }
         if (_state == State::Ready) { return 10000; }
-        uint32_t count = 0;
+        return (uint16_t)(blocks_stored() * 10000UL / _manifest.blocks);
+    }
+    // For telemetry, while an update is received: its blocks, those stored,
+    // and the pieces stored of the block whose pieces are coming in.
+    uint16_t blocks() const { return _have_manifest ? (uint16_t)_manifest.blocks : 0; }
+    uint16_t blocks_stored() const {
+        if (!_have_manifest) { return 0; }
+        uint16_t count = 0;
         for (uint32_t block = 0; block < _manifest.blocks; block++) { if (stored(block)) { count++; } }
-        return (uint16_t)(count * 10000UL / _manifest.blocks);
+        return count;
+    }
+    uint8_t pieces_stored() const {
+        if (_block_in_hand == NO_BLOCK) { return 0; }
+        uint8_t count = 0;
+        for (uint16_t pieces = _pieces; pieces != 0; pieces &= (uint16_t)(pieces - 1)) { count++; }
+        return count;
     }
 
     // The update code checked against known answers: a signed manifest read,

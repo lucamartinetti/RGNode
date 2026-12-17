@@ -33,8 +33,24 @@
 #if defined(ESP32)
     #include "NvsStorage.h"   // Preferences, on ESP-IDF's NVS
     #include <WiFi.h>
+    #include <esp_idf_version.h>
     #include <esp_timer.h>
     #include <rom/rtc.h>
+#endif
+
+// The chip's temperature in each reply (TELEMETRY.md). Read once a reply,
+// with Arduino's temperatureRead(), which on ESP-IDF 5 and later installs
+// the IDF's driver once and reads through the function the radio PHY reads
+// the sensor with, under the same lock. Before that, it restarted the sensor
+// on every call outside that lock, and a WiFi board that read it once a
+// second hung (Power.h, init_pmu(): firewall builds still never read it
+// there). 0 leaves the slot nil.
+#ifndef TELEMETRY_CHIP_TEMPERATURE
+    #if defined(ESP32) && defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 5
+        #define TELEMETRY_CHIP_TEMPERATURE 1
+    #else
+        #define TELEMETRY_CHIP_TEMPERATURE 0
+    #endif
 #endif
 
 static_assert(FIREWALL_TELEMETRY_REQUESTERS == telemetry::REQUESTERS, "the settings hold as many requesters as the responder takes");
@@ -139,8 +155,10 @@ static void telemetry_count_boot() {
 #endif
 
 // ─── The values of a reply ──────────────────────────────────────────────────
-// Set in order of importance: should a reply ever lack room for all of them,
-// the last ones set are the ones left out (Metrics.h).
+// Set in order of importance, after the way back to the requester, which the
+// responder sets first: should a reply lack room for all of them, the last
+// ones set are the ones left out (Metrics.h). tests/native/test_metrics.cpp
+// weighs a reply in this order; keep the two in step.
 static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery) {
     namespace No = Metrics::No;
     namespace Bit = Metrics::Bit;
@@ -175,6 +193,15 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
         battery.known = true;
         battery.percent = (uint8_t)(percent + 0.5f);
         battery.charging = charging;
+#if TELEMETRY_CHIP_TEMPERATURE
+        // The chip's temperature, in the battery sensor's slot for one. NAN
+        // when it cannot be read, and then left out.
+        const float celsius = temperatureRead();
+        if (celsius > -100.0f && celsius < 200.0f) {
+            battery.temperature_known = true;
+            battery.celsius = (int16_t)(celsius + (celsius < 0 ? -0.5f : 0.5f));
+        }
+#endif
     }
     sample.set(No::State, state);
 #if defined(ESP32)
@@ -252,20 +279,40 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     sample.set(No::TelemetryReplies, telemetry::replies());
     sample.set(No::TelemetryRejected, telemetry::rejected());
 
-    // What the node is set to.
+    // The firmware, and its updates on a node that takes them.
+    sample.set(No::FirmwareRelease, ((int64_t)RGNODE_VERSION_MAJOR << 16) | (RGNODE_VERSION_MINOR << 8) | RGNODE_VERSION_PATCH);
+#if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE
+    if (fw_update::started()) {
+        sample.set(No::FirmwareSequence, fw_update::sequence());
+        sample.set(No::UpdateState, fw_update::update_state());
+        if (fw_update::receiving()) {
+            sample.set(No::UpdateBlocksStored, fw_update::blocks_stored());
+            sample.set(No::UpdateBlocks, fw_update::blocks());
+            sample.set(No::UpdatePiecesStored, fw_update::pieces_stored());
+        }
+    }
+#endif
+
+    // What the node is set to, last: it does not change while the node runs,
+    // and a reply at its very largest leaves out the end of it (TELEMETRY.md,
+    // "Limits").
     sample.set(No::LoraFrequencyHz, lora_freq);
     sample.set(No::LoraBandwidthHz, lora_bw);
     sample.set(No::LoraSpreadingFactor, (uint8_t)lora_sf);   // 5 to 12
     sample.set(No::LoraCodingRate, (uint8_t)lora_cr);        // 5 to 8
     if (lora_txp != 0xFF) sample.set(No::LoraTxPowerDbm, lora_txp);
-    sample.set(No::FirmwareRelease, ((int64_t)RGNODE_VERSION_MAJOR << 16) | (RGNODE_VERSION_MINOR << 8) | RGNODE_VERSION_PATCH);
-#if defined(RGNODE_FWUPDATE) && RGNODE_FWUPDATE
-    // Firmware updates, on a node that takes them.
-    if (fw_update::started()) {
-        sample.set(No::FirmwareSequence, fw_update::sequence());
-        sample.set(No::UpdateState, fw_update::update_state());
-    }
-#endif
+}
+
+// The side a reply goes out on (Metrics::Side): the firewall's sides, and
+// the Bluetooth peers' slots, which BleInterface.h names BLE1 to BLE8.
+static uint8_t telemetry_side_of(const RNS::Interface& interface) {
+    if (!interface) return 0;
+    const RNS::Bytes hash = interface.get_hash();
+    if (lora_interface && lora_interface.get_hash() == hash) return Metrics::Side::Lora;
+    if (interface.is_backbone()) return Metrics::Side::Wan;
+    if (local_tcp_rns_interface && local_tcp_rns_interface.get_hash() == hash) return Metrics::Side::Lan;
+    if (interface.name().rfind("BLE", 0) == 0) return Metrics::Side::Bluetooth;
+    return 0;
 }
 
 // ─── Public API ─────────────────────────────────────────────────────────────
@@ -300,6 +347,7 @@ inline void telemetry_init() {
     settings.announce_interval_s = (uint32_t)firewall_state.telemetry_announce_hours * 60UL * 60UL;
     settings.requester_count = FIREWALL_TELEMETRY_REQUESTERS;
     memcpy(settings.requesters, firewall_state.telemetry_requesters, sizeof(settings.requesters));
+    settings.side_of = telemetry_side_of;
 
 #if defined(ESP32)
     telemetry::keep_floors(&telemetry_floors);

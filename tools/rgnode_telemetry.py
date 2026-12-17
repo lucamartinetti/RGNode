@@ -82,6 +82,14 @@ TABLE = [
     (45, "rgnode_battery_guard_sleeps_total", "", "counter", 1, "Times the battery guard put the node to sleep, since power was last cut."),
     (46, "rgnode_battery_guard_last_sleep_reason", "", "gauge", 1, "Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts."),
     (47, "rgnode_battery_guard_last_sleep_volts", "", "gauge", 0.001, "Battery voltage when the battery guard last put the node to sleep."),
+    (50, "rgnode_reply_route_hops", "", "gauge", 1, "Hops to the requester by the route the reply went."),
+    (52, "rgnode_reply_route_side", "", "gauge", 1, "Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth."),
+    (53, "rgnode_reply_route_age_seconds", "", "gauge", 60, "Age of the requester's announce that the reply's route came with, on the requester's clock."),
+    (54, "rgnode_replies_unacknowledged_total", "", "counter", 1, "Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater."),
+    (55, "rgnode_route_doubts_total", "", "counter", 1, "Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged."),
+    (56, "rgnode_update_blocks_stored", "", "gauge", 1, "Blocks of the firmware update being received that are stored."),
+    (57, "rgnode_update_blocks", "", "gauge", 1, "Blocks in the firmware update being received."),
+    (58, "rgnode_update_pieces_stored", "", "gauge", 1, "Pieces stored of the block being received, of up to 16."),
 ]
 
 # Number 4 is a set of bits, each a gauge that is 0 or 1.
@@ -107,10 +115,20 @@ VERSION_NUMBER = 42
 RELEASE_NUMBER = 48
 INFO_HELP = "The firmware version, in the version label."
 
-# What the collector adds, per node.
+# Number 51, the next hop of the reply's route: the first 4 bytes of the
+# neighbour's transport id, 0 when the requester is itself a neighbour. It
+# becomes the next_hop label, in eight hex digits or "none"; the value is 1.
+NEXT_HOP_NUMBER = 51
+NEXT_HOP_NAME = "rgnode_reply_route_next_hop"
+NEXT_HOP_HELP = "The neighbour the reply went through: the start of its transport id, in the next_hop label."
+
+# What the collector adds, per node. Battery charge and temperature come from
+# the battery sensor, outside the numbered values; RGNode puts the chip's
+# temperature in that sensor's slot for one.
 COLLECTOR_METRICS = [
     ("rgnode_up", "gauge", "Whether the node answered the last request."),
     ("rgnode_battery_percent", "gauge", "Battery charge, as the node estimates it from the voltage."),
+    ("rgnode_chip_temperature_celsius", "gauge", "Temperature of the node's chip, in whole degrees."),
     ("rgnode_telemetry_last_reply_timestamp_seconds", "gauge", "When the node last answered, on the collector's clock."),
     ("rgnode_telemetry_reply_duration_seconds", "gauge", "How long the last answer took, from request to reply."),
     ("rgnode_telemetry_requests_total", "counter", "Requests the collector has sent to the node."),
@@ -164,19 +182,21 @@ def table_lines():
         lines.append("%d.%d\tgauge\t1\t%s\t%s" % (STATE_NUMBER, bit, name, text))
     lines.append("%d\tinfo\t1\trgnode_info\t%s" % (VERSION_NUMBER, INFO_HELP))
     lines.append("%d\tinfo\t1\trgnode_info\t%s" % (RELEASE_NUMBER, INFO_HELP))
+    lines.append("%d\tinfo\t1\t%s\t%s" % (NEXT_HOP_NUMBER, NEXT_HOP_NAME, NEXT_HOP_HELP))
     return lines
 
 
 def table_markdown():
     """The table as TELEMETRY.md has it."""
     rows = ["| No. | Prometheus metric | Type | The number sent | What it is |", "|---|---|---|---|---|"]
-    units = {1: "as it is", 0.001: "thousandths", 0.0001: "ten-thousandths", 0.25: "quarters", 1024: "units of 1024"}
+    units = {1: "as it is", 0.001: "thousandths", 0.0001: "ten-thousandths", 0.25: "quarters", 1024: "units of 1024", 60: "minutes"}
     for number, name, labels, kind, scale, text in TABLE:
         rows.append("| %d | `%s%s` | %s | %s | %s |" % (number, name, "{%s}" % labels if labels else "", kind, units[scale], text))
     for bit, name, text in STATE_BITS:
         rows.append("| %d, bit %d | `%s` | gauge | 0 or 1 | %s |" % (STATE_NUMBER, bit, name, text))
     rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + the last number | %s Sent before 2.0.2; read as major.0.last. |" % (VERSION_NUMBER, INFO_HELP))
     rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | %s |" % (RELEASE_NUMBER, INFO_HELP))
+    rows.append("| %d | `%s{next_hop=\"…\"}` | gauge, always 1 | its first 4 bytes, as a number; 0 for none | %s |" % (NEXT_HOP_NUMBER, NEXT_HOP_NAME, NEXT_HOP_HELP))
     for name, kind, text in COLLECTOR_METRICS:
         rows.append("| — | `%s` | %s | added by the collector | %s |" % (name, kind, text))
     return rows
@@ -217,9 +237,21 @@ def decode(telemetry):
     elif whole(values.get(VERSION_NUMBER)):
         version = values[VERSION_NUMBER]
         metrics[("rgnode_info", 'version="%d.0.%d"' % (version >> 8, version & 0xFF))] = 1
+    next_hop = values.get(NEXT_HOP_NUMBER)
+    if whole(next_hop) and 0 <= next_hop <= 0xFFFFFFFF:
+        metrics[(NEXT_HOP_NAME, 'next_hop="%s"' % ("%08x" % next_hop if next_hop else "none"))] = 1
+
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+    # Sideband's battery sensor: [percent, charging, temperature]. RGNode
+    # puts its chip's temperature there, in whole degrees; nodes before it
+    # (and those that cannot read it) send nil.
     battery = sensors.get(SENSOR_BATTERY)
-    if isinstance(battery, list) and len(battery) >= 1 and isinstance(battery[0], (int, float)) and not isinstance(battery[0], bool):
+    if isinstance(battery, list) and len(battery) >= 1 and number(battery[0]):
         metrics[("rgnode_battery_percent", "")] = battery[0]
+    if isinstance(battery, list) and len(battery) >= 3 and number(battery[2]):
+        metrics[("rgnode_chip_temperature_celsius", "")] = battery[2]
     return metrics
 
 
@@ -314,6 +346,7 @@ def exposition(nodes, stale_after=None, now=None):
     helps = {name: (kind, text) for number, name, labels, kind, scale, text in TABLE}
     helps.update({name: ("gauge", text) for bit, name, text in STATE_BITS})
     helps["rgnode_info"] = ("gauge", INFO_HELP)
+    helps[NEXT_HOP_NAME] = ("gauge", NEXT_HOP_HELP)
     helps.update({name: (kind, text) for name, kind, text in COLLECTOR_METRICS})
 
     for node in nodes:

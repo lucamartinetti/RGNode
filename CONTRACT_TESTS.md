@@ -244,13 +244,17 @@ It takes about fifteen minutes, most of them spent letting a path go stale.
 The node under test answers a requester every 8 seconds
 (`TELEMETRY_REPLY_INTERVAL_S`), not every 60, to keep it to that.
 
-What should come out, and did on 2026-11-28 (rns 1.6.1, lxmf 1.3.1):
+What should come out, and did on 2026-11-28 (rns 1.6.1, lxmf 1.3.1). The
+checks of the way back (`way-back` and the like, here and in the runs
+below) came in on 2026-12-17, when all the runs came out right again on
+rns 1.6.2 and lxmf 1.3.2:
 
 | Check | The node |
 |---|---|
 | answered | answers the collector's first request, once its announce, with its stamp, has reached the collector through the server |
 | request-confirmed | acknowledges the request it answers, and the collector counts it as confirmed |
 | values | sends the values it was given, and the collector gives them out under their Prometheus names |
+| way-back | says how the reply went back: two hops, through the server, out on the backbone, by an announce under ten minutes old, with no answer unacknowledged and no route doubted |
 | counts-its-replies | counts the replies it has sent |
 | too-soon | does not answer a second request that comes at once |
 | after-the-interval | answers the next one after the interval, and has counted the one it did not answer |
@@ -265,8 +269,11 @@ What should come out, and did on 2026-11-28 (rns 1.6.1, lxmf 1.3.1):
 | collector-restarted | answers the collector after the collector restarts with its identity kept |
 
 and for node B, which has no backbone and is asked through node A, which
-has: answered, values, path-gone-stale, and over-a-link (B is asked over a
-link that passes through A, and answers on it). Node A lists nobody and has
+has: answered, values, way-back (four hops: the server, A and the air are
+transport nodes; out on its LAN side, which stands for LoRa),
+path-gone-stale, over-a-link (B is asked over a link that passes through A,
+and answers on it) and way-back-on-a-link (the reply on the link says only
+its side). Node A lists nobody and has
 telemetry off; its firewall lets the request through to B because B's
 announce came from the LAN side, and the collector's announce through to B
 because B asked for it.
@@ -300,6 +307,7 @@ About three minutes. What should come out, and did on 2026-12-12 (rns
 | answered | answers a first request in a packet |
 | over-a-link | answers a request that comes over a link on that link, 0.3 s after the collector began setting the link up |
 | link-values | sends the same values, and counts the reply |
+| way-back-on-a-link | says only the side its link is on: no hops, next hop or age, as the reply takes no route |
 | unheard-in-a-packet | neither acknowledges nor answers the quiet collector's request in a packet: it has no key to check it with |
 | unheard-over-a-link | answers the same collector over a link, where the collector shows its key, though the earlier request is still waiting for it |
 | finds-the-way | is asked by a collector left to choose (`auto`): in a packet first, unanswered; then over a link, answered; and over a link again |
@@ -351,6 +359,9 @@ lxmf 1.3.1):
 | uplink-gone-next-answer | at the next request asks its neighbours, takes the new neighbour's path response and answers through it within the ten seconds |
 | uplink-gone-asked | asked once |
 | new-answer-acknowledged | goes on answering that way |
+| way-back | (checked at the first answer) says it went three hops, through the near neighbour |
+| last-answered, way-back-after-doubt | answered once more, says it went four hops, through the new neighbour and its uplink |
+| doubts-counted | counts the answer that was lost as unacknowledged, and the routes it dropped or doubted for it; the next hop is no longer the near neighbour's |
 
 The same run with the node built from 2.0.3 (its tree, this `host_node.cpp`):
 the answer after the move is lost, and so is the next one and every one
