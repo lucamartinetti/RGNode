@@ -641,7 +641,7 @@ passes over the sensors it does not know. Those RGNode sends:
 | No. | Sensor | Data |
 |---|---|---|
 | `0x01` | time | Unix seconds, a whole number. Sideband keeps no telemetry without it. |
-| `0x04` | battery | a list: the charge in percent, whether it is charging, and a temperature or nil. Sideband passes the temperature on as it comes and names no unit; RGNode sends its chip's, a whole number of degrees Celsius, or nil when it cannot read it |
+| `0x04` | battery | a list: the charge in percent, whether it is charging, and a temperature or nil. Sideband passes the temperature on as it comes and names no unit; RGNode sends its chip's, a whole number of degrees Celsius, or nil when it cannot read it or, by default, has WiFi on ([TELEMETRY.md](TELEMETRY.md)) |
 | `0xFF` | custom | a list of entries, each a label and a pair: a value of any kind, and an icon's name or nil |
 
 ### What the node does

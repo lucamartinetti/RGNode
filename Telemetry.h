@@ -44,10 +44,16 @@
 // the sensor with, under the same lock. Before that, it restarted the sensor
 // on every call outside that lock, and a WiFi board that read it once a
 // second hung (Power.h, init_pmu(): firewall builds still never read it
-// there). 0 leaves the slot nil.
+// there). The new read has not run on a board with WiFi on, so by default
+// only a node with WiFi off reads it:
+//   TELEMETRY_CHIP_TEMPERATURE_WIFI_OFF (2, the default on IDF 5 and later):
+//       with WiFi off in the settings and not running, else the slot is nil;
+//   1 (-DTELEMETRY_CHIP_TEMPERATURE): in every reply, WiFi or not;
+//   0: never, the slot is nil.
+#define TELEMETRY_CHIP_TEMPERATURE_WIFI_OFF 2
 #ifndef TELEMETRY_CHIP_TEMPERATURE
     #if defined(ESP32) && defined(ESP_IDF_VERSION_MAJOR) && ESP_IDF_VERSION_MAJOR >= 5
-        #define TELEMETRY_CHIP_TEMPERATURE 1
+        #define TELEMETRY_CHIP_TEMPERATURE TELEMETRY_CHIP_TEMPERATURE_WIFI_OFF
     #else
         #define TELEMETRY_CHIP_TEMPERATURE 0
     #endif
@@ -196,10 +202,15 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
 #if TELEMETRY_CHIP_TEMPERATURE
         // The chip's temperature, in the battery sensor's slot for one. NAN
         // when it cannot be read, and then left out.
-        const float celsius = temperatureRead();
-        if (celsius > -100.0f && celsius < 200.0f) {
-            battery.temperature_known = true;
-            battery.celsius = (int16_t)(celsius + (celsius < 0 ? -0.5f : 0.5f));
+    #if TELEMETRY_CHIP_TEMPERATURE == TELEMETRY_CHIP_TEMPERATURE_WIFI_OFF
+        if (!firewall_state.wifi_enabled && WiFi.getMode() == WIFI_MODE_NULL)
+    #endif
+        {
+            const float celsius = temperatureRead();
+            if (celsius > -100.0f && celsius < 200.0f) {
+                battery.temperature_known = true;
+                battery.celsius = (int16_t)(celsius + (celsius < 0 ? -0.5f : 0.5f));
+            }
         }
 #endif
     }

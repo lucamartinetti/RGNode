@@ -28,7 +28,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Sideband's battery sensor, which was nil; the collector gives it out as
   `rgnode_chip_temperature_celsius`. It is read once a reply with the
   ESP-IDF's driver, which shares the radio's lock on the sensor; not with
-  the old call that hung a WiFi board (Power.h). Built with
+  the old call that hung a WiFi board (Power.h). That read has not run on
+  a board with WiFi on, so only a node with WiFi off sends it by default;
+  with WiFi on the slot stays nil. Built with `-DTELEMETRY_CHIP_TEMPERATURE`
+  a node sends it with WiFi on too, and built with
   `-DTELEMETRY_CHIP_TEMPERATURE=0` the slot stays nil.
 - The collector (`tools/rgnode_telemetry.py`) reads all of these. An older
   collector passes over the new numbers and reads the battery as before.

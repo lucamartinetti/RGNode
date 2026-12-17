@@ -406,8 +406,19 @@ Notes on some of them:
   Sideband's battery sensor ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md)
   §9), and is sent by a node that also sends its battery. The sensor is set
   up for 10 to 50 °C, where it is most precise; outside that it reads less
-  well. Firmware built with `-DTELEMETRY_CHIP_TEMPERATURE=0` leaves the slot
-  nil, as releases before it did.
+  well.
+
+  Only a node with WiFi off sends it, by default: off in its settings, and
+  not running. The radio reads the same sensor for WiFi's transmit power,
+  and the old way of reading it hung a node with WiFi on (CONTRACT_TESTS.md,
+  "Found and fixed, 2026-10-24"). The read used here shares the radio's
+  lock and should not, but it has not yet run on a board with WiFi on; until
+  it has, a node with WiFi on leaves the slot nil. Bluetooth's clock
+  tracking reads the sensor too, and a node with Bluetooth on and WiFi off
+  does send its temperature. Firmware built with
+  `-DTELEMETRY_CHIP_TEMPERATURE` (1) sends it with WiFi on as well, and built
+  with `-DTELEMETRY_CHIP_TEMPERATURE=0` leaves the slot nil, as releases
+  before it did.
 
 ## In the serial log
 
