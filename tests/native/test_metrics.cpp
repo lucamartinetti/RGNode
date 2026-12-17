@@ -13,6 +13,7 @@
 
 #include "../../Metrics.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -279,6 +280,152 @@ static void test_pack_with_little_room() {
     check(full.count() == Sample::CAPACITY, "a sample holds no more than its capacity");
 }
 
+// ── Packing by group ────────────────────────────────────────────────────────
+
+// The groups in telemetry as unpack() read it: a bit for each group that
+// has a value in it.
+static uint8_t groups_in(const Unpacked& u) {
+    uint8_t groups = 0;
+    for (size_t i = 0; i < u.values; i++) { groups |= 1u << group_of(u.numbers[i]); }
+    return groups;
+}
+
+static void test_pack_by_group() {
+    // Every value of the table at its largest: more than one reply holds.
+    const Sample sample = largest_sample();
+    const Battery battery = { true, 100, true };
+    size_t in_group[Group::COUNT] = {};
+    for (uint8_t i = 0; i < sample.count(); i++) { in_group[group_of(sample.number(i))]++; }
+    check(in_group[Group::Every] > 0 && in_group[Group::Settings] == 5 && in_group[Group::Radio] > 0 && in_group[Group::Network] > 0,
+          "every group has values");
+
+    Groups all;
+    all.add(Group::Settings); all.add(Group::Radio); all.add(Group::Network);
+    uint8_t big[600];
+    Packed packed;
+    size_t length = pack_telemetry(big, sizeof(big), 0xFFFFFFFFu, battery, sample, all, &packed);
+    Unpacked u = unpack(big, length);
+    check(u.ok && u.values == sample.count() && packed.values == sample.count() && packed.groups == 0x0F,
+          "with room for all, every group goes");
+    // Those of every reply first, in the order set; then the groups in turn.
+    size_t at = 0;
+    for (uint8_t i = 0; i < sample.count(); i++) {
+        if (group_of(sample.number(i)) != Group::Every) { continue; }
+        check(at < u.values && u.numbers[at] == sample.number(i), "the values of every reply come first, in the order set");
+        at++;
+    }
+    for (uint8_t g = 0; g < all.count; g++) {
+        for (uint8_t i = 0; i < sample.count(); i++) {
+            if (group_of(sample.number(i)) != all.order[g]) { continue; }
+            check(at < u.values && u.numbers[at] == sample.number(i), "then each group in the order asked, its values in the order set");
+            at++;
+        }
+    }
+
+    // In any room: what goes is the values of every reply, then whole groups.
+    Groups none;
+    const size_t fixed = pack_telemetry(big, sizeof(big), 0xFFFFFFFFu, battery, Sample(), none);
+    for (size_t room = fixed; room <= length; room++) {
+        memset(big, 0xEE, sizeof(big));
+        Packed went;
+        const size_t got = pack_telemetry(big, room, 0xFFFFFFFFu, battery, sample, all, &went);
+        u = unpack(big, got);
+        if (!(got > 0 && got <= room && big[room] == 0xEE && u.ok && u.values == went.values)) {
+            check(false, "in " + std::to_string(room) + " bytes the telemetry is whole and ends there");
+            continue;
+        }
+        size_t count[Group::COUNT] = {};
+        for (size_t i = 0; i < u.values; i++) { count[group_of(u.numbers[i])]++; }
+        for (uint8_t g = Group::Settings; g < Group::COUNT; g++) {
+            check(count[g] == 0 || count[g] == in_group[g], "in " + std::to_string(room) + " bytes a group goes whole or not at all");
+            check(((went.groups >> g) & 1) == (count[g] > 0), "and Packed says which went");
+            if (count[g]) { check(count[Group::Every] == in_group[Group::Every], "and only after every value of every reply"); }
+        }
+    }
+
+    // A group that does not fit is passed over, and a smaller one after it
+    // still goes.
+    Sample two;
+    two.set(No::UptimeSeconds, 1);
+    two.set(No::LoraRxBytes, 0xFFFFFFFFLL); two.set(No::LoraTxBytes, 0xFFFFFFFFLL);   // Radio: 12 bytes
+    two.set(No::PacketsRelayed, 1);                                                    // Network: 2 bytes
+    Groups radio_first;
+    radio_first.add(Group::Radio); radio_first.add(Group::Network);
+    const size_t base = pack_telemetry(big, sizeof(big), 0, battery, two, none);
+    Packed went;
+    length = pack_telemetry(big, base + 4, 0, battery, two, radio_first, &went);
+    u = unpack(big, length);
+    check(u.ok && went.groups == ((1u << Group::Every) | (1u << Group::Network)) && u.values == 2,
+          "a group with no room is passed over, and the next one tried");
+
+    // Values of every reply that do not all fit: no group goes.
+    length = pack_telemetry(big, base - 1, 0, battery, two, radio_first, &went);
+    u = unpack(big, length);
+    check(u.ok && went.groups == 0 && u.values == 0, "when the values of every reply do not fit, no group goes either");
+}
+
+// ── Which groups a requester's replies carry ────────────────────────────────
+
+static void test_schedule() {
+    Sample sample;
+    sample.set(No::UptimeSeconds, 10);
+    sample.set(No::LoraFrequencyHz, 869525000);
+    sample.set(No::LoraSpreadingFactor, 8);
+    auto has = [](const Groups& groups, uint8_t group) {
+        for (uint8_t i = 0; i < groups.count; i++) { if (groups.order[i] == group) { return true; } }
+        return false;
+    };
+    const uint8_t every = 1u << Group::Every, settings = 1u << Group::Settings;
+    const uint8_t radio = 1u << Group::Radio, network = 1u << Group::Network;
+    const uint32_t digest = Schedule::digest(sample, Group::Settings);
+
+    // The settings: the first reply, then every SETTINGS_EVERY-th.
+    Schedule schedule;
+    std::string got;
+    for (int reply = 1; reply <= 13; reply++) {
+        const Groups groups = schedule.plan(sample, false);
+        const bool with = has(groups, Group::Settings);
+        got += with ? "s" : ".";
+        schedule.sent(every | radio | network | (with ? settings : 0), digest);
+    }
+    check(got == "s...s...s...s", "the settings go in the first reply, then every fourth (" + got + ")");
+
+    // When they change, in the next reply.
+    Schedule changed;
+    changed.sent(every | settings | radio | network, digest);
+    check(!has(changed.plan(sample, false), Group::Settings), "not in the reply after");
+    Sample moved;
+    moved.set(No::UptimeSeconds, 10);
+    moved.set(No::LoraFrequencyHz, 868100000);
+    moved.set(No::LoraSpreadingFactor, 8);
+    check(has(changed.plan(moved, false), Group::Settings), "but in the next reply when they change");
+    check(Schedule::digest(moved, Group::Settings) != digest, "a change of setting changes the digest");
+    Sample later;
+    later.set(No::UptimeSeconds, 99999);
+    later.set(No::LoraFrequencyHz, 869525000);
+    later.set(No::LoraSpreadingFactor, 8);
+    check(Schedule::digest(later, Group::Settings) == digest, "values of other groups leave the settings' digest as it was");
+
+    // After a reply that carried them went unacknowledged, in the next.
+    Schedule lost;
+    lost.sent(every | settings | radio | network, digest);
+    check(has(lost.plan(sample, true), Group::Settings), "after a reply with them was lost, in the next one");
+    lost.sent(every | radio | network, digest);
+    check(!has(lost.plan(sample, true), Group::Settings), "a lost reply without them does not bring them sooner");
+
+    // The counters: the one left out goes first next time.
+    Schedule turns;
+    Groups groups = turns.plan(sample, false);
+    check(groups.count == 3 && groups.order[0] == Group::Settings && groups.order[1] == Group::Radio && groups.order[2] == Group::Network,
+          "the first reply asks for the settings, then the radio and the network counters");
+    turns.sent(every | settings | radio, digest);
+    groups = turns.plan(sample, false);
+    check(groups.count == 2 && groups.order[0] == Group::Network && groups.order[1] == Group::Radio, "the network counters left out go first next");
+    turns.sent(every | network, digest);
+    groups = turns.plan(sample, false);
+    check(groups.order[0] == Group::Radio, "then the radio counters again");
+}
+
 // ── What a reply weighs ─────────────────────────────────────────────────────
 // A reply is one packet. These are the values a node sends, in the order
 // the responder's way_back() (TelemetryResponder.h) and then
@@ -293,15 +440,7 @@ struct Kind_of_node {
     bool backbone;
     bool lan;
     bool receiving;   // a firmware update
-    // Whether a reply at its very largest may leave out the end of the
-    // list, the LoRa settings: they do not change while the node runs.
-    bool settings_may_go;
 };
-
-static bool is_setting(uint8_t number) {
-    return number == No::LoraFrequencyHz || number == No::LoraBandwidthHz || number == No::LoraSpreadingFactor
-           || number == No::LoraCodingRate || number == No::LoraTxPowerDbm;
-}
 
 static Sample reply_values(const Kind_of_node& node, Battery& battery) {
     Sample s;
@@ -316,20 +455,24 @@ static Sample reply_values(const Kind_of_node& node, Battery& battery) {
     // LoRa.
     set(No::LoraAirtimeMs); set(No::LoraAirtime); set(No::LoraChannelUtilization);
     set(No::LoraNoiseFloorDbm); set(No::LoraLastRssiDbm); set(No::LoraLastSnrQuarterDb);
-    set(No::LoraTxDropped); set(No::TransitHeld);
+    set(No::LoraTxDropped); set(No::TransitHeld); set(No::LoraCrcErrors); set(No::LoraBusyWaits);
     // Traffic, by side.
     set(No::LoraRxPackets); set(No::LoraTxPackets); set(No::LoraRxBytes); set(No::LoraTxBytes);
     if (node.backbone) { set(No::WanRxPackets); set(No::WanTxPackets); set(No::WanRxBytes); set(No::WanTxBytes); }
     if (node.lan) { set(No::LanRxPackets); set(No::LanTxPackets); set(No::LanRxBytes); set(No::LanTxBytes); }
-    // Transport and connections.
+    // Transport, and what it did.
     set(No::FirewallBlocked); set(No::AnnouncesDropped); set(No::Paths); set(No::Links);
+    set(No::AnnouncesReceived); set(No::AnnouncesRebroadcast); set(No::AnnouncesKeptOffLora); set(No::AnnouncesStampRejected);
+    set(No::PathRequestsReceived); set(No::PathRequestsAnswered); set(No::PathRequestsForwarded);
+    set(No::PathsLearned); set(No::NextHopChanges); set(No::PacketsRelayed); set(No::DuplicatesDropped);
+    // Connections.
     set(No::BackboneConnects); set(No::WifiDisconnects);
     if (node.wifi) { set(No::WifiRssiDbm); }
     set(No::BluetoothPeers); set(No::TelemetryReplies); set(No::TelemetryRejected);
     // The firmware and its update.
     set(No::FirmwareRelease); set(No::FirmwareSequence); set(No::UpdateState);
     if (node.receiving) { set(No::UpdateBlocksStored); set(No::UpdateBlocks); set(No::UpdatePiecesStored); }
-    // What the node is set to, last.
+    // What the node is set to.
     set(No::LoraFrequencyHz); set(No::LoraBandwidthHz); set(No::LoraSpreadingFactor); set(No::LoraCodingRate);
     set(No::LoraTxPowerDbm);
     battery = { true, 100, true };
@@ -338,43 +481,70 @@ static Sample reply_values(const Kind_of_node& node, Battery& battery) {
     return s;
 }
 
+// Each kind of node, at its largest, answering one requester reply after
+// reply as build() does: every reply is one packet and carries every value
+// of every reply, the settings whenever they are due, and each group of
+// counters at least every other reply. Nothing is left out for good.
 static void test_reply_sizes() {
     const Kind_of_node nodes[] = {
-        { "WiFi, a backbone, the LAN server, Bluetooth, an update coming in", true, true, true, true, true },
-        { "WiFi, a backbone, the LAN server, Bluetooth", true, true, true, false, true },
-        { "WiFi and a backbone", true, true, false, false, false },
-        { "LoRa and Bluetooth, an update coming in", false, false, false, true, false },
-        { "LoRa and Bluetooth", false, false, false, false, false },
+        { "WiFi, a backbone, the LAN server, Bluetooth, an update coming in", true, true, true, true },
+        { "WiFi, a backbone, the LAN server, Bluetooth", true, true, true, false },
+        { "WiFi and a backbone", true, true, false, false },
+        { "LoRa and Bluetooth, an update coming in", false, false, false, true },
+        { "LoRa and Bluetooth", false, false, false, false },
     };
+    const uint8_t counters = (1u << Group::Radio) | (1u << Group::Network);
     for (const Kind_of_node& node : nodes) {
         Battery battery;
         const Sample sample = reply_values(node, battery);
-        // As build() writes it: into a reply's room, then the message around it.
-        uint8_t whole[400];
-        const size_t whole_length = pack_telemetry(whole, sizeof(whole), 0xFFFFFFFFu, battery, sample);
-        uint8_t telemetry[LxmfLite::TELEMETRY_MAX];
-        const size_t telemetry_length = pack_telemetry(telemetry, sizeof(telemetry), 0xFFFFFFFFu, battery, sample);
-        uint8_t list[LxmfLite::PACKET_CONTENT_MAX - LxmfLite::ADDRESSING_LENGTH];
-        const size_t list_length = LxmfLite::write_telemetry_message(list, sizeof(list), 1.0e10, telemetry, telemetry_length);
-        const size_t content = LxmfLite::ADDRESSING_LENGTH + list_length;
-        const Unpacked u = unpack(telemetry, telemetry_length);
+        check(sample.count() < Sample::CAPACITY, std::string(node.name) + ": the sample holds every value");
+        uint8_t whole[600];
+        Groups all;
+        all.add(Group::Settings); all.add(Group::Radio); all.add(Group::Network);
+        const size_t all_length = pack_telemetry(whole, sizeof(whole), 0xFFFFFFFFu, battery, sample, all);
 
-        std::string left_out;
-        bool only_settings = true;
-        for (size_t i = u.values; i < sample.count(); i++) {
-            left_out += (left_out.empty() ? "" : ", ") + std::to_string(sample.number((uint8_t)i));
-            only_settings = only_settings && is_setting(sample.number((uint8_t)i));
+        Schedule schedule;
+        size_t largest_length = 0, smallest_length = 1000, replies_with_all = 0;
+        uint8_t last_groups = 0xFF;
+        std::set<uint8_t> numbers_sent;
+        const int REPLIES = 3 * Schedule::SETTINGS_EVERY;
+        for (int reply = 1; reply <= REPLIES; reply++) {
+            const std::string which = std::string(node.name) + ", reply " + std::to_string(reply);
+            // As build() writes it: into a reply's room, then the message around it.
+            const Groups groups = schedule.plan(sample, false);
+            bool settings_due = false;
+            for (uint8_t g = 0; g < groups.count; g++) { settings_due = settings_due || groups.order[g] == Group::Settings; }
+            Packed packed;
+            uint8_t telemetry[LxmfLite::TELEMETRY_MAX];
+            const size_t telemetry_length = pack_telemetry(telemetry, sizeof(telemetry), 0xFFFFFFFFu, battery, sample, groups, &packed);
+            uint8_t list[LxmfLite::PACKET_CONTENT_MAX - LxmfLite::ADDRESSING_LENGTH];
+            const size_t list_length = LxmfLite::write_telemetry_message(list, sizeof(list), 1.0e10, telemetry, telemetry_length);
+            const size_t content = LxmfLite::ADDRESSING_LENGTH + list_length;
+            const Unpacked u = unpack(telemetry, telemetry_length);
+            check(telemetry_length > 0 && list_length > 0 && content <= LxmfLite::PACKET_CONTENT_MAX && u.ok && u.values == packed.values,
+                  which + ": the reply is written, and is one packet");
+            check(packed.groups & (1u << Group::Every), which + ": every value of every reply is in it");
+            check(groups_in(u) == packed.groups, which + ": the groups said are those in it");
+            check(!settings_due || (packed.groups & (1u << Group::Settings)), which + ": the settings, due, are in it");
+            if (last_groups != 0xFF) {
+                check(((last_groups | packed.groups) & counters) == counters, which + ": no group of counters left out twice in a row");
+            }
+            check(packed.groups & counters, which + ": a group of counters at least");
+            if ((packed.groups & counters) == counters) { replies_with_all++; }
+            for (size_t i = 0; i < u.values; i++) { numbers_sent.insert(u.numbers[i]); }
+            largest_length = std::max(largest_length, telemetry_length);
+            smallest_length = std::min(smallest_length, telemetry_length);
+            last_groups = packed.groups;
+            schedule.sent(packed.groups, Schedule::digest(sample, Group::Settings));
         }
-        std::printf("test_metrics: the largest reply of a node with %s: %u values, %u bytes of telemetry"
-                    " (room for %u), %u bytes in the packet (of %u)%s%s\n",
-                    node.name, (unsigned)sample.count(), (unsigned)whole_length, (unsigned)LxmfLite::TELEMETRY_MAX,
-                    (unsigned)(content + (whole_length - telemetry_length)), (unsigned)LxmfLite::PACKET_CONTENT_MAX,
-                    left_out.empty() ? "" : "; sent without ", left_out.c_str());
-        check(telemetry_length > 0 && list_length > 0 && content <= LxmfLite::PACKET_CONTENT_MAX && u.ok,
-              std::string(node.name) + ": the reply is written, and is one packet");
-        check(u.values == sample.count() || (node.settings_may_go && only_settings),
-              std::string(node.name) + ": every value is in the reply" + (node.settings_may_go ? " but LoRa settings" : "")
-              + (left_out.empty() ? "" : " (left out: " + left_out + ")"));
+        bool all_sent = true;
+        for (uint8_t i = 0; i < sample.count(); i++) { all_sent = all_sent && numbers_sent.count(sample.number(i)); }
+        check(all_sent, std::string(node.name) + ": every value goes in some reply");
+        std::printf("test_metrics: the largest replies of a node with %s: %u values, %u bytes of telemetry with all of them;"
+                    " sent %u to %u bytes (room for %u), the counters %s\n",
+                    node.name, (unsigned)sample.count(), (unsigned)all_length, (unsigned)smallest_length, (unsigned)largest_length,
+                    (unsigned)LxmfLite::TELEMETRY_MAX,
+                    replies_with_all == (size_t)REPLIES ? "in every reply" : replies_with_all == 0 ? "in turns" : "in turns at times");
     }
 }
 
@@ -402,6 +572,11 @@ static int emit() {
     sample.set(No::ReplyRouteAgeMinutes, 47);
     sample.set(No::RepliesUnacknowledged, 3);
     sample.set(No::RouteDoubts, 1);
+    sample.set(No::AnnouncesReceived, 70412);
+    sample.set(No::PathRequestsReceived, 913);
+    sample.set(No::PacketsRelayed, 128);
+    sample.set(No::LoraCrcErrors, 17);
+    sample.set(No::LoraBusyWaits, 4);
     Battery battery = { true, 87, true };
     battery.temperature_known = true;
     battery.celsius = 31;
@@ -432,19 +607,23 @@ static int emit() {
     return 0;
 }
 
-// One line a value: number, type, scale, name with its labels, help.
+// One line a value: number, type, scale, the replies it goes in (its
+// group), name with its labels, help.
 static int table() {
     for (size_t i = 0; i < TABLE_SIZE; i++) {
         const Metric& m = TABLE[i];
-        std::printf("%u\t%s\t%g\t%s%s%s%s\t%s\n", m.number, m.type == Type::Counter ? "counter" : "gauge", m.scale,
-                    m.name, m.labels[0] ? "{" : "", m.labels, m.labels[0] ? "}" : "", m.help);
+        std::printf("%u\t%s\t%g\t%s\t%s%s%s%s\t%s\n", m.number, m.type == Type::Counter ? "counter" : "gauge", m.scale,
+                    group_name(group_of(m.number)), m.name, m.labels[0] ? "{" : "", m.labels, m.labels[0] ? "}" : "", m.help);
     }
     for (size_t i = 0; i < STATE_BITS_SIZE; i++) {
-        std::printf("%u.%u\tgauge\t1\t%s\t%s\n", No::State, STATE_BITS[i].bit, STATE_BITS[i].name, STATE_BITS[i].help);
+        std::printf("%u.%u\tgauge\t1\t%s\t%s\t%s\n", No::State, STATE_BITS[i].bit, group_name(group_of(No::State)),
+                    STATE_BITS[i].name, STATE_BITS[i].help);
     }
-    std::printf("%u\tinfo\t1\trgnode_info\tThe firmware version, in the version label.\n", No::FirmwareVersion);
-    std::printf("%u\tinfo\t1\trgnode_info\tThe firmware version, in the version label.\n", No::FirmwareRelease);
-    std::printf("%u\tinfo\t1\t%s\t%s\n", No::ReplyRouteNextHop, NEXT_HOP_NAME, NEXT_HOP_HELP);
+    std::printf("%u\tinfo\t1\t%s\trgnode_info\tThe firmware version, in the version label.\n", No::FirmwareVersion,
+                group_name(group_of(No::FirmwareVersion)));
+    std::printf("%u\tinfo\t1\t%s\trgnode_info\tThe firmware version, in the version label.\n", No::FirmwareRelease,
+                group_name(group_of(No::FirmwareRelease)));
+    std::printf("%u\tinfo\t1\t%s\t%s\t%s\n", No::ReplyRouteNextHop, group_name(group_of(No::ReplyRouteNextHop)), NEXT_HOP_NAME, NEXT_HOP_HELP);
     return 0;
 }
 
@@ -455,6 +634,8 @@ int main(int argc, char** argv) {
     test_table();
     test_pack();
     test_pack_with_little_room();
+    test_pack_by_group();
+    test_schedule();
     test_reply_sizes();
 
     if (failures == 0) {

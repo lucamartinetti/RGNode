@@ -28,6 +28,10 @@ $(BUILD)/fuzz_lxmf: fuzz_lxmf.cpp
 	@mkdir -p $(BUILD)
 	$(CXX) $(BASE) -fsanitize=fuzzer -Wall -Wextra $< -o $@
 
+$(BUILD)/fuzz_metrics: fuzz_metrics.cpp
+	@mkdir -p $(BUILD)
+	$(CXX) $(BASE) -fsanitize=fuzzer -Wall -Wextra $< -o $@
+
 $(BUILD)/fuzz_pack: fuzz_pack.cpp $(RNS_OBJ)
 	@mkdir -p $(BUILD)
 	$(CXX) $(BASE) -fsanitize=fuzzer -Wall -Wextra -Wno-unused-parameter $< $(RNS_OBJ) $(CRYPTO_LIBS) -o $@

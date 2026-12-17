@@ -207,7 +207,10 @@ that is no message. For each message the bytes the id is made over must be
 the bytes LXMF hashed. Every part of a message, and every message with one
 byte changed eleven ways, has to be refused or read within its own bytes.
 `test_metrics.cpp` packs telemetry into every size of buffer up to the
-largest. The other way:
+largest, and weighs twelve replies in a row with every value at its
+largest, for five kinds of node: each must be one packet, with every value
+of every reply, the LoRa settings when they are due, and no group of
+counters left out of two replies in a row. The other way:
 
 ```
 c++ -std=c++17 -o /tmp/test_metrics tests/native/test_metrics.cpp
@@ -545,8 +548,8 @@ the temperature on every loop pass (~1,270 a second) did not reproduce it in
 - **Telemetry on a board: the first run only.** Two V4.2 answered every
   request on 2026-11-28 (Results log), watched from the collector's side
   for half an hour, without a serial log. On a V4 it remains to see: what
-  a reply costs the loop (the node logs `[Telemetry] Reply to …: N values, B
-  bytes, T ms after the request (check V, proof P, sign S, send E ms)`, the
+  a reply costs the loop (the node logs `[Telemetry] Reply to …: N values (G),
+  B bytes, T ms after the request (check V, proof P, sign S, send E ms)`, the
   four times being a signature check, two signatures and a key agreement,
   each in its own pass; `[STALL]` must stay quiet); that a request is one
   LoRa frame and a reply two; the share of requests answered over a day at

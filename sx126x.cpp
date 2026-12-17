@@ -964,6 +964,10 @@ void sx126x::pollDio0() {
     int packetLength = rxbuf[0];
     if (_onReceive) { _onReceive(packetLength); }
   }
+  else {
+    // Received, with a bad CRC: dropped, and counted.
+    _crc_errors++;
+  }
 }
 
 void ISR_VECT sx126x::onDio0Rise() { sx126x_modem.handleDio0Rise(); }

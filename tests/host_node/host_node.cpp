@@ -263,6 +263,21 @@ static void collect_telemetry(Metrics::Sample& sample, Metrics::Battery& battery
     }
     sample.set(No::FirewallBlocked, RNS::Transport::firewall_blocked_count());
     sample.set(No::Paths, (int64_t)RNS::Transport::get_destination_table().size());
+    // What transport did is counted for real; the radio's counts are made up.
+    const RNS::Transport::Activity& activity = RNS::Transport::activity();
+    sample.set(No::AnnouncesReceived, activity.announces_received);
+    sample.set(No::AnnouncesRebroadcast, activity.announces_rebroadcast);
+    sample.set(No::AnnouncesKeptOffLora, activity.announces_kept_off);
+    sample.set(No::AnnouncesStampRejected, activity.announces_stamp_rejected);
+    sample.set(No::PathRequestsReceived, activity.path_requests_received);
+    sample.set(No::PathRequestsAnswered, activity.path_requests_answered);
+    sample.set(No::PathRequestsForwarded, activity.path_requests_forwarded);
+    sample.set(No::PathsLearned, activity.paths_learned);
+    sample.set(No::NextHopChanges, activity.next_hop_changes);
+    sample.set(No::PacketsRelayed, activity.packets_relayed);
+    sample.set(No::DuplicatesDropped, activity.duplicates_dropped);
+    sample.set(No::LoraCrcErrors, 17);
+    sample.set(No::LoraBusyWaits, 4);
     sample.set(No::TelemetryReplies, telemetry::replies());
     sample.set(No::TelemetryRejected, telemetry::rejected());
     sample.set(No::FirmwareRelease, 0x020001);   // 2.0.1, as the firmware sends it

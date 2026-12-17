@@ -33,18 +33,32 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   with WiFi on the slot stays nil. Built with `-DTELEMETRY_CHIP_TEMPERATURE`
   a node sends it with WiFi on too, and built with
   `-DTELEMETRY_CHIP_TEMPERATURE=0` the slot stays nil.
+- **What the node did, counted** (numbers 59 to 71), from the node's start:
+  announces received, sent on, kept off LoRa by the LoRa announces setting,
+  and dropped for their stamp; path requests taken in, answered, and passed
+  on; routes learned and next hops changed; packets relayed; duplicate
+  packets dropped; LoRa frames with a bad CRC (boards with an SX1262); and
+  the times a frame waiting to go out found the channel busy. Path requests
+  left unanswered are not sent on their own: they are those taken in less
+  those answered and those passed on. Counting only: nothing the node does
+  changes.
 - The collector (`tools/rgnode_telemetry.py`) reads all of these. An older
   collector passes over the new numbers and reads the battery as before.
   TELEMETRY.md explains each, with PromQL.
 
 ### Changed
 
-- **The LoRa settings come last in a reply.** A reply that would not fit its
-  packet leaves out its last values. That happens only at its very largest,
-  on a node with WiFi, a backbone and the local TCP server and every
-  counter past 65,535. It then leaves out settings that do not change while
-  the node runs, where it would have left out the firmware's version and
-  the update's state, which came after them (TELEMETRY.md, "Limits").
+- **Not every value in every reply.** With every value at its largest a
+  node's values take 313 to 374 bytes, and a reply has room for 284. The
+  LoRa settings now go in the first reply to each requester after the node
+  starts, in the first after they change, in the next after a reply that
+  carried them was not acknowledged, and otherwise in every fourth; the
+  collector gives out the last ones in between. The counters go in two
+  groups, both in a reply with room for them, in turns in one without.
+  The other values go in every reply and are never left out, where a reply
+  too large left out its last values before. The serial log's reply line
+  says which groups went (TELEMETRY.md, "Not in every reply"). An older
+  collector shows the settings only from the replies that carry them.
 
 ### Fixed
 
@@ -52,13 +66,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   it was empty; Reticulum calls it. Nothing set one before
   (MICRORETICULUM_BUGS.md, bug 11a).
 
-Tests: `tests/native/test_metrics.cpp` weighs the largest reply of five
-kinds of node and fails should any value but a LoRa setting be left out;
-the temperature in the battery sensor; the way back with no route, by
+Tests: `tests/native/test_metrics.cpp` weighs twelve replies in a row with
+every value at its largest, for five kinds of node, and fails should a
+value of every reply be left out, the settings not go when due, or a group
+of counters be left out of two replies in a row; when the settings go, and
+the turns of the counters; the temperature in the battery sensor; each
+transport count where the node does what it counts
+(`tests/host/test_activity_counts.cpp`), and the busy waits
+(`tests/native/test_csma.cpp`); any values packed for any room
+(`tests/fuzz/fuzz_metrics.cpp`); the way back with no route, by
 relays, from a neighbour, over a link and after a doubt, with the two
 counters (`tests/host/test_reply_route.cpp`, `test_lxmf_links.cpp`); the
-update's progress (`test_fw_receiver.cpp`); the collector's reading of each
-(`tests/collector_checks.py`, `lxmf_vectors.py`), and the run against
+update's progress (`test_fw_receiver.cpp`); the collector's reading of each,
+and its keeping of the settings (`tests/collector_checks.py`,
+`lxmf_vectors.py`), and the run against
 Python Reticulum 1.6.2 and LXMF 1.3.2 (`telemetry_interop.py`).
 
 ## 2.0.7 (2026-12-14)

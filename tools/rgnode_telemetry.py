@@ -90,7 +90,32 @@ TABLE = [
     (56, "rgnode_update_blocks_stored", "", "gauge", 1, "Blocks of the firmware update being received that are stored."),
     (57, "rgnode_update_blocks", "", "gauge", 1, "Blocks in the firmware update being received."),
     (58, "rgnode_update_pieces_stored", "", "gauge", 1, "Pieces stored of the block being received, of up to 16."),
+    (59, "rgnode_announces_received_total", "", "counter", 1, "Announces that came in, on any side, copies included."),
+    (60, "rgnode_announces_rebroadcast_total", "", "counter", 1, "Announces of other nodes the node sent on, each try counted; path responses not."),
+    (61, "rgnode_announces_kept_off_lora_total", "", "counter", 1, "Announces not broadcast on LoRa because of the LoRa announces setting."),
+    (62, "rgnode_announces_stamp_rejected_total", "", "counter", 1, "Announces dropped for a stamp that was missing or not good enough."),
+    (63, "rgnode_path_requests_received_total", "", "counter", 1, "Path requests taken in: well formed, stamped where required, and not a copy of one taken."),
+    (64, "rgnode_path_requests_answered_total", "", "counter", 1, "Path requests taken in that the node answered, for itself or from its path table."),
+    (65, "rgnode_path_requests_forwarded_total", "", "counter", 1, "Path requests taken in for a path the node did not know, passed on, or waiting on one passed on."),
+    (66, "rgnode_paths_learned_total", "", "counter", 1, "Routes the node took to a destination it had no live route to."),
+    (67, "rgnode_next_hop_changes_total", "", "counter", 1, "Announces taken that changed the neighbour or the side a known destination is reached through."),
+    (68, "rgnode_packets_relayed_total", "", "counter", 1, "Packets passed on as a transport node: to a next hop, on a link, or a proof on its way back."),
+    (69, "rgnode_duplicate_packets_dropped_total", "", "counter", 1, "Packets dropped as copies of one the node had already taken."),
+    (70, "rgnode_lora_crc_errors_total", "", "counter", 1, "LoRa frames received with a bad CRC."),
+    (71, "rgnode_lora_busy_waits_total", "", "counter", 1, "Times a frame waiting to go out on LoRa found the channel busy."),
 ]
+
+# The replies a value goes in (Metrics.h, "Which replies a value goes in").
+# Most go in every reply. The LoRa settings go in some: the first after the
+# node starts, the first after they change, and every fourth; in between
+# the collector gives out the last ones (keep_settings()). The counters go
+# in two groups, both in a reply with room for them, in turns in one
+# without.
+EVERY_REPLY = "every reply"
+GROUPS = {}
+GROUPS.update({number: "settings" for number in (37, 38, 39, 40, 41)})
+GROUPS.update({number: "radio counters" for number in (6, 12, 49, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 70, 71)})
+GROUPS.update({number: "network counters" for number in (25, 26, 31, 32, 35, 36, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69)})
 
 # Number 4 is a set of bits, each a gauge that is 0 or 1.
 STATE_NUMBER = 4
@@ -177,28 +202,30 @@ def table_lines():
     """The table as tests/native/test_metrics --table prints it."""
     lines = []
     for number, name, labels, kind, scale, text in TABLE:
-        lines.append("%d\t%s\t%g\t%s%s\t%s" % (number, kind, scale, name, "{%s}" % labels if labels else "", text))
+        lines.append("%d\t%s\t%g\t%s\t%s%s\t%s" % (number, kind, scale, GROUPS.get(number, EVERY_REPLY), name,
+                                                  "{%s}" % labels if labels else "", text))
     for bit, name, text in STATE_BITS:
-        lines.append("%d.%d\tgauge\t1\t%s\t%s" % (STATE_NUMBER, bit, name, text))
-    lines.append("%d\tinfo\t1\trgnode_info\t%s" % (VERSION_NUMBER, INFO_HELP))
-    lines.append("%d\tinfo\t1\trgnode_info\t%s" % (RELEASE_NUMBER, INFO_HELP))
-    lines.append("%d\tinfo\t1\t%s\t%s" % (NEXT_HOP_NUMBER, NEXT_HOP_NAME, NEXT_HOP_HELP))
+        lines.append("%d.%d\tgauge\t1\t%s\t%s\t%s" % (STATE_NUMBER, bit, EVERY_REPLY, name, text))
+    lines.append("%d\tinfo\t1\t%s\trgnode_info\t%s" % (VERSION_NUMBER, EVERY_REPLY, INFO_HELP))
+    lines.append("%d\tinfo\t1\t%s\trgnode_info\t%s" % (RELEASE_NUMBER, EVERY_REPLY, INFO_HELP))
+    lines.append("%d\tinfo\t1\t%s\t%s\t%s" % (NEXT_HOP_NUMBER, EVERY_REPLY, NEXT_HOP_NAME, NEXT_HOP_HELP))
     return lines
 
 
 def table_markdown():
     """The table as TELEMETRY.md has it."""
-    rows = ["| No. | Prometheus metric | Type | The number sent | What it is |", "|---|---|---|---|---|"]
+    rows = ["| No. | Prometheus metric | Type | The number sent | Sent in | What it is |", "|---|---|---|---|---|---|"]
     units = {1: "as it is", 0.001: "thousandths", 0.0001: "ten-thousandths", 0.25: "quarters", 1024: "units of 1024", 60: "minutes"}
     for number, name, labels, kind, scale, text in TABLE:
-        rows.append("| %d | `%s%s` | %s | %s | %s |" % (number, name, "{%s}" % labels if labels else "", kind, units[scale], text))
+        rows.append("| %d | `%s%s` | %s | %s | %s | %s |" % (number, name, "{%s}" % labels if labels else "", kind, units[scale],
+                                                         GROUPS.get(number, EVERY_REPLY), text))
     for bit, name, text in STATE_BITS:
-        rows.append("| %d, bit %d | `%s` | gauge | 0 or 1 | %s |" % (STATE_NUMBER, bit, name, text))
-    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + the last number | %s Sent before 2.0.2; read as major.0.last. |" % (VERSION_NUMBER, INFO_HELP))
-    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | %s |" % (RELEASE_NUMBER, INFO_HELP))
-    rows.append("| %d | `%s{next_hop=\"…\"}` | gauge, always 1 | its first 4 bytes, as a number; 0 for none | %s |" % (NEXT_HOP_NUMBER, NEXT_HOP_NAME, NEXT_HOP_HELP))
+        rows.append("| %d, bit %d | `%s` | gauge | 0 or 1 | %s | %s |" % (STATE_NUMBER, bit, name, EVERY_REPLY, text))
+    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 256 + the last number | %s | %s Sent before 2.0.2; read as major.0.last. |" % (VERSION_NUMBER, EVERY_REPLY, INFO_HELP))
+    rows.append("| %d | `rgnode_info{version=\"…\"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | %s | %s |" % (RELEASE_NUMBER, EVERY_REPLY, INFO_HELP))
+    rows.append("| %d | `%s{next_hop=\"…\"}` | gauge, always 1 | its first 4 bytes, as a number; 0 for none | %s | %s |" % (NEXT_HOP_NUMBER, NEXT_HOP_NAME, EVERY_REPLY, NEXT_HOP_HELP))
     for name, kind, text in COLLECTOR_METRICS:
-        rows.append("| — | `%s` | %s | added by the collector | %s |" % (name, kind, text))
+        rows.append("| — | `%s` | %s | added by the collector | — | %s |" % (name, kind, text))
     return rows
 
 
@@ -606,6 +633,26 @@ class Collector:
         return answered
 
 
+def keep_settings(previous, metrics):
+    """A reply's metrics, with the LoRa settings of the last reply that had
+    them when this one has none. The node leaves its settings out of a reply
+    when they are as it last sent them (GROUPS), so they still hold, and are
+    given out with each new reply's time. After a restart of the node (its
+    uptime went back, or its count of starts changed) none are kept: the
+    node sends them in its first reply. The counters a reply leaves out are
+    not kept: a count is as of the reply that carried it."""
+    uptime, boots = ("rgnode_uptime_seconds", ""), ("rgnode_boots_total", "")
+    if (uptime in previous and uptime in metrics and metrics[uptime] < previous[uptime]) \
+            or (boots in previous and boots in metrics and metrics[boots] != previous[boots]):
+        return metrics
+    settings = [(name, labels) for number, name, labels, kind, scale, text in TABLE if GROUPS.get(number) == "settings"]
+    if any(key in metrics for key in settings):
+        return metrics
+    kept = dict(metrics)
+    kept.update({key: previous[key] for key in settings if key in previous})
+    return kept
+
+
 def take_reply(node, telemetry, asked_at, log, now=None):
     """Makes a reply's telemetry the Node's reading. False when the table cannot read it."""
     try:
@@ -615,7 +662,7 @@ def take_reply(node, telemetry, asked_at, log, now=None):
         # collector (a TypeError from a malformed reply did).
         log("%s: its reply is not telemetry: %s" % (node.name, e))
         return False
-    node.metrics = metrics
+    node.metrics = keep_settings(node.metrics, metrics)
     node.up = True
     node.answers += 1
     node.last_reply = time.time() if now is None else now

@@ -106,6 +106,8 @@ private:
 public:
   // Poll for deferred DIO0 interrupt (call from main loop)
   void pollDio0();
+  // Frames received with a bad CRC since start (telemetry).
+  uint32_t crcErrors() const { return _crc_errors; }
 
 #if defined(FIREWALL_MODE)
   // Event-driven TX: startTransmit() puts the written frame on air and
@@ -150,6 +152,7 @@ private:
   uint8_t _packet[255];
   bool _preinit_done;
   volatile bool _dio0_risen;
+  uint32_t _crc_errors = 0;
 #if defined(FIREWALL_MODE)
   bool _tx_done;
 #endif

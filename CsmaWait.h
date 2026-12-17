@@ -16,6 +16,10 @@
 
 namespace csma {
 
+// Times a frame waiting to go out found the channel busy: once for each
+// spell of it busy while the frame waits. Only counted (telemetry).
+inline uint32_t& busy_waits() { static uint32_t count = 0; return count; }
+
 struct Wait {
     bool     window_chosen = false;
     uint32_t window_ms = 0;        // this frame's contention window
@@ -24,6 +28,7 @@ struct Wait {
     bool     window_started = false;
     uint32_t window_start = 0;
     uint32_t window_waited = 0;    // contention time waited so far (kept over busy spells)
+    bool     busy = false;         // the channel was busy at the last look
 
     // One look while a frame waits. now: millis(); medium_free: the channel
     // is clear now; pick_slots(): the window in slots (random(cw_min, cw_max)),
@@ -31,6 +36,8 @@ struct Wait {
     // afresh.
     template <typename PickSlots>
     bool ready(uint32_t now, bool medium_free, uint32_t difs_ms, uint32_t slot_ms, PickSlots pick_slots) {
+        if (!medium_free && !busy) { busy_waits()++; }
+        busy = !medium_free;
         if (!window_chosen) {
             window_ms = (uint32_t)pick_slots() * slot_ms;
             window_chosen = true;

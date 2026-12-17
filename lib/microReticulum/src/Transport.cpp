@@ -478,6 +478,7 @@ static bool fit_link_request_mtu(const Packet& request, const Interface& onward,
 /*static*/ uint32_t Transport::_packets_sent = 0;
 /*static*/ uint32_t Transport::_packets_received = 0;
 /*static*/ uint32_t Transport::_destinations_added = 0;
+/*static*/ Transport::Activity Transport::_activity;
 /*static*/ uint32_t Transport::_paths_evicted[5] = {0, 0, 0, 0, 0};
 /*static*/ double Transport::_paths_evicted_age = 0;
 /*static*/ uint32_t Transport::_paths_added = 0;
@@ -812,6 +813,9 @@ static uint32_t ingress_dropped = 0;
 							Type::Packet::context_types announce_context = Type::Packet::CONTEXT_NONE;
 							if (announce_entry._block_rebroadcasts) {
 								announce_context = Type::Packet::PATH_RESPONSE;
+							}
+							else {
+								++_activity.announces_rebroadcast;
 							}
 							Identity announce_identity(Identity::recall(announce_entry._packet.destination_hash()));
 							//Destination announce_destination(announce_identity, Type::Destination::OUT, Type::Destination::SINGLE, "unknown", "unknown");
@@ -1467,12 +1471,14 @@ static uint32_t ingress_dropped = 0;
 							// point mode, the node's own included.
 							TRACE("Blocking announce broadcast on " + interface.toString() + " due to AP mode");
 							should_transmit = false;
+							++_activity.announces_kept_off;
 						} else if (!interface.announces_from_backbone() && route_leads_to_backbone(packet.destination_hash())) {
 							// None whose route leads to a backbone, on an
 							// interface that takes none from there; the
 							// node's own and its other neighbours' still go.
 							TRACE("Blocking announce broadcast on " + interface.toString() + ": its route leads to a backbone");
 							should_transmit = false;
+							++_activity.announces_kept_off;
 						} else if (!announce_cap_allows(interface, packet, outbound_time)) {
 							should_transmit = false;
 						}
@@ -1800,6 +1806,7 @@ static uint32_t ingress_dropped = 0;
 		}
 	}
 
+	++_activity.duplicates_dropped;
 	DEBUG("FILTERED duplicate packet " + packet.packet_hash().toHex().substr(0,8) + " dest=" + packet.destination_hash().toHex().substr(0,8) + " type=" + std::to_string(packet.packet_type()) + " ctx=" + std::to_string(packet.context()));
 	DEBUG("DIAG: FILTERED dup dest=" + packet.destination_hash().toHex().substr(0,8) + " type=" + std::to_string(packet.packet_type()));
 	return false;
@@ -1943,6 +1950,9 @@ static uint32_t ingress_dropped = 0;
 		return;
 	}
 	packet.hops(packet.hops() + 1);
+	// Telemetry: every announce that comes in, once (one let in after being
+	// held was counted when it came).
+	if (packet.packet_type() == Type::Packet::ANNOUNCE && !releasing_held_announce) { ++_activity.announces_received; }
 
 	// Announce size, as Reticulum 1.6.1 has it (Transport.inbound): over the
 	// MTU, or with header 1 and no room left for the transport id a transport
@@ -2380,6 +2390,7 @@ static uint32_t ingress_dropped = 0;
 #else
 						transmit(outbound_interface, new_raw, far_ends(packet.hops(), remaining_hops));
 #endif
+						++_activity.packets_relayed;
 						// Update timestamp on the selected path entry
 						{
 							auto iter = _destination_table.find(packet.destination_hash());
@@ -2536,6 +2547,7 @@ static uint32_t ingress_dropped = 0;
 
 							DEBUG(" Forwarding local packet (" + std::to_string(remaining_hops) + " hops, " + std::to_string(new_raw.size()) + " bytes) to " + outbound_interface.toString() + " for " + packet.destination_hash().toHex());
 							transmit(outbound_interface, new_raw, far_ends(packet.hops(), remaining_hops));
+							++_activity.packets_relayed;
 							// Update timestamp on selected path entry
 							{
 								auto iter = _destination_table.find(packet.destination_hash());
@@ -2616,6 +2628,7 @@ static uint32_t ingress_dropped = 0;
 
 								DEBUG(" Forwarding backbone packet (" + std::to_string(remaining_hops2) + " hops) to local device for " + packet.destination_hash().toHex() + " via " + outbound_interface2.toString());
 								transmit(outbound_interface2, new_raw, far_ends(packet.hops(), remaining_hops2));
+								++_activity.packets_relayed;
 								// Update timestamp on selected path entry
 								{
 									auto iter = _destination_table.find(packet.destination_hash());
@@ -2712,6 +2725,7 @@ static uint32_t ingress_dropped = 0;
 						//new_raw += packet.raw[2:]
 						new_raw << packet.raw().mid(2);
 						transmit(outbound_interface, new_raw, far_ends(link_entry._hops, link_entry._remaining_hops));
+						++_activity.packets_relayed;
 						link_entry._timestamp = OS::time();
 					}
 					else {
@@ -2742,6 +2756,7 @@ static uint32_t ingress_dropped = 0;
 			// control and the signature: two blocks of SHA-256 settle it.
 			if (_require_stamps && !NetStamp::announce_stamp_valid(packet.destination_hash().data(), packet.data().data(), packet.data().size(),
 			                                                        packet.context_flag() == Type::Packet::FLAG_SET, _announce_cost)) {
+				++_activity.announces_stamp_rejected;
 				if (_unstamped_dropped++ % 64 == 0) {
 					NOTICE("STAMP-DROP - announce of " + packet.destination_hash().toHex().substr(0,8) + " from " + packet.receiving_interface().toString()
 						+ " (" + std::to_string(_unstamped_dropped) + " dropped for their stamp so far)");
@@ -2996,6 +3011,15 @@ static uint32_t ingress_dropped = 0;
 							announce_emitted(packet)
 						);
 
+						// Telemetry: the route used before this one came, to
+						// count a change of next hop (only counted).
+						Bytes used_next_hop;
+						Bytes used_interface;
+						if (const PathEntry* used = select_path(packet.destination_hash())) {
+							used_next_hop = used->next_hop;
+							used_interface = used->receiving_interface;
+						}
+
 						auto& deque = _destination_table[packet.destination_hash()];
 						bool is_new_dest = deque.empty();
 
@@ -3046,6 +3070,17 @@ static uint32_t ingress_dropped = 0;
 									return sa != sb ? sa < sb : a.timestamp > b.timestamp;
 								});
 							deque.erase(stalest);
+						}
+
+						if (used_next_hop || used_interface) {
+							const PathEntry* using_now = select_path(packet.destination_hash());
+							if (using_now && (using_now->next_hop != used_next_hop || using_now->receiving_interface != used_interface)) {
+								++_activity.next_hop_changes;
+							}
+						}
+						else {
+							// No live route to it before this one.
+							++_activity.paths_learned;
 						}
 
 						if (is_new_dest) {
@@ -3343,6 +3378,7 @@ static uint32_t ingress_dropped = 0;
 									DEBUG("LRPROOF-XPORT: new_raw size=" + std::to_string(new_raw.size()) + " hops=" + std::to_string(packet.hops()) + " flags=0x" + new_raw.left(1).toHex() + " dest=" + new_raw.mid(2, 10).toHex().substr(0,16));
 									link_entry._validated = true;
 									transmit(link_entry._receiving_interface, new_raw, far_ends(link_entry._hops, link_entry._remaining_hops));
+									++_activity.packets_relayed;
 									DEBUG("LRPROOF-XPORT: transmit() returned OK");
 								}
 								else {
@@ -3420,6 +3456,7 @@ static uint32_t ingress_dropped = 0;
 						new_raw << packet.hops();
 						new_raw << packet.raw().mid(2);
 						transmit(reverse_entry._receiving_interface, new_raw, far_ends(packet.hops(), reverse_entry._origin_hops));
+						++_activity.packets_relayed;
 					}
 					else {
 						DEBUG("Proof received on wrong interface, not transporting it.");
@@ -4477,6 +4514,8 @@ will announce it.
 			// CBA ACCUMULATES
 			_discovery_pr_tags.insert(unique_tag);
 
+			// Telemetry: path_request() counts what became of it.
+			++_activity.path_requests_received;
 			path_request(
 				destination_hash,
 				false,
@@ -4548,6 +4587,7 @@ will announce it.
 		}
 		else {
 			local_destination.announce({Bytes::NONE}, true, attached_interface, tag);
+			++_activity.path_requests_answered;
 			DEBUG("Answering path request for destination " + destination_hash.toHex() + interface_str + ", destination is local to this system");
 		}
 	}
@@ -4626,10 +4666,13 @@ will announce it.
 				);
 				// CBA ACCUMULATES
 				_announce_table.insert({announce_packet.destination_hash(), announce_entry});
+				++_activity.path_requests_answered;
 			}
 		}
 	else if (should_search_for_unknown) {
 		TRACE("Transport::path_request_handler: searching for unknown path to " + destination_hash.toHex());
+		// Telemetry: passed on now, or waiting on the one passed on before.
+		++_activity.path_requests_forwarded;
 		auto waiting = flatmap_find(_discovery_path_requests, destination_hash);
 		if (waiting != _discovery_path_requests.end()) {
 			remember_asker(destination_hash, attached_interface);

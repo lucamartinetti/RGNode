@@ -69,6 +69,8 @@ MADE_UP = {
     "rgnode_update_blocks": 412,
     "rgnode_update_pieces_stored": 5,
     "rgnode_chip_temperature_celsius": 31,
+    "rgnode_lora_crc_errors_total": 17,
+    "rgnode_lora_busy_waits_total": 4,
 }
 
 # The way back the reply took (TELEMETRY.md, "The values"): real, not made
@@ -214,6 +216,11 @@ def values_as_made_up(metrics, backbone):
             name = 'rgnode_interface_%s_%s_total{side="%s"}' % (way, what, side)
             if not metrics.get(name, 0) > 0:
                 wrong.append("%s is %r" % (name, metrics.get(name)))
+    # What transport did is counted for real: the node took the collector's
+    # announce before it could answer, and learned the route back from it.
+    for name in ("rgnode_announces_received_total", "rgnode_paths_learned_total"):
+        if not metrics.get(name, 0) > 0:
+            wrong.append("%s is %r" % (name, metrics.get(name)))
     if not backbone and any('side="wan"' in name for name in metrics):
         wrong.append("a node without a backbone reports one")
     return wrong

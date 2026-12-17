@@ -83,6 +83,8 @@ struct Requester {
     double           path_requested_at = 0;
     bool             path_requested = false;
     lxmf_endpoint::WayBack way;              // whether the last reply got there
+    bool             last_in_packet = false; // the last reply went in a packet, not on a link
+    Metrics::Schedule schedule;              // which values its replies carry (Metrics.h)
 };
 
 enum class Step : uint8_t {
@@ -116,6 +118,8 @@ struct State {
     bool             waiting = false;
     RNS::Bytes       reply;                  // sender, signature, list
     uint16_t         reply_values = 0;
+    uint8_t          reply_groups = 0;       // Metrics::Packed::groups
+    uint32_t         reply_settings = 0;     // Metrics::Schedule::digest() of its settings
     // What the steps took, for the log: checking, proving, writing and signing.
     uint32_t         verify_ms = 0;
     uint32_t         prove_ms = 0;
@@ -381,8 +385,13 @@ static void build() {
     if (state->collect) { state->collect(sample, battery); }
 
     const uint32_t reply_seconds = reply_time >= 0 && reply_time < 4294967295.0 ? (uint32_t)reply_time : 0;
+    // Which values go: those of every reply, and the groups due to this
+    // requester, as many as fit (Metrics::Schedule).
+    const bool last_lost = requester.last_in_packet && lxmf_endpoint::unacknowledged(requester.way);
+    const Metrics::Groups groups = requester.schedule.plan(sample, last_lost);
+    Metrics::Packed packed;
     uint8_t telemetry[LxmfLite::TELEMETRY_MAX];
-    const size_t telemetry_length = Metrics::pack_telemetry(telemetry, sizeof(telemetry), reply_seconds, battery, sample);
+    const size_t telemetry_length = Metrics::pack_telemetry(telemetry, sizeof(telemetry), reply_seconds, battery, sample, groups, &packed);
     uint8_t list[LxmfLite::PACKET_CONTENT_MAX - LxmfLite::ADDRESSING_LENGTH];
     const size_t list_length = LxmfLite::write_telemetry_message(list, sizeof(list), reply_time, telemetry, telemetry_length);
     if (telemetry_length == 0 || list_length == 0) {
@@ -403,7 +412,9 @@ static void build() {
     state->reply.append(own);
     state->reply.append(signature);
     state->reply.append(list, list_length);
-    state->reply_values = sample.count();
+    state->reply_values = packed.values;
+    state->reply_groups = packed.groups;
+    state->reply_settings = Metrics::Schedule::digest(sample, Metrics::Group::Settings);
     state->step = Step::Send;
 }
 
@@ -434,10 +445,18 @@ static void send() {
     }
     const uint32_t send_ms = (uint32_t)(RNS::Utilities::OS::ltime() - began);
     state->replies++;
+    requester.schedule.sent(state->reply_groups, state->reply_settings);
+    requester.last_in_packet = !on_link;
+    // The groups it carried besides those of every reply: s the settings,
+    // r and n the two groups of counters.
+    std::string carried;
+    if (state->reply_groups & (1u << Metrics::Group::Settings)) { carried += 's'; }
+    if (state->reply_groups & (1u << Metrics::Group::Radio))    { carried += 'r'; }
+    if (state->reply_groups & (1u << Metrics::Group::Network))  { carried += 'n'; }
     // The times are what a board's signatures and key agreement cost it,
     // each in a pass of the loop of its own.
-    RNS::notice("[Telemetry] Reply to " + requester.address.toHex().substr(0, 8) + (on_link ? " on its link: " : ": ") + std::to_string(state->reply_values) + " values, "
-                + std::to_string(state->reply.size()) + " bytes, "
+    RNS::notice("[Telemetry] Reply to " + requester.address.toHex().substr(0, 8) + (on_link ? " on its link: " : ": ") + std::to_string(state->reply_values) + " values ("
+                + (carried.empty() ? std::string("-") : carried) + "), " + std::to_string(state->reply.size()) + " bytes, "
                 + std::to_string((int)((RNS::Utilities::OS::time() - state->received_at) * 1000)) + " ms after the request (check "
                 + std::to_string(state->verify_ms) + ", proof " + std::to_string(state->prove_ms) + ", sign "
                 + std::to_string(state->build_ms) + ", send " + std::to_string(send_ms) + " ms)");
