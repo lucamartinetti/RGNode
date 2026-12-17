@@ -58,6 +58,24 @@ int main() {
     uint32_t sent5 = run_until_ready(zero, 500, 0);
     check(sent5 >= 500 + DIFS && sent5 <= 500 + DIFS + 2, "no window: DIFS only");
 
+    // The busy waits (telemetry): one for each spell of busy channel a frame
+    // waits through, however many looks it lasts; none for a free channel.
+    csma::busy_waits() = 0;
+    csma::Wait counted;
+    run_until_ready(counted, 3000, 2);
+    check(csma::busy_waits() == 0, "a frame on a free channel waits through no busy spell");
+    static uint32_t spells_at;
+    spells_at = 4000;
+    // Busy at the first look for 5 ms, then twice more for 10 ms each.
+    run_until_ready(counted, spells_at, 5, [](uint32_t t) {
+        const uint32_t d = t - spells_at;
+        return !(d < 5 || (d >= DIFS + 10 && d < DIFS + 20) || (d >= 2 * DIFS + 40 && d < 2 * DIFS + 50));
+    });
+    check(csma::busy_waits() == 3, "three busy spells, three busy waits");
+    csma::Wait held;
+    for (uint32_t t = 0; t < 1000; t++) held.ready(t, false, DIFS, SLOT, [] { return 3u; });
+    check(csma::busy_waits() == 4, "a channel busy all along is one busy wait");
+
     std::printf("test_csma: %s\n", failures ? "FAILED" : "ok");
     return failures ? 1 : 0;
 }

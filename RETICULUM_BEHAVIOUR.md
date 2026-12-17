@@ -873,10 +873,13 @@ whole numbers. The first of them are the way back: the route the reply
 goes by as the node writes it, from `Transport::select_all_paths()`, the
 route `Transport::outbound()` sends on first, and the answers left
 unacknowledged and routes doubted so far. A reply's list is 19
-bytes around its telemetry, which leaves the telemetry 284. A node with
-LoRa and Bluetooth takes 245 at most; one that also has WiFi, a backbone
-and the local TCP server, and receives an update, could take 296, and then
-leaves out the last values, the LoRa settings (TELEMETRY.md, "Limits").
+bytes around its telemetry, which leaves the telemetry 284. With every
+value at its largest a node's values take more, 313 to 374 bytes, so a
+reply carries those of every reply, and the LoRa settings and the two
+groups of counters as they are due and fit: 251 bytes at most on a node
+with LoRa and Bluetooth, 272 on one that also has WiFi, a backbone and the
+local TCP server, and receives an update (TELEMETRY.md, "Not in every
+reply"). The settings go to each requester on their own schedule.
 
 **On a node with a backbone** the firewall would drop requests from the
 backbone, which name only the node's own address, and the requesters'

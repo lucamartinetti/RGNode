@@ -481,6 +481,36 @@ def late_checks(work):
     check("and so is one that is not taken", len(half.lines) == 2 and "answers no request" in half.lines[1], half.lines)
 
 
+def kept_checks():
+    """The LoRa settings of the last reply that had them, when a reply has none (keep_settings())."""
+    freq, txp = ("rgnode_lora_frequency_hertz", ""), ("rgnode_lora_tx_power_dbm", "")
+    uptime, boots = ("rgnode_uptime_seconds", ""), ("rgnode_boots_total", "")
+    lora_rx = ("rgnode_interface_rx_packets_total", 'side="lora"')
+    relayed, rssi = ("rgnode_packets_relayed_total", ""), ("rgnode_wifi_rssi_dbm", "")
+    full = {uptime: 100, boots: 3, freq: 869525000, txp: 14, lora_rx: 50, relayed: 9, rssi: -60}
+    without = {uptime: 1900, boots: 3, lora_rx: 70}
+    kept = collector.keep_settings(full, without)
+    check("a reply without the settings keeps the last ones", kept.get(freq) == 869525000 and kept.get(txp) == 14, kept)
+    check("a count it left out is not kept: it is as of the reply that had it", relayed not in kept, kept)
+    check("nor a value of every reply", rssi not in kept, kept)
+    check("what it carries is its own", kept.get(lora_rx) == 70, kept)
+    kept = collector.keep_settings(full, {uptime: 1900, boots: 3, freq: 868100000})
+    check("settings that come are taken whole: one left out of them is gone", kept.get(freq) == 868100000 and txp not in kept, kept)
+    check("after the node restarted nothing is kept",
+          collector.keep_settings(full, {uptime: 30, boots: 4, lora_rx: 2}) == {uptime: 30, boots: 4, lora_rx: 2})
+    check("an uptime gone back is a restart, the count of starts aside",
+          collector.keep_settings(full, {uptime: 30, boots: 3}) == {uptime: 30, boots: 3})
+    check("a count of starts changed is one too", collector.keep_settings(full, {uptime: 5000, boots: 4}) == {uptime: 5000, boots: 4})
+    check("with nothing before, nothing is kept", collector.keep_settings({}, without) == without)
+
+    # Given out with the newest reply's time.
+    node = answered_node("a", A, 2000.5)
+    node.metrics = collector.keep_settings(full, without)
+    text = collector.exposition([node], 2700, 2001.0)
+    check("kept settings go out with the time of the newest reply",
+          'rgnode_lora_frequency_hertz{node="a"} 869525000 2000500\n' in text and "rgnode_packets_relayed_total" not in text, text)
+
+
 def decode_checks():
     try:
         from RNS.vendor import umsgpack
@@ -525,6 +555,21 @@ def decode_checks():
         sensors = {collector.SENSOR_BATTERY: battery, collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{}]]]}
         check("the battery sensor %r" % (battery,), collector.decode(umsgpack.packb(sensors)) == metrics,
               collector.decode(umsgpack.packb(sensors)))
+    counted = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{59: 70412, 63: 913, 68: 128, 70: 17, 71: 4}]]]}
+    check("the counts of what the node did",
+          collector.decode(umsgpack.packb(counted)) == {
+              ("rgnode_announces_received_total", ""): 70412, ("rgnode_path_requests_received_total", ""): 913,
+              ("rgnode_packets_relayed_total", ""): 128, ("rgnode_lora_crc_errors_total", ""): 17,
+              ("rgnode_lora_busy_waits_total", ""): 4},
+          collector.decode(umsgpack.packb(counted)))
+    node = collector.Node("a", A)
+    first = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{2: 100, 1: 3, 37: 869525000, 68: 9, 13: 50}]]]}
+    second = {collector.SENSOR_CUSTOM: [[collector.CUSTOM_LABEL, [{2: 1900, 1: 3, 13: 70}]]]}
+    collector.take_reply(node, umsgpack.packb(first), 0, lambda text: None, now=10.0)
+    collector.take_reply(node, umsgpack.packb(second), 1800, lambda text: None, now=1810.0)
+    check("a reply taken keeps the settings of the one before, when it has none",
+          node.metrics.get(("rgnode_lora_frequency_hertz", "")) == 869525000 and ("rgnode_packets_relayed_total", "") not in node.metrics
+          and node.metrics.get(("rgnode_interface_rx_packets_total", 'side="lora"')) == 70, node.metrics)
     other = {collector.SENSOR_CUSTOM: [["sideband", [{collector.VERSION_NUMBER: 0x0136}]]]}
     try:
         collector.decode(umsgpack.packb(other))
@@ -553,6 +598,7 @@ def decode_checks():
 
 with tempfile.TemporaryDirectory() as work:
     decode_checks()
+    kept_checks()
     exposition_checks()
     restart_checks(work)
     retry_checks(work)

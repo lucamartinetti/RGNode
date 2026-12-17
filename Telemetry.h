@@ -161,10 +161,11 @@ static void telemetry_count_boot() {
 #endif
 
 // ─── The values of a reply ──────────────────────────────────────────────────
-// Set in order of importance, after the way back to the requester, which the
-// responder sets first: should a reply lack room for all of them, the last
-// ones set are the ones left out (Metrics.h). tests/native/test_metrics.cpp
-// weighs a reply in this order; keep the two in step.
+// Set after the way back to the requester, which the responder sets first.
+// Which of them a reply carries goes by their group (Metrics::group_of()):
+// those of every reply in the order set here, then the groups due, each in
+// the order set here. tests/native/test_metrics.cpp weighs a reply in this
+// order; keep the two in step.
 static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery) {
     namespace No = Metrics::No;
     namespace Bit = Metrics::Bit;
@@ -244,6 +245,10 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     }
     sample.set(No::LoraTxDropped, res::lora_drops_total());
     sample.set(No::TransitHeld, transit_gate.held);
+#if MODEM == SX1262
+    sample.set(No::LoraCrcErrors, LoRa->crcErrors());
+#endif
+    sample.set(No::LoraBusyWaits, csma::busy_waits());
 
     // Traffic, by side: LoRa, the backbone connections, the local TCP server.
     if (lora_interface) {
@@ -279,6 +284,22 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     sample.set(No::Paths, (int64_t)RNS::Transport::get_destination_table().size());
     sample.set(No::Links, (int64_t)RNS::Transport::get_link_table().size());
 
+    // What transport did (RNS::Transport::Activity).
+    {
+        const RNS::Transport::Activity& did = RNS::Transport::activity();
+        sample.set(No::AnnouncesReceived, did.announces_received);
+        sample.set(No::AnnouncesRebroadcast, did.announces_rebroadcast);
+        sample.set(No::AnnouncesKeptOffLora, did.announces_kept_off);
+        sample.set(No::AnnouncesStampRejected, did.announces_stamp_rejected);
+        sample.set(No::PathRequestsReceived, did.path_requests_received);
+        sample.set(No::PathRequestsAnswered, did.path_requests_answered);
+        sample.set(No::PathRequestsForwarded, did.path_requests_forwarded);
+        sample.set(No::PathsLearned, did.paths_learned);
+        sample.set(No::NextHopChanges, did.next_hop_changes);
+        sample.set(No::PacketsRelayed, did.packets_relayed);
+        sample.set(No::DuplicatesDropped, did.duplicates_dropped);
+    }
+
     // Connections.
     sample.set(No::BackboneConnects, telemetry_backbone_connects);
     sample.set(No::WifiDisconnects, telemetry_wifi_disconnects);
@@ -304,9 +325,9 @@ static void telemetry_collect(Metrics::Sample& sample, Metrics::Battery& battery
     }
 #endif
 
-    // What the node is set to, last: it does not change while the node runs,
-    // and a reply at its very largest leaves out the end of it (TELEMETRY.md,
-    // "Limits").
+    // What the node is set to (Metrics::Group::Settings): not in every
+    // reply, but in the first after it changes (TELEMETRY.md, "Not in every
+    // reply").
     sample.set(No::LoraFrequencyHz, lora_freq);
     sample.set(No::LoraBandwidthHz, lora_bw);
     sample.set(No::LoraSpreadingFactor, (uint8_t)lora_sf);   // 5 to 12

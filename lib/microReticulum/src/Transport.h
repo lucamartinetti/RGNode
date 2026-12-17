@@ -619,6 +619,23 @@ namespace RNS {
 		static void clear_destination_types();
 		// Announces the filter dropped.
 		inline static uint32_t announces_type_filtered() { return _announces_type_filtered; }
+		// What transport did since the node started, for its telemetry
+		// (TELEMETRY.md has each). Only counted: nothing here changes what
+		// the node does.
+		struct Activity {
+			uint32_t announces_received = 0;        // that came in, copies too (not those let in again after being held)
+			uint32_t announces_rebroadcast = 0;     // of other nodes, sent on: each try; not path responses
+			uint32_t announces_kept_off = 0;        // not broadcast on an interface for its announce settings (LoRa's)
+			uint32_t announces_stamp_rejected = 0;  // dropped for their stamp (stamps required)
+			uint32_t path_requests_received = 0;    // taken in: well formed, stamped if need be, not a copy of one taken
+			uint32_t path_requests_answered = 0;    // of those, answered: for a destination of the node's, or from the path table
+			uint32_t path_requests_forwarded = 0;   // of those, for an unknown path: passed on, or waiting on one passed on
+			uint32_t paths_learned = 0;             // routes taken to a destination with no live route before
+			uint32_t next_hop_changes = 0;          // announces taken that changed the neighbour or interface of a known destination's route
+			uint32_t packets_relayed = 0;           // passed on as a transport node
+			uint32_t duplicates_dropped = 0;        // dropped by the duplicate filter
+		};
+		inline static const Activity& activity() { return _activity; }
 		// CBA TEST
 		static inline void identity(Identity& identity) { _identity = identity; }
 
@@ -831,6 +848,8 @@ namespace RNS {
 
 		// CBA
 		static Callbacks _callbacks;
+
+		static Activity _activity;
 
 		// CBA Stats
 		static uint32_t _packets_sent;

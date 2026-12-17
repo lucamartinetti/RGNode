@@ -221,87 +221,101 @@ collector can be newer or older than a node.
 
 A node sends a value only when it has one: no battery values on a board
 that does not read its battery, no WiFi signal without WiFi, no noise floor
-before the radio has measured it.
+before the radio has measured it. Not every value goes in every reply
+either; the column "Sent in" says which do ("Not in every reply", below).
 
 <!-- table: tools/rgnode_telemetry.py table --markdown -->
-| No. | Prometheus metric | Type | The number sent | What it is |
-|---|---|---|---|---|
-| 1 | `rgnode_boots_total` | counter | as it is | Times the node has started. |
-| 2 | `rgnode_uptime_seconds` | gauge | as it is | Time since the node started. |
-| 3 | `rgnode_battery_volts` | gauge | thousandths | Battery voltage. |
-| 5 | `rgnode_bluetooth_peers` | gauge | as it is | Bluetooth peers connected. |
-| 6 | `rgnode_lora_airtime_seconds_total` | counter | thousandths | Time the node has spent transmitting on LoRa. |
-| 7 | `rgnode_lora_channel_utilization_ratio` | gauge | ten-thousandths | Share of the last hour the LoRa channel was in use, by anyone. |
-| 8 | `rgnode_lora_airtime_ratio` | gauge | ten-thousandths | Share of the last hour the node was transmitting on LoRa. |
-| 9 | `rgnode_lora_noise_floor_dbm` | gauge | as it is | LoRa noise floor. |
-| 10 | `rgnode_lora_last_rssi_dbm` | gauge | as it is | Signal strength of the last LoRa packet received. |
-| 11 | `rgnode_lora_last_snr_db` | gauge | quarters | Signal to noise ratio of the last LoRa packet received. |
-| 12 | `rgnode_lora_tx_dropped_packets_total` | counter | as it is | Packets not sent on LoRa because its queue was full. |
-| 49 | `rgnode_lora_transit_held_total` | counter | as it is | Frames passing through between far ends not sent on LoRa: the last hour's airtime was at the transit limit. |
-| 13 | `rgnode_interface_rx_packets_total{side="lora"}` | counter | as it is | Reticulum packets received. |
-| 14 | `rgnode_interface_tx_packets_total{side="lora"}` | counter | as it is | Reticulum packets sent. |
-| 15 | `rgnode_interface_rx_bytes_total{side="lora"}` | counter | as it is | Bytes of Reticulum packets received. |
-| 16 | `rgnode_interface_tx_bytes_total{side="lora"}` | counter | as it is | Bytes of Reticulum packets sent. |
-| 17 | `rgnode_interface_rx_packets_total{side="wan"}` | counter | as it is | Reticulum packets received. |
-| 18 | `rgnode_interface_tx_packets_total{side="wan"}` | counter | as it is | Reticulum packets sent. |
-| 19 | `rgnode_interface_rx_bytes_total{side="wan"}` | counter | as it is | Bytes of Reticulum packets received. |
-| 20 | `rgnode_interface_tx_bytes_total{side="wan"}` | counter | as it is | Bytes of Reticulum packets sent. |
-| 21 | `rgnode_interface_rx_packets_total{side="lan"}` | counter | as it is | Reticulum packets received. |
-| 22 | `rgnode_interface_tx_packets_total{side="lan"}` | counter | as it is | Reticulum packets sent. |
-| 23 | `rgnode_interface_rx_bytes_total{side="lan"}` | counter | as it is | Bytes of Reticulum packets received. |
-| 24 | `rgnode_interface_tx_bytes_total{side="lan"}` | counter | as it is | Bytes of Reticulum packets sent. |
-| 25 | `rgnode_firewall_blocked_packets_total` | counter | as it is | Backbone packets the firewall dropped. |
-| 26 | `rgnode_announces_dropped_total` | counter | as it is | Announces dropped with the held announces full. |
-| 27 | `rgnode_paths` | gauge | as it is | Destinations in the path table. |
-| 28 | `rgnode_links` | gauge | as it is | Links the node is carrying. |
-| 29 | `rgnode_heap_free_bytes` | gauge | units of 1024 | Free internal heap. |
-| 30 | `rgnode_heap_min_free_bytes` | gauge | units of 1024 | Least free internal heap since the node started. |
-| 31 | `rgnode_backbone_connects_total` | counter | as it is | Times a backbone connection came up. |
-| 32 | `rgnode_wifi_disconnects_total` | counter | as it is | Times WiFi was lost. |
-| 33 | `rgnode_reset_reason` | gauge | as it is | Why the node last started: the ESP32's reset reason code. |
-| 34 | `rgnode_wifi_rssi_dbm` | gauge | as it is | WiFi signal strength. |
-| 35 | `rgnode_telemetry_replies_total` | counter | as it is | Telemetry replies sent. |
-| 36 | `rgnode_telemetry_rejected_total` | counter | as it is | Messages to the telemetry address that got no reply. |
-| 37 | `rgnode_lora_frequency_hertz` | gauge | as it is | LoRa frequency. |
-| 38 | `rgnode_lora_bandwidth_hertz` | gauge | as it is | LoRa bandwidth. |
-| 39 | `rgnode_lora_spreading_factor` | gauge | as it is | LoRa spreading factor. |
-| 40 | `rgnode_lora_coding_rate` | gauge | as it is | LoRa coding rate, the 5 to 8 of 4/5 to 4/8. |
-| 41 | `rgnode_lora_tx_power_dbm` | gauge | as it is | LoRa transmit power, as configured. |
-| 43 | `rgnode_firmware_sequence` | gauge | as it is | Sequence number of the firmware update the node runs; 0 for a firmware flashed by hand. |
-| 44 | `rgnode_update_state` | gauge | as it is | Where the node is with a firmware update: 0 idle, 3 receiving, 4 building, 5 ready, 7 on trial, 8 failed. |
-| 45 | `rgnode_battery_guard_sleeps_total` | counter | as it is | Times the battery guard put the node to sleep, since power was last cut. |
-| 46 | `rgnode_battery_guard_last_sleep_reason` | gauge | as it is | Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts. |
-| 47 | `rgnode_battery_guard_last_sleep_volts` | gauge | thousandths | Battery voltage when the battery guard last put the node to sleep. |
-| 50 | `rgnode_reply_route_hops` | gauge | as it is | Hops to the requester by the route the reply went. |
-| 52 | `rgnode_reply_route_side` | gauge | as it is | Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth. |
-| 53 | `rgnode_reply_route_age_seconds` | gauge | minutes | Age of the requester's announce that the reply's route came with, on the requester's clock. |
-| 54 | `rgnode_replies_unacknowledged_total` | counter | as it is | Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater. |
-| 55 | `rgnode_route_doubts_total` | counter | as it is | Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged. |
-| 56 | `rgnode_update_blocks_stored` | gauge | as it is | Blocks of the firmware update being received that are stored. |
-| 57 | `rgnode_update_blocks` | gauge | as it is | Blocks in the firmware update being received. |
-| 58 | `rgnode_update_pieces_stored` | gauge | as it is | Pieces stored of the block being received, of up to 16. |
-| 4, bit 0 | `rgnode_lora_online` | gauge | 0 or 1 | The LoRa radio is on. |
-| 4, bit 1 | `rgnode_wifi_connected` | gauge | 0 or 1 | WiFi is connected. |
-| 4, bit 2 | `rgnode_backbone_connected` | gauge | 0 or 1 | At least one backbone connection is up. |
-| 4, bit 3 | `rgnode_lan_client_connected` | gauge | 0 or 1 | A device is connected to the local TCP server. |
-| 4, bit 4 | `rgnode_lora_airtime_locked` | gauge | 0 or 1 | LoRa sending is paused by an airtime limit. |
-| 4, bit 5 | `rgnode_battery_charging` | gauge | 0 or 1 | The battery is charging or full. |
-| 4, bit 6 | `rgnode_ethernet_up` | gauge | 0 or 1 | Wired Ethernet is up. |
-| 4, bit 7 | `rgnode_bluetooth_running` | gauge | 0 or 1 | Bluetooth is on. |
-| 4, bit 8 | `rgnode_battery_guard_on` | gauge | 0 or 1 | The battery guard is on (POWER_GUARD.md). |
-| 4, bit 9 | `rgnode_lora_transit_limited` | gauge | 0 or 1 | Frames passing through between far ends are held back: the last hour's airtime is at the transit limit. |
-| 42 | `rgnode_info{version="…"}` | gauge, always 1 | major × 256 + the last number | The firmware version, in the version label. Sent before 2.0.2; read as major.0.last. |
-| 48 | `rgnode_info{version="…"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | The firmware version, in the version label. |
-| 51 | `rgnode_reply_route_next_hop{next_hop="…"}` | gauge, always 1 | its first 4 bytes, as a number; 0 for none | The neighbour the reply went through: the start of its transport id, in the next_hop label. |
-| — | `rgnode_up` | gauge | added by the collector | Whether the node answered the last request. |
-| — | `rgnode_battery_percent` | gauge | added by the collector | Battery charge, as the node estimates it from the voltage. |
-| — | `rgnode_chip_temperature_celsius` | gauge | added by the collector | Temperature of the node's chip, in whole degrees. |
-| — | `rgnode_telemetry_last_reply_timestamp_seconds` | gauge | added by the collector | When the node last answered, on the collector's clock. |
-| — | `rgnode_telemetry_reply_duration_seconds` | gauge | added by the collector | How long the last answer took, from request to reply. |
-| — | `rgnode_telemetry_requests_total` | counter | added by the collector | Requests the collector has sent to the node. |
-| — | `rgnode_telemetry_answers_total` | counter | added by the collector | Requests the node answered. |
-| — | `rgnode_telemetry_confirmed_total` | counter | added by the collector | Requests the node confirmed receiving, answered or not. |
-| — | `rgnode_telemetry_reply_over_link` | gauge | added by the collector | Whether the last answer came over a link (1) or in a packet of its own (0). |
+| No. | Prometheus metric | Type | The number sent | Sent in | What it is |
+|---|---|---|---|---|---|
+| 1 | `rgnode_boots_total` | counter | as it is | every reply | Times the node has started. |
+| 2 | `rgnode_uptime_seconds` | gauge | as it is | every reply | Time since the node started. |
+| 3 | `rgnode_battery_volts` | gauge | thousandths | every reply | Battery voltage. |
+| 5 | `rgnode_bluetooth_peers` | gauge | as it is | every reply | Bluetooth peers connected. |
+| 6 | `rgnode_lora_airtime_seconds_total` | counter | thousandths | radio counters | Time the node has spent transmitting on LoRa. |
+| 7 | `rgnode_lora_channel_utilization_ratio` | gauge | ten-thousandths | every reply | Share of the last hour the LoRa channel was in use, by anyone. |
+| 8 | `rgnode_lora_airtime_ratio` | gauge | ten-thousandths | every reply | Share of the last hour the node was transmitting on LoRa. |
+| 9 | `rgnode_lora_noise_floor_dbm` | gauge | as it is | every reply | LoRa noise floor. |
+| 10 | `rgnode_lora_last_rssi_dbm` | gauge | as it is | every reply | Signal strength of the last LoRa packet received. |
+| 11 | `rgnode_lora_last_snr_db` | gauge | quarters | every reply | Signal to noise ratio of the last LoRa packet received. |
+| 12 | `rgnode_lora_tx_dropped_packets_total` | counter | as it is | radio counters | Packets not sent on LoRa because its queue was full. |
+| 49 | `rgnode_lora_transit_held_total` | counter | as it is | radio counters | Frames passing through between far ends not sent on LoRa: the last hour's airtime was at the transit limit. |
+| 13 | `rgnode_interface_rx_packets_total{side="lora"}` | counter | as it is | radio counters | Reticulum packets received. |
+| 14 | `rgnode_interface_tx_packets_total{side="lora"}` | counter | as it is | radio counters | Reticulum packets sent. |
+| 15 | `rgnode_interface_rx_bytes_total{side="lora"}` | counter | as it is | radio counters | Bytes of Reticulum packets received. |
+| 16 | `rgnode_interface_tx_bytes_total{side="lora"}` | counter | as it is | radio counters | Bytes of Reticulum packets sent. |
+| 17 | `rgnode_interface_rx_packets_total{side="wan"}` | counter | as it is | radio counters | Reticulum packets received. |
+| 18 | `rgnode_interface_tx_packets_total{side="wan"}` | counter | as it is | radio counters | Reticulum packets sent. |
+| 19 | `rgnode_interface_rx_bytes_total{side="wan"}` | counter | as it is | radio counters | Bytes of Reticulum packets received. |
+| 20 | `rgnode_interface_tx_bytes_total{side="wan"}` | counter | as it is | radio counters | Bytes of Reticulum packets sent. |
+| 21 | `rgnode_interface_rx_packets_total{side="lan"}` | counter | as it is | radio counters | Reticulum packets received. |
+| 22 | `rgnode_interface_tx_packets_total{side="lan"}` | counter | as it is | radio counters | Reticulum packets sent. |
+| 23 | `rgnode_interface_rx_bytes_total{side="lan"}` | counter | as it is | radio counters | Bytes of Reticulum packets received. |
+| 24 | `rgnode_interface_tx_bytes_total{side="lan"}` | counter | as it is | radio counters | Bytes of Reticulum packets sent. |
+| 25 | `rgnode_firewall_blocked_packets_total` | counter | as it is | network counters | Backbone packets the firewall dropped. |
+| 26 | `rgnode_announces_dropped_total` | counter | as it is | network counters | Announces dropped with the held announces full. |
+| 27 | `rgnode_paths` | gauge | as it is | every reply | Destinations in the path table. |
+| 28 | `rgnode_links` | gauge | as it is | every reply | Links the node is carrying. |
+| 29 | `rgnode_heap_free_bytes` | gauge | units of 1024 | every reply | Free internal heap. |
+| 30 | `rgnode_heap_min_free_bytes` | gauge | units of 1024 | every reply | Least free internal heap since the node started. |
+| 31 | `rgnode_backbone_connects_total` | counter | as it is | network counters | Times a backbone connection came up. |
+| 32 | `rgnode_wifi_disconnects_total` | counter | as it is | network counters | Times WiFi was lost. |
+| 33 | `rgnode_reset_reason` | gauge | as it is | every reply | Why the node last started: the ESP32's reset reason code. |
+| 34 | `rgnode_wifi_rssi_dbm` | gauge | as it is | every reply | WiFi signal strength. |
+| 35 | `rgnode_telemetry_replies_total` | counter | as it is | network counters | Telemetry replies sent. |
+| 36 | `rgnode_telemetry_rejected_total` | counter | as it is | network counters | Messages to the telemetry address that got no reply. |
+| 37 | `rgnode_lora_frequency_hertz` | gauge | as it is | settings | LoRa frequency. |
+| 38 | `rgnode_lora_bandwidth_hertz` | gauge | as it is | settings | LoRa bandwidth. |
+| 39 | `rgnode_lora_spreading_factor` | gauge | as it is | settings | LoRa spreading factor. |
+| 40 | `rgnode_lora_coding_rate` | gauge | as it is | settings | LoRa coding rate, the 5 to 8 of 4/5 to 4/8. |
+| 41 | `rgnode_lora_tx_power_dbm` | gauge | as it is | settings | LoRa transmit power, as configured. |
+| 43 | `rgnode_firmware_sequence` | gauge | as it is | every reply | Sequence number of the firmware update the node runs; 0 for a firmware flashed by hand. |
+| 44 | `rgnode_update_state` | gauge | as it is | every reply | Where the node is with a firmware update: 0 idle, 3 receiving, 4 building, 5 ready, 7 on trial, 8 failed. |
+| 45 | `rgnode_battery_guard_sleeps_total` | counter | as it is | every reply | Times the battery guard put the node to sleep, since power was last cut. |
+| 46 | `rgnode_battery_guard_last_sleep_reason` | gauge | as it is | every reply | Why the battery guard last put the node to sleep: 1 low at start, 2 low while running, 3 brownouts. |
+| 47 | `rgnode_battery_guard_last_sleep_volts` | gauge | thousandths | every reply | Battery voltage when the battery guard last put the node to sleep. |
+| 50 | `rgnode_reply_route_hops` | gauge | as it is | every reply | Hops to the requester by the route the reply went. |
+| 52 | `rgnode_reply_route_side` | gauge | as it is | every reply | Where the reply went out: 1 lora, 2 wan, 3 lan, 4 bluetooth. |
+| 53 | `rgnode_reply_route_age_seconds` | gauge | minutes | every reply | Age of the requester's announce that the reply's route came with, on the requester's clock. |
+| 54 | `rgnode_replies_unacknowledged_total` | counter | as it is | every reply | Answers sent in a packet of their own that were not acknowledged: telemetry replies, and answers to an updater. |
+| 55 | `rgnode_route_doubts_total` | counter | as it is | every reply | Routes to a requester or updater dropped or put in doubt after an answer to it was not acknowledged. |
+| 56 | `rgnode_update_blocks_stored` | gauge | as it is | every reply | Blocks of the firmware update being received that are stored. |
+| 57 | `rgnode_update_blocks` | gauge | as it is | every reply | Blocks in the firmware update being received. |
+| 58 | `rgnode_update_pieces_stored` | gauge | as it is | every reply | Pieces stored of the block being received, of up to 16. |
+| 59 | `rgnode_announces_received_total` | counter | as it is | network counters | Announces that came in, on any side, copies included. |
+| 60 | `rgnode_announces_rebroadcast_total` | counter | as it is | network counters | Announces of other nodes the node sent on, each try counted; path responses not. |
+| 61 | `rgnode_announces_kept_off_lora_total` | counter | as it is | network counters | Announces not broadcast on LoRa because of the LoRa announces setting. |
+| 62 | `rgnode_announces_stamp_rejected_total` | counter | as it is | network counters | Announces dropped for a stamp that was missing or not good enough. |
+| 63 | `rgnode_path_requests_received_total` | counter | as it is | network counters | Path requests taken in: well formed, stamped where required, and not a copy of one taken. |
+| 64 | `rgnode_path_requests_answered_total` | counter | as it is | network counters | Path requests taken in that the node answered, for itself or from its path table. |
+| 65 | `rgnode_path_requests_forwarded_total` | counter | as it is | network counters | Path requests taken in for a path the node did not know, passed on, or waiting on one passed on. |
+| 66 | `rgnode_paths_learned_total` | counter | as it is | network counters | Routes the node took to a destination it had no live route to. |
+| 67 | `rgnode_next_hop_changes_total` | counter | as it is | network counters | Announces taken that changed the neighbour or the side a known destination is reached through. |
+| 68 | `rgnode_packets_relayed_total` | counter | as it is | network counters | Packets passed on as a transport node: to a next hop, on a link, or a proof on its way back. |
+| 69 | `rgnode_duplicate_packets_dropped_total` | counter | as it is | network counters | Packets dropped as copies of one the node had already taken. |
+| 70 | `rgnode_lora_crc_errors_total` | counter | as it is | radio counters | LoRa frames received with a bad CRC. |
+| 71 | `rgnode_lora_busy_waits_total` | counter | as it is | radio counters | Times a frame waiting to go out on LoRa found the channel busy. |
+| 4, bit 0 | `rgnode_lora_online` | gauge | 0 or 1 | every reply | The LoRa radio is on. |
+| 4, bit 1 | `rgnode_wifi_connected` | gauge | 0 or 1 | every reply | WiFi is connected. |
+| 4, bit 2 | `rgnode_backbone_connected` | gauge | 0 or 1 | every reply | At least one backbone connection is up. |
+| 4, bit 3 | `rgnode_lan_client_connected` | gauge | 0 or 1 | every reply | A device is connected to the local TCP server. |
+| 4, bit 4 | `rgnode_lora_airtime_locked` | gauge | 0 or 1 | every reply | LoRa sending is paused by an airtime limit. |
+| 4, bit 5 | `rgnode_battery_charging` | gauge | 0 or 1 | every reply | The battery is charging or full. |
+| 4, bit 6 | `rgnode_ethernet_up` | gauge | 0 or 1 | every reply | Wired Ethernet is up. |
+| 4, bit 7 | `rgnode_bluetooth_running` | gauge | 0 or 1 | every reply | Bluetooth is on. |
+| 4, bit 8 | `rgnode_battery_guard_on` | gauge | 0 or 1 | every reply | The battery guard is on (POWER_GUARD.md). |
+| 4, bit 9 | `rgnode_lora_transit_limited` | gauge | 0 or 1 | every reply | Frames passing through between far ends are held back: the last hour's airtime is at the transit limit. |
+| 42 | `rgnode_info{version="…"}` | gauge, always 1 | major × 256 + the last number | every reply | The firmware version, in the version label. Sent before 2.0.2; read as major.0.last. |
+| 48 | `rgnode_info{version="…"}` | gauge, always 1 | major × 65536 + minor × 256 + patch | every reply | The firmware version, in the version label. |
+| 51 | `rgnode_reply_route_next_hop{next_hop="…"}` | gauge, always 1 | its first 4 bytes, as a number; 0 for none | every reply | The neighbour the reply went through: the start of its transport id, in the next_hop label. |
+| — | `rgnode_up` | gauge | added by the collector | — | Whether the node answered the last request. |
+| — | `rgnode_battery_percent` | gauge | added by the collector | — | Battery charge, as the node estimates it from the voltage. |
+| — | `rgnode_chip_temperature_celsius` | gauge | added by the collector | — | Temperature of the node's chip, in whole degrees. |
+| — | `rgnode_telemetry_last_reply_timestamp_seconds` | gauge | added by the collector | — | When the node last answered, on the collector's clock. |
+| — | `rgnode_telemetry_reply_duration_seconds` | gauge | added by the collector | — | How long the last answer took, from request to reply. |
+| — | `rgnode_telemetry_requests_total` | counter | added by the collector | — | Requests the collector has sent to the node. |
+| — | `rgnode_telemetry_answers_total` | counter | added by the collector | — | Requests the node answered. |
+| — | `rgnode_telemetry_confirmed_total` | counter | added by the collector | — | Requests the node confirmed receiving, answered or not. |
+| — | `rgnode_telemetry_reply_over_link` | gauge | added by the collector | — | Whether the last answer came over a link (1) or in a packet of its own (0). |
 <!-- end of table -->
 
 Notes on some of them:
@@ -399,6 +413,66 @@ Notes on some of them:
   last_over_time(rgnode_update_blocks_stored[40m]) / last_over_time(rgnode_update_blocks[40m])   # share of the update stored
   ```
 
+- **What the node did as a transport node** is counted where Reticulum's
+  transport does it, all sides together:
+  - `rgnode_announces_received_total`: every announce that came in, copies
+    from other neighbours included, before the node decides what to do
+    with it. Those dropped for their stamp,
+    `rgnode_announces_stamp_rejected_total`, are among them, as are those
+    the ingress limit holds back (`rgnode_announces_dropped_total` counts
+    those it dropped).
+  - `rgnode_announces_rebroadcast_total`: each time the node sent another
+    node's announce on, retries included; not its own announces, and not
+    the path responses it sends to a requester.
+  - `rgnode_announces_kept_off_lora_total`: each time an announce, the
+    node's own included, was not broadcast on LoRa because of the LoRa
+    announces setting (RETICULUM_BEHAVIOUR.md §17). It is 0 with the
+    setting at "all".
+  - `rgnode_path_requests_received_total`: the path requests the node took
+    in: well formed, stamped where it requires stamps, and not a copy of one
+    it already took. Of them, `rgnode_path_requests_answered_total` it
+    answered, for its own destination or from its path table, and
+    `rgnode_path_requests_forwarded_total` it passed on because it knew no
+    path, or held while one it passed on was out. The rest it left
+    unanswered, as Reticulum does: a request for a path through the
+    neighbour that asked, one for its own destination while the side's
+    announce cap is in force, one for a path it does not know from a side
+    it does not search for. They are received less answered less
+    forwarded.
+  - `rgnode_paths_learned_total`: routes taken to a destination the node had
+    no live route to. `rgnode_next_hop_changes_total`: announces taken that
+    moved a known destination's route to another neighbour or another side.
+    Many of these on a node that stays put say its neighbours come and go.
+  - `rgnode_packets_relayed_total`: packets the node passed on as a
+    transport node: to a next hop, on a link it carries, or a proof on its
+    way back. Not announces, not path requests.
+  - `rgnode_duplicate_packets_dropped_total`: packets dropped because the
+    node had already taken the same one, usually the same frame heard from
+    two neighbours.
+
+  ```
+  increase(rgnode_announces_received_total[6h])                       # announces heard in six hours
+  increase(rgnode_announces_kept_off_lora_total[6h])                  # announces the setting kept off the air
+  increase(rgnode_path_requests_received_total[6h]) - increase(rgnode_path_requests_answered_total[6h])
+    - increase(rgnode_path_requests_forwarded_total[6h])              # path requests left unanswered
+  increase(rgnode_next_hop_changes_total[6h])                         # routes that moved
+  increase(rgnode_packets_relayed_total[6h])                          # packets relayed
+  ```
+
+- **`rgnode_lora_crc_errors_total`** counts LoRa frames the radio received
+  with a bad CRC, which Reticulum never sees: collisions, frames from the
+  edge of reach, interference. Boards with an SX1262 radio send it (the
+  Heltec V3 and V4). **`rgnode_lora_busy_waits_total`** counts the times a
+  frame waiting to go out found the channel busy, one for each busy spell
+  however long it lasted. Both say how crowded the channel is, beside
+  `rgnode_lora_channel_utilization_ratio`.
+
+  ```
+  increase(rgnode_lora_crc_errors_total[6h])
+    / (increase(rgnode_lora_crc_errors_total[6h]) + increase(rgnode_interface_rx_packets_total{side="lora"}[6h]))   # share of frames lost to a bad CRC
+  increase(rgnode_lora_busy_waits_total[6h])                          # frames that had to wait for the channel
+  ```
+
 - **`rgnode_chip_temperature_celsius`** is the temperature of the node's
   ESP32 chip, in whole degrees, read once a reply. A board in the sun, or
   one working hard, runs warmer than the air around it, so it says how hot
@@ -420,19 +494,53 @@ Notes on some of them:
   with `-DTELEMETRY_CHIP_TEMPERATURE=0` leaves the slot nil, as releases
   before it did.
 
+### Not in every reply
+
+A reply is one packet (Limits, below), and a node's values at their largest
+do not all fit in one, so some go in some replies only:
+
+- **The LoRa settings** (frequency, bandwidth, spreading factor, coding
+  rate, transmit power) go in the first reply to each requester after the
+  node starts, in the first after they change, in the next after a reply
+  that carried them was not acknowledged, and otherwise in every fourth.
+  Between those the collector gives out the last ones it had, with each
+  reply's time, so `last_over_time(rgnode_lora_frequency_hertz[40m])` shows
+  them all the time. It keeps none after the node restarts, and has none
+  after it restarts itself, until the next reply that carries them: within
+  four replies.
+- **The counters** go in two groups, those of the radio and the sides
+  ("radio counters") and those of transport, connections and telemetry
+  ("network counters"). A reply that has room for both carries both; one
+  that has not carries one, the one left out last time, and the next
+  carries the other. While every counter is under 65,536 every node has
+  room for both, but the largest (WiFi, a backbone, the local TCP server
+  and Bluetooth) in a reply with its settings while it receives an update.
+  Counters of bytes pass that first. A group goes whole or not at all. The
+  collector does not keep a counter across a reply that left it out: a
+  count is as of the reply that carried it. With nodes asked every half
+  hour, a counter whose replies take turns has a sample every hour, so take
+  its rates in a window a little longer than two hours: `irate(x[130m])`,
+  or `increase(x[6h])`.
+
+The values of every reply always go: the node's state, battery, signal,
+heap, version and the way back.
+
 ## In the serial log
 
 ```
 [Telemetry] Answering telemetry requests at <the node's address> from 1 listed requester(s)
 [Telemetry] Announcing <address>
-[Telemetry] Reply to <requester>: N values, B bytes, T ms after the request (check V, proof P, sign S, send E ms)
+[Telemetry] Reply to <requester>: N values (G), B bytes, T ms after the request (check V, proof P, sign S, send E ms)
 [Telemetry] Not answered: <why> (N messages not answered so far)
 ```
 
-The four times in the reply line are what the node's signature check, its
-two signatures and its key agreement took, each in a pass of the main loop
-of its own. A message that is not answered is always counted, and one in
-sixteen is logged, with the reason for that one.
+G is the groups the reply carried besides the values of every reply: `s`
+the LoRa settings, `r` the radio counters, `n` the network counters, `-`
+none of them. The four times in the reply line are what the node's
+signature check, its two signatures and its key agreement took, each in a
+pass of the main loop of its own. A message that is not answered is
+always counted, and one in sixteen is logged, with the reason for that
+one.
 
 ## Who can ask
 
@@ -495,15 +603,18 @@ sent 0.65 ([LXMF_LINKS.md](LXMF_LINKS.md)).
 - **The node has no clock.** The time in a reply is the time in the request
   plus what passed in between, so it is the collector's clock.
 - **A reply is one packet**, 284 bytes of telemetry at most. With every
-  counter past 65,535 and every other value at its largest, a node with
-  LoRa and Bluetooth sends 235 bytes, 245 while it receives an update. One
-  with WiFi and a backbone sends 262; with the local TCP server as well,
-  286, and 296 while it also receives an update. Should a reply outgrow its
-  packet, the node leaves out the values at the end of its list, not the
-  reply: those are the LoRa settings, which do not change while it runs. So
-  the last two send them without the transmit power, and with the frequency
-  alone. `tests/native/test_metrics.cpp` weighs these replies, and fails
-  should any other value be left out.
+  counter past 65,535 and every other value at its largest, a node's values
+  all together come to 313 bytes with LoRa and Bluetooth, 323 while it
+  receives an update, 340 with WiFi and a backbone, 364 with the local TCP
+  server as well and 374 while it also receives an update. Such a node
+  sends the values of every reply, the LoRa settings when they are due and
+  one group of counters, the other in the next reply ("Not in every
+  reply"): 193 to 251 bytes with LoRa and Bluetooth, 254 to 272 for the
+  largest. With every counter under 65,536 they come to 245 to 290 bytes,
+  and all but the last carry both groups in every reply.
+  `tests/native/test_metrics.cpp` weighs twelve replies of each, and fails
+  should a value of every reply be left out, the settings not go when due,
+  or a group of counters be left out of two replies in a row.
 - **A requester whose clock is set back** gets no reply until its clock has
   passed the time of the last request the node answered, or the node
   restarts.

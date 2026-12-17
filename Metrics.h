@@ -91,7 +91,73 @@ namespace No {
         UpdateBlocksStored     = 56,
         UpdateBlocks           = 57,
         UpdatePiecesStored     = 58,
+        // What the node did, counted since it started (Transport, the
+        // radio): their increase over an hour is a node's activity.
+        AnnouncesReceived      = 59,
+        AnnouncesRebroadcast   = 60,
+        AnnouncesKeptOffLora   = 61,
+        AnnouncesStampRejected = 62,
+        PathRequestsReceived   = 63,
+        PathRequestsAnswered   = 64,
+        PathRequestsForwarded  = 65,
+        PathsLearned           = 66,
+        NextHopChanges         = 67,
+        PacketsRelayed         = 68,
+        DuplicatesDropped      = 69,
+        LoraCrcErrors          = 70,
+        LoraBusyWaits          = 71,
     };
+}
+
+// ─── Which replies a value goes in ──────────────────────────────────────────
+// A reply is one packet, and every value at its largest does not fit in one.
+// Most go in every reply. What the node is set to goes in some (Schedule),
+// and in the first after it changes, so a collector gives out the last
+// settings it had until a reply brings them again. The counters go in two
+// groups, both in a reply that has room for them and in turns in one that
+// has not: a counter read a reply late only spreads its increase over two
+// readings (TELEMETRY.md, "Not in every reply").
+namespace Group {
+    enum : uint8_t {
+        Every    = 0,
+        Settings = 1,   // the LoRa settings
+        Radio    = 2,   // counters: LoRa, and the traffic on each side
+        Network  = 3,   // counters: transport, connections, telemetry
+    };
+    static const uint8_t COUNT = 4;
+}
+
+inline uint8_t group_of(uint8_t number) {
+    switch (number) {
+        case No::LoraFrequencyHz: case No::LoraBandwidthHz: case No::LoraSpreadingFactor:
+        case No::LoraCodingRate: case No::LoraTxPowerDbm:
+            return Group::Settings;
+        case No::LoraAirtimeMs: case No::LoraTxDropped: case No::TransitHeld:
+        case No::LoraRxPackets: case No::LoraTxPackets: case No::LoraRxBytes: case No::LoraTxBytes:
+        case No::WanRxPackets: case No::WanTxPackets: case No::WanRxBytes: case No::WanTxBytes:
+        case No::LanRxPackets: case No::LanTxPackets: case No::LanRxBytes: case No::LanTxBytes:
+        case No::LoraCrcErrors: case No::LoraBusyWaits:
+            return Group::Radio;
+        case No::FirewallBlocked: case No::AnnouncesDropped: case No::BackboneConnects: case No::WifiDisconnects:
+        case No::TelemetryReplies: case No::TelemetryRejected:
+        case No::AnnouncesReceived: case No::AnnouncesRebroadcast: case No::AnnouncesKeptOffLora:
+        case No::AnnouncesStampRejected: case No::PathRequestsReceived: case No::PathRequestsAnswered:
+        case No::PathRequestsForwarded: case No::PathsLearned: case No::NextHopChanges:
+        case No::PacketsRelayed: case No::DuplicatesDropped:
+            return Group::Network;
+        default:
+            return Group::Every;
+    }
+}
+
+// The group's name, in the tables (TELEMETRY.md's "Sent" column).
+inline const char* group_name(uint8_t group) {
+    switch (group) {
+        case Group::Settings: return "settings";
+        case Group::Radio:    return "radio counters";
+        case Group::Network:  return "network counters";
+        default:              return "every reply";
+    }
 }
 
 // No::ReplyRouteSide: the firewall's sides, and Bluetooth.
@@ -170,6 +236,19 @@ static const Metric TABLE[] = {
     { No::UpdateBlocksStored,     "rgnode_update_blocks_stored",           "",              Type::Gauge,   1,      "Blocks of the firmware update being received that are stored." },
     { No::UpdateBlocks,           "rgnode_update_blocks",                  "",              Type::Gauge,   1,      "Blocks in the firmware update being received." },
     { No::UpdatePiecesStored,     "rgnode_update_pieces_stored",           "",              Type::Gauge,   1,      "Pieces stored of the block being received, of up to 16." },
+    { No::AnnouncesReceived,      "rgnode_announces_received_total",       "",              Type::Counter, 1,      "Announces that came in, on any side, copies included." },
+    { No::AnnouncesRebroadcast,   "rgnode_announces_rebroadcast_total",    "",              Type::Counter, 1,      "Announces of other nodes the node sent on, each try counted; path responses not." },
+    { No::AnnouncesKeptOffLora,   "rgnode_announces_kept_off_lora_total",  "",              Type::Counter, 1,      "Announces not broadcast on LoRa because of the LoRa announces setting." },
+    { No::AnnouncesStampRejected, "rgnode_announces_stamp_rejected_total", "",              Type::Counter, 1,      "Announces dropped for a stamp that was missing or not good enough." },
+    { No::PathRequestsReceived,   "rgnode_path_requests_received_total",   "",              Type::Counter, 1,      "Path requests taken in: well formed, stamped where required, and not a copy of one taken." },
+    { No::PathRequestsAnswered,   "rgnode_path_requests_answered_total",   "",              Type::Counter, 1,      "Path requests taken in that the node answered, for itself or from its path table." },
+    { No::PathRequestsForwarded,  "rgnode_path_requests_forwarded_total",  "",              Type::Counter, 1,      "Path requests taken in for a path the node did not know, passed on, or waiting on one passed on." },
+    { No::PathsLearned,           "rgnode_paths_learned_total",            "",              Type::Counter, 1,      "Routes the node took to a destination it had no live route to." },
+    { No::NextHopChanges,         "rgnode_next_hop_changes_total",         "",              Type::Counter, 1,      "Announces taken that changed the neighbour or the side a known destination is reached through." },
+    { No::PacketsRelayed,         "rgnode_packets_relayed_total",          "",              Type::Counter, 1,      "Packets passed on as a transport node: to a next hop, on a link, or a proof on its way back." },
+    { No::DuplicatesDropped,      "rgnode_duplicate_packets_dropped_total", "",             Type::Counter, 1,      "Packets dropped as copies of one the node had already taken." },
+    { No::LoraCrcErrors,          "rgnode_lora_crc_errors_total",          "",              Type::Counter, 1,      "LoRa frames received with a bad CRC." },
+    { No::LoraBusyWaits,          "rgnode_lora_busy_waits_total",          "",              Type::Counter, 1,      "Times a frame waiting to go out on LoRa found the channel busy." },
 };
 static const size_t TABLE_SIZE = sizeof(TABLE) / sizeof(TABLE[0]);
 
@@ -218,11 +297,11 @@ static const char NEXT_HOP_NAME[] = "rgnode_reply_route_next_hop";
 static const char NEXT_HOP_HELP[] = "The neighbour the reply went through: the start of its transport id, in the next_hop label.";
 
 // ─── A sample: the values of one reply ──────────────────────────────────────
-// Values are packed in the order they were set, and when a reply has no room
-// for all of them it is the last ones set that are left out.
+// Values are packed in the order they were set: those of Group::Every first,
+// then the groups the reply carries (pack_telemetry()).
 class Sample {
 public:
-    static const uint8_t CAPACITY = 64;
+    static const uint8_t CAPACITY = 80;
 
     void set(uint8_t number, int64_t value) {
         if (_count < CAPACITY) {
@@ -267,10 +346,40 @@ static const uint8_t SENSOR_CUSTOM  = 0xFF;
 // the collector reads both (tools/rgnode_telemetry.py).
 static const char    CUSTOM_LABEL[] = "rgnode";
 
-// Packs a sample as Sideband telemetry: a map from sensor number to the
-// sensor's data. Returns the length, or 0 when even the fixed part does not
-// fit. `utc` is Unix seconds.
-inline size_t pack_telemetry(uint8_t* out, size_t capacity, uint32_t utc, const Battery& battery, const Sample& sample) {
+// The groups a reply carries besides Group::Every, in the order they go in.
+struct Groups {
+    uint8_t order[Group::COUNT];
+    uint8_t count = 0;
+    void add(uint8_t group) { if (count < Group::COUNT) { order[count++] = group; } }
+};
+
+// What went in a reply: how many values, and which groups, a bit each
+// (1 << group); Group::Every's only when all of its values went.
+struct Packed {
+    uint16_t values = 0;
+    uint8_t  groups = 0;
+};
+
+namespace detail {
+// One entry of the custom sensor's map, or none when it does not fit with
+// the nil that ends the sensor after the map.
+inline bool pack_value(LxmfLite::Writer& w, uint8_t number, int64_t value) {
+    const size_t before = w.mark();
+    w.unsigned_int(number);
+    w.signed_int(value);
+    if (!w.ok() || w.room() < 1) {
+        w.rewind(before);
+        return false;
+    }
+    return true;
+}
+}
+
+namespace detail {
+// pack_telemetry(), and with `by_group` false every value is taken to be
+// of Group::Every.
+inline size_t pack(uint8_t* out, size_t capacity, uint32_t utc, const Battery& battery, const Sample& sample,
+                   const Groups& groups, Packed* packed, bool by_group) {
     LxmfLite::Writer w(out, capacity);
     w.map(battery.known ? 3 : 2);
 
@@ -297,22 +406,123 @@ inline size_t pack_telemetry(uint8_t* out, size_t capacity, uint32_t utc, const 
     w.str(CUSTOM_LABEL, sizeof(CUSTOM_LABEL) - 1);
     w.array(2);
     const size_t values_at = w.map16();
-    uint16_t packed = 0;
-    for (uint8_t i = 0; i < sample.count() && w.ok(); i++) {
-        const size_t before = w.mark();
-        w.unsigned_int(sample.number(i));
-        w.signed_int(sample.value(i));
-        // The icon's nil comes after the map.
-        if (!w.ok() || w.room() < 1) {
-            w.rewind(before);
-            break;
-        }
-        packed++;
+    auto group_at = [&](uint8_t i) { return by_group ? group_of(sample.number(i)) : (uint8_t)Group::Every; };
+
+    Packed went;
+    bool every = w.ok();
+    for (uint8_t i = 0; i < sample.count() && every; i++) {
+        if (group_at(i) != Group::Every) { continue; }
+        if (pack_value(w, sample.number(i), sample.value(i))) { went.values++; }
+        else { every = false; }
     }
-    w.set_map16(values_at, packed);
+    if (every) {
+        went.groups |= 1u << Group::Every;
+        for (uint8_t g = 0; g < groups.count; g++) {
+            const uint8_t group = groups.order[g];
+            if (group == Group::Every || group >= Group::COUNT || (went.groups & (1u << group))) { continue; }
+            const size_t before = w.mark();
+            uint16_t values = 0;
+            bool whole = true;
+            for (uint8_t i = 0; i < sample.count() && whole; i++) {
+                if (group_at(i) != group) { continue; }
+                if (pack_value(w, sample.number(i), sample.value(i))) { values++; }
+                else { whole = false; }
+            }
+            if (whole) {
+                went.values += values;
+                went.groups |= 1u << group;
+            }
+            else { w.rewind(before); }
+        }
+    }
+    w.set_map16(values_at, went.values);
+    // The icon's nil comes after the map.
     w.nil();
+    if (packed) { *packed = went; }
     return w.ok() ? w.size() : 0;
 }
+}
+
+// Packs a sample as Sideband telemetry: a map from sensor number to the
+// sensor's data. The values of Group::Every go first, in the order set, as
+// many as fit; then, if all of those did, each of `groups` in turn, whole: a
+// group that does not fit in the room left is left out, and the next one
+// tried. Returns the length, or 0 when even the fixed part does not fit.
+// `utc` is Unix seconds.
+inline size_t pack_telemetry(uint8_t* out, size_t capacity, uint32_t utc, const Battery& battery, const Sample& sample,
+                             const Groups& groups, Packed* packed = nullptr) {
+    return detail::pack(out, capacity, utc, battery, sample, groups, packed, true);
+}
+
+// Every value in the order set, whatever its group, as many as fit: those
+// set last are the ones left out.
+inline size_t pack_telemetry(uint8_t* out, size_t capacity, uint32_t utc, const Battery& battery, const Sample& sample) {
+    return detail::pack(out, capacity, utc, battery, sample, Groups(), nullptr, false);
+}
+
+// ─── What a requester's replies carry ───────────────────────────────────────
+// The responder keeps one Schedule for each requester (TelemetryResponder.h).
+// The settings go in the first reply after the node starts, the first after
+// they change, the next after a reply that carried them went
+// unacknowledged, and otherwise in every SETTINGS_EVERY-th. Of the two
+// groups of counters, the one left out of more replies in a row goes first,
+// so that when only one fits they take turns.
+class Schedule {
+public:
+    static const uint8_t SETTINGS_EVERY = 4;
+
+    // A check on a group's values, to see them change (not for security).
+    static uint32_t digest(const Sample& sample, uint8_t group) {
+        uint32_t h = 2166136261u;   // FNV-1a
+        for (uint8_t i = 0; i < sample.count(); i++) {
+            if (group_of(sample.number(i)) != group) { continue; }
+            uint8_t bytes[9];
+            bytes[0] = sample.number(i);
+            const uint64_t v = (uint64_t)sample.value(i);
+            for (uint8_t b = 0; b < 8; b++) { bytes[1 + b] = (uint8_t)(v >> (8 * b)); }
+            for (uint8_t b = 0; b < sizeof(bytes); b++) { h = (h ^ bytes[b]) * 16777619u; }
+        }
+        return h;
+    }
+
+    // The groups of the next reply. last_lost: the last reply to this
+    // requester went in a packet and was not acknowledged.
+    Groups plan(const Sample& sample, bool last_lost) const {
+        Groups groups;
+        if (settings_due(digest(sample, Group::Settings), last_lost)) { groups.add(Group::Settings); }
+        if (_waited[Group::Network] > _waited[Group::Radio]) { groups.add(Group::Network); groups.add(Group::Radio); }
+        else { groups.add(Group::Radio); groups.add(Group::Network); }
+        return groups;
+    }
+
+    // A reply went with these groups (Packed::groups); `settings` is the
+    // digest of the settings it was planned with.
+    void sent(uint8_t groups, uint32_t settings) {
+        _last_had_settings = groups & (1u << Group::Settings);
+        if (_last_had_settings) {
+            _settings_sent = true;
+            _settings = settings;
+            _since_settings = 0;
+        }
+        else if (_since_settings < 255) { _since_settings++; }
+        for (uint8_t group = Group::Radio; group < Group::COUNT; group++) {
+            if (groups & (1u << group)) { _waited[group] = 0; }
+            else if (_waited[group] < 255) { _waited[group]++; }
+        }
+    }
+
+private:
+    bool settings_due(uint32_t settings, bool last_lost) const {
+        return !_settings_sent || settings != _settings || (last_lost && _last_had_settings)
+               || _since_settings + 1 >= SETTINGS_EVERY;
+    }
+
+    bool     _settings_sent = false;
+    bool     _last_had_settings = false;
+    uint32_t _settings = 0;
+    uint8_t  _since_settings = 0;           // replies since the last that carried them
+    uint8_t  _waited[Group::COUNT] = {};    // replies in a row a group was left out of
+};
 
 } // namespace Metrics
 
