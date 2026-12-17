@@ -385,6 +385,15 @@ Filtered at reception as above, so thousands of backbone destinations never
 reach the path table. Only registered when WiFi is enabled and a backbone
 is configured.
 
+Some backbones block a public IP address after repeated short connections.
+RGNode counts sessions shorter than 25 seconds for each backbone IP address.
+After four such sessions, RGNode waits 12 hours before it tries that address
+again. A stable connection resets the retry delay. The count resets only
+after 12 hours without a short session.
+
+RGNode saves the counts in non-volatile storage (NVS). The timer uses the
+running time that Reticulum saves. Time with the power off does not count.
+
 ### Optional Local TCP Server
 
 When both WiFi and the local TCP server are enabled, a TCP server on the WiFi network allows local Reticulum nodes to connect. Announces are forwarded freely to and from local TCP clients (matching standard Reticulum transport node behaviour). Also registered as a local-client interface so Transport forwards announces, link packets, and proofs to connected clients.

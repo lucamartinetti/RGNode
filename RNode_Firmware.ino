@@ -1426,6 +1426,7 @@ void setup() {
       reticulum.start();
 #ifdef FIREWALL_MODE
       identity_keep::keep(identity_copy);
+      backbone::history.load();
 #endif
 
 #ifdef FIREWALL_MODE

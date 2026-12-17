@@ -29,7 +29,8 @@
 #include <Transport.h>
 #include <Bytes.h>
 #include "ResourceMonitor.h"
-#include "Backoff.h"
+#include <Utilities/OS.h>
+#include "BackboneSessions.h"
 
 // ─── TCP Interface Configuration ─────────────────────────────────────────────
 #define TCP_IF_DEFAULT_PORT      4242
@@ -205,19 +206,7 @@ public:
         if (_resolve_job) { TcpResolveJob::release(_resolve_job); _resolve_job = nullptr; }
         _connect_step = ConnectStep::Idle;
         for (int i = 0; i < TCP_IF_MAX_CLIENTS; i++) {
-            if (_clients[i].active) {
-                // Force RST to free lwIP PCBs immediately (no TIME_WAIT)
-                int fd = _clients[i].client.fd();
-                if (fd >= 0) {
-                    struct linger lin;
-                    lin.l_onoff = 1;
-                    lin.l_linger = 0;
-                    setsockopt(fd, SOL_SOCKET, SO_LINGER, &lin, sizeof(lin));
-                }
-                _clients[i].client.stop();
-                _clients[i].client = WiFiClient();
-                _clients[i].active = false;
-            }
+            if (_clients[i].active) _cleanup_client(i, "stopped");
         }
         if (_server) {
             _server->end();
@@ -246,7 +235,7 @@ public:
             uint32_t now = millis();
             if (_connect_step != ConnectStep::Idle) {
                 _connect_continue();
-            } else if (_reconnect.due(now)) {
+            } else if (_reconnect.due(now) && (!_resume_at || RNS::Utilities::OS::ltime() >= _resume_at)) {
                 if (WiFi.status() == WL_CONNECTED || ethernet_usb::has_address()) {
                     _connect_client();
                 } else {
@@ -417,6 +406,20 @@ private:
     void _cleanup_client(int idx, const char* reason) {
         TcpClient& c = _clients[idx];
         if (!c.active) return;
+
+        if (_mode == TCP_IF_MODE_CLIENT) {
+            const uint64_t now = RNS::Utilities::OS::ltime();
+            if (backbone::ended_early(_reconnect, now - _connected_at, millis())) {
+                const uint32_t count = backbone::history.record(_resolved_ip, now);
+                if (!backbone::history.save()) {
+                    ethernet_usb::log_line("[TcpIF] Cannot save short sessions to NVS");
+                }
+                _resume_at = backbone::history.paused_until(_resolved_ip, now);
+                ethernet_usb::logf("[TcpIF] %s: %u short sessions, retry in %lus\r\n",
+                                   _target_host, (unsigned)count,
+                                   (unsigned long)((_resume_at ? backbone::window_ms : _reconnect.interval_ms) / 1000));
+            }
+        }
 
         uint32_t heap_before = ESP.getFreeHeap();
 
@@ -668,6 +671,15 @@ private:
 
     // Opens a non-blocking socket and starts the connect.
     void _connect_start(uint32_t ip) {
+        // Check both cached and freshly resolved IPs, including the first
+        // connection after a restart. No socket opens during a pause.
+        const uint64_t now = RNS::Utilities::OS::ltime();
+        _resume_at = backbone::history.paused_until(ip, now);
+        if (_resume_at) {
+            ethernet_usb::logf("[TcpIF] %s paused for %lus after short sessions\r\n",
+                               _target_host, (unsigned long)((_resume_at - now + 999) / 1000));
+            return;
+        }
         int fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (fd < 0) { _connect_attempt_failed(); return; }
         fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK);
@@ -795,7 +807,7 @@ private:
         _clients[0].no_room_since = 0;
         _clients[0].frames_dropped = 0;
         _num_clients = 1;
-        _reconnect.succeeded(millis());
+        _connected_at = RNS::Utilities::OS::ltime();
         // Say who this node is, first thing on a new connection
         // (RETICULUM_BEHAVIOUR.md §14); Transport::loop() sends it.
         _wants_tunnel = true;
@@ -825,6 +837,8 @@ private:
     int         _num_clients;
     uint32_t    _last_keepalive;
     backoff::Backoff _reconnect;
+    uint64_t    _connected_at = 0;
+    uint64_t    _resume_at = 0;    // Reticulum milliseconds, zero when not paused
     uint32_t    _read_timeout;
     uint32_t    _resolved_ip;      // IPv4, network order; 0: look the name up
     bool        _started;
