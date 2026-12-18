@@ -4,13 +4,18 @@
 // without a board (tests/host_node/stamp_interop.py; CONTRACT_TESTS.md,
 // "Network stamps, on a host").
 //
-//   host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]
-//             [--announce-interval SECONDS]
+//   host_node --lan HOST:PORT [--radio BITRATE] [--lan2 HOST:PORT] [--wan HOST:PORT] [--keep DIR]
+//             [--telemetry ADDRESS[,ADDRESS...]] [--announce-interval SECONDS]
 //             [--update ADDRESS[,ADDRESS] --release-key HEX --slots DIR [--board NAME]]
 //
 // --lan connects a LAN-side interface, registered as LoRa and Bluetooth are;
-// --wan a backbone interface, which a LoRa-only node does not have. Both
-// speak Reticulum's TCP framing (HDLC). With
+// --wan a backbone interface, which a LoRa-only node does not have. All
+// speak Reticulum's TCP framing (HDLC). With --radio the LAN side says of
+// itself what the firmware's LoRa interface says: 508 bytes and no larger
+// link MTU, so a link request goes on without one, and that bitrate. --lan2
+// connects a second LAN-side interface, registered as a board's own TCP
+// server is: where a host's Reticulum connects to a gateway whose --lan
+// side is its radio. With
 // --keep the node keeps its identity and its announce stamps in DIR, as a
 // board keeps them in flash; without it every run is a new node. With
 // --telemetry it answers telemetry requests from those LXMF addresses
@@ -145,6 +150,14 @@ public:
         _FIXED_MTU = true;
         _bitrate = 10000000;
         _announce_cap = 2.0;
+    }
+
+    // As the firmware's LoRa interface says of itself (RNode_Firmware.ino):
+    // 508 bytes, no larger link MTU, a slow link.
+    void like_a_radio(uint32_t bitrate) {
+        _HW_MTU = 508;
+        _FIXED_MTU = false;
+        _bitrate = bitrate;
     }
 
     bool start() override {
@@ -556,13 +569,18 @@ static volatile sig_atomic_t stopping = 0;
 static void stop(int) { stopping = 1; }
 
 int main(int argc, char** argv) {
+    std::string lan2_host;
+    int lan2_port = 0;
     std::string lan_host, wan_host, telemetry_requesters, update_updaters, release_key, slots_dir, board_name = "host_node";
     int lan_port = 0, wan_port = 0;
+    uint32_t radio_bitrate = 0;                 // > 0: the LAN side says of itself what LoRa says
     uint32_t telemetry_announce_interval = 0;   // 0: as a board, every two hours
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--lan")) { host_and_port(argv[i + 1], lan_host, lan_port); }
         else if (!strcmp(argv[i], "--wan")) { host_and_port(argv[i + 1], wan_host, wan_port); }
+        else if (!strcmp(argv[i], "--lan2")) { host_and_port(argv[i + 1], lan2_host, lan2_port); }
         else if (!strcmp(argv[i], "--keep")) { keep_dir = argv[i + 1]; }
+        else if (!strcmp(argv[i], "--radio")) { radio_bitrate = (uint32_t)atoi(argv[i + 1]); }
         else if (!strcmp(argv[i], "--telemetry")) { telemetry_requesters = argv[i + 1]; }
         else if (!strcmp(argv[i], "--announce-interval")) { telemetry_announce_interval = (uint32_t)atoi(argv[i + 1]); }
         else if (!strcmp(argv[i], "--update")) { update_updaters = argv[i + 1]; }
@@ -571,7 +589,8 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--board")) { board_name = argv[i + 1]; }
     }
     if (!lan_port) {
-        fprintf(stderr, "usage: host_node --lan HOST:PORT [--wan HOST:PORT] [--keep DIR] [--telemetry ADDRESS[,ADDRESS...]]\n"
+        fprintf(stderr, "usage: host_node --lan HOST:PORT [--radio BITRATE] [--lan2 HOST:PORT] [--wan HOST:PORT] [--keep DIR]\n"
+                        "                 [--telemetry ADDRESS[,ADDRESS...]]\n"
                         "                 [--update ADDRESS[,ADDRESS] --release-key HEX --slots DIR [--board NAME]]\n");
         return 2;
     }
@@ -588,11 +607,24 @@ int main(int argc, char** argv) {
     // LoRa is, the backbone as a backbone slot is, then Reticulum started
     // with transport and the probe destination on.
     TcpLink* lan_link = new TcpLink("LanLink", lan_host, lan_port);
+    if (radio_bitrate > 0) { lan_link->like_a_radio(radio_bitrate); }
     RNS::Interface lan = lan_link;
     lan.mode(RNS::Type::Interface::MODE_FULL);
     RNS::Transport::register_interface(lan);
     RNS::Transport::register_local_client_interface(lan);
 
+    // A second LAN-side interface, registered as a board's own TCP server
+    // is (RNode_Firmware.ino, "LocalTcpInterface"): where a host's rnsd
+    // connects to a gateway.
+    TcpLink* lan2_link = nullptr;
+    RNS::Interface lan2 = {RNS::Type::NONE};
+    if (lan2_port) {
+        lan2_link = new TcpLink("LocalTcpInterface", lan2_host, lan2_port);
+        lan2 = lan2_link;
+        lan2.mode(RNS::Type::Interface::MODE_FULL);
+        RNS::Transport::register_interface(lan2);
+        RNS::Transport::register_local_client_interface(lan2);
+    }
     TcpLink* wan_link = nullptr;
     RNS::Interface wan = {RNS::Type::NONE};
     if (wan_port) {
@@ -607,7 +639,7 @@ int main(int argc, char** argv) {
     // so the announce a board makes as it starts goes out on LoRa only. Here
     // both links stand in for the radio as well: connected first, so that
     // announce is heard on them.
-    if (!lan_link->start() || (wan_link && !wan_link->start())) { return 1; }
+    if (!lan_link->start() || (wan_link && !wan_link->start()) || (lan2_link && !lan2_link->start())) { return 1; }
 
 #ifdef HOST_NODE_HAS_STAMPS
     if (!keep_dir.empty()) { RNS::Transport::set_stamp_store(load_stamp, save_stamp); }
