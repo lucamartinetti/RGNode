@@ -47,6 +47,7 @@ static const size_t   MANIFEST_AREA      = 2 * BLOCK_SIZE;
 static const size_t   MANIFEST_MAX       = MANIFEST_AREA - HEADER_LENGTH;
 static const uint8_t  FORMAT             = 1;
 static const uint8_t  PAYLOAD_XZ_DETOOLS = 1;     // an xz stream holding a detools sequential patch
+static const uint8_t  PAYLOAD_XZ_DETOOLS_ADDRESSES = 2;   // the same after an address map (FwAddressMap.h)
 // A manifest's signature is made over this text, then the SHA-256 of the body.
 static const char     SIGN_CONTEXT[]     = "RGNode firmware manifest 1";   // with its ending zero
 static const size_t   SIGN_CONTEXT_LENGTH = sizeof(SIGN_CONTEXT);
@@ -99,6 +100,7 @@ struct Manifest {
     bool     delta;                    // the payload is a difference from a base image
     uint32_t base_size;
     uint8_t  base_hash[HASH_LENGTH];
+    uint8_t  payload_format;           // PAYLOAD_XZ_DETOOLS or PAYLOAD_XZ_DETOOLS_ADDRESSES
     uint32_t payload_size;
     uint32_t patch_size;               // the payload decompressed
     uint32_t blocks;
@@ -265,11 +267,15 @@ inline Verdict read_manifest(const uint8_t* bytes, size_t length,
     const uint32_t required = (1UL << 2) | (1UL << 3) | (1UL << 5) | (1UL << 6) | (1UL << 9) |
                               (1UL << 10) | (1UL << 11) | (1UL << 12) | (1UL << 13);
     if ((seen & required) != required) { return Verdict::Malformed; }
-    if (payload_format != PAYLOAD_XZ_DETOOLS || block_size != BLOCK_SIZE) { return Verdict::UnknownFormat; }
+    if ((payload_format != PAYLOAD_XZ_DETOOLS && payload_format != PAYLOAD_XZ_DETOOLS_ADDRESSES) ||
+        block_size != BLOCK_SIZE) { return Verdict::UnknownFormat; }
+    m.payload_format = (uint8_t)payload_format;
     if (m.sequence == 0 || m.image_size == 0 || m.payload_size == 0 || m.patch_size == 0) { return Verdict::Malformed; }
     if (has_base_size != has_base_hash) { return Verdict::Malformed; }
     m.delta = has_base_hash;
     if (m.delta && m.base_size == 0) { return Verdict::Malformed; }
+    // An address map is for a base image: there is none in a whole image.
+    if (m.payload_format == PAYLOAD_XZ_DETOOLS_ADDRESSES && !m.delta) { return Verdict::Malformed; }
     m.blocks = blocks_of(m.payload_size);
     if (block_hashes_length != (size_t)m.blocks * BLOCK_HASH_LENGTH) { return Verdict::Malformed; }
 

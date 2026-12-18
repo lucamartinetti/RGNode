@@ -3,7 +3,8 @@
 
     rgnode_bundle.py keygen KEYFILE              a new release key; prints its public key
     rgnode_bundle.py pubkey KEYFILE              the public key of a release key, for the nodes' setup pages
-    rgnode_bundle.py make --key KEYFILE --board BOARD --sequence N --new NEW.bin [--base OLD.bin] -o FILE
+    rgnode_bundle.py make --key KEYFILE --board BOARD --sequence N --new NEW.bin [--base OLD.bin]
+                          [--address-aware] -o FILE
     rgnode_bundle.py inspect FILE                what a bundle says
     rgnode_bundle.py verify FILE --pubkey HEX [--base OLD.bin] [--new NEW.bin]
 
@@ -12,6 +13,11 @@ signed manifest and a payload. With --base the payload is the difference
 between the two images, which is what goes over LoRa; without it, it is the
 whole new image. NEW.bin and OLD.bin are app images as PlatformIO builds them
 (rgnode_heltec_v4.bin), not the merged images the flashers write.
+
+With --address-aware a difference is made against the old image with its
+addresses rewritten to where things sit in the new one, which is several
+times smaller when code has moved. Only a node whose firmware knows payload
+format 2 takes such a bundle; an older one refuses it when it is offered.
 
 A node takes a bundle only when its manifest is signed by a release key the
 node was given, names the node's board, carries a sequence number higher than
@@ -23,6 +29,7 @@ bundle. FIRMWARE_UPDATE.md in the RGNode repository has the formats.
 """
 
 import argparse
+import bisect
 import getpass
 import hashlib
 import io
@@ -42,6 +49,7 @@ KEY_ID_LENGTH = 8
 UPDATE_ID_LENGTH = 4
 PIECE_SIZE = 256                    # bytes of payload in one LXMF message
 PAYLOAD_XZ_DETOOLS = 1              # an xz stream holding a detools sequential patch
+PAYLOAD_XZ_DETOOLS_ADDRESSES = 2    # an xz stream holding an address map, then a detools sequential patch
 XZ_DICTIONARY = 64 * 1024           # what the node's decoder is given
 BOARD_MAX = 24
 LABEL_MAX = 32
@@ -226,6 +234,303 @@ def apply_patch(base, patch):
     return result.getvalue()
 
 
+# ─── Address-aware differences (payload format 2) ───────────────────────────
+# New code moves what is behind it, and every call, constant load and stored
+# address that points across the move changes: most of a plain difference is
+# that. Here the node first rewrites the addresses in its own image to where
+# the same things sit in the new one, from a short map the payload starts
+# with, and the patch is made against that rewritten image.
+#
+# The rewriting is a fixed rule over the image's bytes (AddressMap.rewrite,
+# FwAddressMap.h in the firmware), the same on both sides. It need not find
+# every address, nor only addresses: what it gets wrong the patch puts right,
+# and the image that comes out is checked against the manifest's hash as ever.
+ADDRESS_MAP_MAGIC = b"RGA\x01"
+ADDRESS_CHUNK = 4096                # a region is rewritten in pieces of this size, each on its own
+ADDRESS_REGIONS_MAX, ADDRESS_RANGES_MAX, ADDRESS_MOVES_MAX = 16, 16, 1024
+REGION_WORDS, REGION_CODE = 0, 1    # stored addresses only; or Xtensa instructions too
+ESP_IMAGE_MAGIC, ESP_CHIP_ESP32S3 = 0xE9, 9
+ESP32S3_CODE = ((0x42000000, 0x44000000), (0x40370000, 0x403E0000))    # flash and RAM a program runs from
+ESP32S3_RAM = (0x3FC88000, 0x3FD00000)
+_U32 = 0xFFFFFFFF
+
+
+class AddressMap:
+    """What a node needs to rewrite its image: where the image's regions are
+    loaded, which values count as addresses, and how far things moved."""
+
+    def __init__(self, regions, ranges, moves):
+        self.regions = sorted(regions)      # (offset in the image, size, address of its first byte, kind)
+        self.ranges = list(ranges)          # (low, high): a value from low up to high is taken for an address
+        self.moves = sorted(moves)          # (address, shift): from this address on, things moved by shift
+        self._starts = [move[0] for move in self.moves]
+
+    def pack(self):
+        parts = [ADDRESS_MAP_MAGIC, struct.pack("<HHHH", len(self.regions), len(self.ranges), len(self.moves), 0)]
+        parts += [struct.pack("<IIII", *region) for region in self.regions]
+        parts += [struct.pack("<II", *one) for one in self.ranges]
+        parts += [struct.pack("<Ii", *move) for move in self.moves]
+        return b"".join(parts)
+
+    @classmethod
+    def unpack(cls, data, base_size):
+        """The map at the start of `data` and its length, checked as a node checks it."""
+        if len(data) < 12 or data[:4] != ADDRESS_MAP_MAGIC:
+            raise BundleError("the difference does not start with an address map")
+        regions, ranges, moves, zero = struct.unpack_from("<HHHH", data, 4)
+        if zero or regions > ADDRESS_REGIONS_MAX or ranges > ADDRESS_RANGES_MAX or moves > ADDRESS_MOVES_MAX:
+            raise BundleError("an address map larger than a node takes")
+        size = 12 + 16 * regions + 8 * ranges + 8 * moves
+        if len(data) < size:
+            raise BundleError("the address map is cut short")
+        at = 12
+        regions = [struct.unpack_from("<IIII", data, at + 16 * i) for i in range(regions)]
+        at += 16 * len(regions)
+        ranges = [struct.unpack_from("<II", data, at + 8 * i) for i in range(ranges)]
+        at += 8 * len(ranges)
+        moves = [struct.unpack_from("<Ii", data, at + 8 * i) for i in range(moves)]
+        end = 0
+        for offset, length, _, kind in regions:
+            if offset < end or length == 0 or length > base_size or offset > base_size - length or kind > REGION_CODE:
+                raise BundleError("the address map's regions are not in order inside the base image")
+            end = offset + length
+        if any(low >= high for low, high in ranges):
+            raise BundleError("the address map has an empty range")
+        if any(moves[i][0] >= moves[i + 1][0] for i in range(len(moves) - 1)):
+            raise BundleError("the address map's moves are not in order")
+        return cls(regions, ranges, moves), size
+
+    def shift(self, address):
+        at = bisect.bisect_right(self._starts, address) - 1
+        return self.moves[at][1] if at >= 0 else 0
+
+    def is_address(self, value):
+        for low, high in self.ranges:
+            if low <= value < high:
+                return True
+        return False
+
+    def rewrite_chunk(self, data, address, kind):
+        """A chunk of a region as the node rewrites it; `address` is where its first byte is loaded."""
+        out = bytearray(data)
+        size = len(data)
+        taken = bytearray(size)
+        shift, is_address = self.shift, self.is_address
+        # Stored addresses: every aligned word whose value is an address.
+        for at in range((-address) & 3, size - 3, 4):
+            value = data[at] | data[at + 1] << 8 | data[at + 2] << 16 | data[at + 3] << 24
+            if is_address(value):
+                taken[at] = taken[at + 1] = taken[at + 2] = taken[at + 3] = 1
+                moved = shift(value)
+                if moved:
+                    out[at:at + 4] = struct.pack("<I", (value + moved) & _U32)
+        if kind != REGION_CODE:
+            return bytes(out)
+        # Instructions, one after the other from the start of the chunk: the
+        # calls and the constant loads, which name their target by its
+        # distance. A stored address is stepped over a byte at a time.
+        at = 0
+        while at + 3 <= size:
+            if taken[at]:
+                at += 1
+                continue
+            op0 = data[at] & 15
+            if (op0 == 5 or op0 == 1) and not (taken[at + 1] or taken[at + 2]):
+                pc = (address + at) & _U32
+                new_pc = (pc + shift(pc)) & _U32
+                if op0 == 5:        # CALL0, CALL4, CALL8, CALL12: 18 bits, in words, from the next aligned word
+                    word = data[at] | data[at + 1] << 8 | data[at + 2] << 16
+                    offset = word >> 6
+                    if offset & 0x20000:
+                        offset -= 0x40000
+                    target = ((pc & ~3) + 4 + (offset << 2)) & _U32
+                    if is_address(target):
+                        distance = ((target + shift(target)) & _U32) - ((new_pc & ~3) + 4)
+                        if distance % 4 == 0:
+                            new_offset = distance // 4
+                            if new_offset != offset and -0x20000 <= new_offset < 0x20000:
+                                word = (word & 0x3F) | ((new_offset & 0x3FFFF) << 6)
+                                out[at], out[at + 1], out[at + 2] = word & 255, word >> 8 & 255, word >> 16
+                else:               # L32R: 16 bits, in words, always backwards
+                    offset = data[at + 1] | data[at + 2] << 8
+                    target = (((pc + 3) & ~3) + ((offset - 0x10000) << 2)) & _U32
+                    if is_address(target):
+                        distance = ((target + shift(target)) & _U32) - ((new_pc + 3) & ~3)
+                        if distance % 4 == 0:
+                            new_offset = distance // 4 + 0x10000
+                            if new_offset != offset and 0 <= new_offset < 0x10000:
+                                out[at + 1], out[at + 2] = new_offset & 255, new_offset >> 8
+            at += 2 if op0 >= 8 else 3
+        return bytes(out)
+
+    def rewrite(self, base):
+        """The base image with its addresses rewritten."""
+        out = bytearray(base)
+        for offset, size, address, kind in self.regions:
+            for at in range(0, size, ADDRESS_CHUNK):
+                length = min(ADDRESS_CHUNK, size - at)
+                start = offset + at
+                out[start:start + length] = self.rewrite_chunk(base[start:start + length], (address + at) & _U32, kind)
+        return bytes(out)
+
+
+def image_regions(image):
+    """The segments of an ESP32-S3 app image as regions: (offset, size, address, kind)."""
+    if len(image) < 24 or image[0] != ESP_IMAGE_MAGIC or struct.unpack_from("<H", image, 12)[0] != ESP_CHIP_ESP32S3:
+        raise BundleError("an address-aware difference needs ESP32-S3 app images")
+    regions = []
+    at = 24
+    for _ in range(image[1]):
+        if at + 8 > len(image):
+            raise BundleError("the image's segments run past its end")
+        address, size = struct.unpack_from("<II", image, at)
+        at += 8
+        if at + size > len(image):
+            raise BundleError("the image's segments run past its end")
+        if size:
+            kind = REGION_CODE if any(low <= address < high for low, high in ESP32S3_CODE) else REGION_WORDS
+            regions.append((at, size, address, kind))
+        at += size
+    if not regions or len(regions) > ADDRESS_REGIONS_MAX:
+        raise BundleError("an image of %d segments" % len(regions))
+    return regions
+
+
+def _moves(samples, least):
+    """From (address, shift) samples in address order: where the shift changes. A shift seen fewer than
+    `least` times in a row is left out."""
+    runs = []
+    for address, shift in samples:
+        if runs and runs[-1][1] == shift:
+            runs[-1][2] += 1
+        else:
+            runs.append([address, shift, 1])
+    moves = []
+    for address, shift, count in runs:
+        if count >= least and (not moves or moves[-1][1] != shift):
+            moves.append((address, shift))
+    return moves
+
+
+def _moves_of_regions(old, old_regions, new, new_regions, window=16):
+    """How the contents of the old image's regions moved, from stretches of bytes found once in each image.
+    A stretch is looked for in every region of its kind, not in the region at the same place in the list:
+    the build tool cuts the segments that go to RAM where it suits the image's layout, so two images of one
+    firmware need not have the same segments in the same order."""
+    samples = []
+    for kind in (REGION_WORDS, REGION_CODE):
+        step = 4 if kind == REGION_CODE else 1
+        seen, twice = {}, set()
+        for offset, size, address, region_kind in old_regions:
+            if region_kind != kind:
+                continue
+            for at in range((-address) % step, size - window + 1, step):
+                key = old[offset + at:offset + at + window]
+                if key in seen:
+                    twice.add(key)
+                else:
+                    seen[key] = address + at
+        for offset, size, address, region_kind in new_regions:
+            if region_kind != kind:
+                continue
+            at = (-address) % step
+            while at <= size - window:
+                key = new[offset + at:offset + at + window]
+                found = seen.get(key)
+                if found is not None and key not in twice:
+                    samples.append((found, (address + at) - found))
+                    at += window
+                else:
+                    at += step
+    samples.sort()
+    moves = _moves(samples, 2)
+    # What is behind a region did not move with it, unless another region goes on from there.
+    starts = {address for _, _, address, _ in old_regions}
+    ends = sorted({address + size for _, size, address, _ in old_regions} - starts)
+    out = []
+    for move in sorted(moves + [(end, None) for end in ends], key=lambda move: (move[0], move[1] is not None)):
+        if move[1] is None:
+            out.append((move[0], 0))
+        elif out and out[-1][0] == move[0]:
+            out[-1] = move
+        else:
+            out.append(move)
+    return out
+
+
+def _moves_of_ram(old, old_regions, new, new_regions, address_map, ram):
+    """How the variables without bytes in the image (the bss) moved, from the stored addresses pointing at them:
+    the same stored address in the new image says where its variable is now."""
+    def place(regions, address):
+        for offset, size, start, _ in regions:
+            if start <= address and address + 4 <= start + size:
+                return offset + (address - start)
+        return None
+    in_image = [(address, address + size) for _, size, address, _ in old_regions]
+    samples = []
+    for offset, size, address, _ in old_regions:
+        for at in range((-address) & 3, size - 3, 4):
+            value = struct.unpack_from("<I", old, offset + at)[0]
+            if not ram[0] <= value < ram[1] or any(low <= value < high for low, high in in_image):
+                continue
+            there = place(new_regions, (address + at + address_map.shift(address + at)) & _U32)
+            if there is None:
+                continue
+            now = struct.unpack_from("<I", new, there)[0]
+            if ram[0] <= now < ram[1]:
+                samples.append((value, now - value))
+    samples.sort()
+    return _moves(samples, 3)
+
+
+def _fewer_moves(moves, most):
+    """At most `most` of the moves: those that say the least are left out, each the one that holds for the
+    shortest stretch of addresses, which then goes with the move in front of it."""
+    moves = list(moves)
+    while len(moves) > most:
+        spans = [moves[i + 1][0] - moves[i][0] for i in range(len(moves) - 1)]
+        del moves[spans.index(min(spans))]
+    return moves
+
+
+def make_address_map(old, new, rounds=3):
+    """The address map from `old` to `new`, and `old` rewritten with it. Each round matches the image as
+    rewritten so far, which finds more: a stretch holding addresses matches only once they are right."""
+    old_regions, new_regions = image_regions(old), image_regions(new)
+    ranges = [(address, address + size) for _, size, address, _ in old_regions] + [ESP32S3_RAM]
+    rewritten = old
+    address_map = None
+    for _ in range(rounds):
+        moves = _moves_of_regions(rewritten, old_regions, new, new_regions)
+        address_map = AddressMap(old_regions, ranges, moves)
+        moves = sorted(moves + _moves_of_ram(old, old_regions, new, new_regions, address_map, ESP32S3_RAM))
+        merged = []
+        for move in moves:
+            if merged and merged[-1][0] == move[0]:
+                merged[-1] = move
+            elif not merged or merged[-1][1] != move[1]:
+                merged.append(move)
+        address_map = AddressMap(old_regions, ranges, _fewer_moves(merged, ADDRESS_MOVES_MAX))
+        rewritten = address_map.rewrite(old)
+    return address_map, rewritten
+
+
+def make_address_aware_patch(base, new):
+    """An address map and the detools patch from the rewritten `base` to `new`: payload format 2."""
+    address_map, rewritten = make_address_map(base, new)
+    return address_map.pack() + make_patch(rewritten, new)
+
+
+def apply_payload(base, patch, payload_format):
+    """The image a decompressed payload gives from `base`."""
+    if payload_format == PAYLOAD_XZ_DETOOLS:
+        return apply_patch(base, patch)
+    if payload_format != PAYLOAD_XZ_DETOOLS_ADDRESSES:
+        raise BundleError("payload format %r is not one this tool knows" % payload_format)
+    address_map, size = AddressMap.unpack(patch, len(base))
+    return apply_patch(address_map.rewrite(base), patch[size:])
+
+
 def compress(patch):
     filters = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": XZ_DICTIONARY}]
     return lzma.compress(patch, format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC32, filters=filters)
@@ -291,7 +596,7 @@ class Bundle:
         return cls(data[start:start + length], data[start + length:])
 
 
-def make_bundle(private_key, board, sequence, new, base=b"", label=""):
+def make_bundle(private_key, board, sequence, new, base=b"", label="", payload_format=PAYLOAD_XZ_DETOOLS):
     """A signed bundle from `base` (empty: a whole image) to `new`."""
     if not 1 <= sequence <= 0xFFFFFFFF:
         raise BundleError("the sequence number is between 1 and 4294967295")
@@ -299,10 +604,17 @@ def make_bundle(private_key, board, sequence, new, base=b"", label=""):
         raise BundleError("the board name takes 1 to %d bytes, the label at most %d" % (BOARD_MAX, LABEL_MAX))
     if not new:
         raise BundleError("the new image is empty")
-    patch = make_patch(base, new)
-    if apply_patch(base, patch) != new:
-        raise BundleError("the difference does not give back the new image")
+    if payload_format == PAYLOAD_XZ_DETOOLS_ADDRESSES:
+        if not base:
+            raise BundleError("an address-aware difference needs a base image")
+        patch = make_address_aware_patch(base, new)
+    elif payload_format == PAYLOAD_XZ_DETOOLS:
+        patch = make_patch(base, new)
+    else:
+        raise BundleError("payload format %r is not one this tool makes" % payload_format)
     payload = compress(patch)
+    if apply_payload(base, patch, payload_format) != new:
+        raise BundleError("the difference does not give back the new image")
     if decompress(payload) != patch:
         raise BundleError("the payload does not decompress to the difference")
     fields = {
@@ -312,7 +624,7 @@ def make_bundle(private_key, board, sequence, new, base=b"", label=""):
         K_LABEL: label,
         K_IMAGE_SIZE: len(new),
         K_IMAGE_HASH: hashlib.sha256(new).digest(),
-        K_PAYLOAD_FORMAT: PAYLOAD_XZ_DETOOLS,
+        K_PAYLOAD_FORMAT: payload_format,
         K_PAYLOAD_SIZE: len(payload),
         K_PATCH_SIZE: len(patch),
         K_BLOCK_SIZE: BLOCK_SIZE,
@@ -340,7 +652,8 @@ def check_bundle(bundle, public_key, base=None, new=None):
     fields = bundle.fields
     if fields.get(K_FORMAT) != FORMAT:
         raise BundleError("manifest format %r, not %d" % (fields.get(K_FORMAT), FORMAT))
-    if fields.get(K_PAYLOAD_FORMAT) != PAYLOAD_XZ_DETOOLS or fields.get(K_BLOCK_SIZE) != BLOCK_SIZE:
+    payload_format = fields.get(K_PAYLOAD_FORMAT)
+    if payload_format not in (PAYLOAD_XZ_DETOOLS, PAYLOAD_XZ_DETOOLS_ADDRESSES) or fields.get(K_BLOCK_SIZE) != BLOCK_SIZE:
         raise BundleError("a payload format or block size this tool does not know")
     if fields.get(K_PAYLOAD_SIZE) != len(bundle.payload):
         raise BundleError("the payload is %d bytes, the manifest says %r" % (len(bundle.payload), fields.get(K_PAYLOAD_SIZE)))
@@ -350,10 +663,12 @@ def check_bundle(bundle, public_key, base=None, new=None):
     if fields.get(K_PATCH_SIZE) != len(patch):
         raise BundleError("the difference is %d bytes, the manifest says %r" % (len(patch), fields.get(K_PATCH_SIZE)))
     is_delta = K_BASE_HASH in fields
+    if payload_format == PAYLOAD_XZ_DETOOLS_ADDRESSES and not is_delta:
+        raise BundleError("an address-aware payload without a base image")
     if base is not None:
         if is_delta and (len(base) != fields.get(K_BASE_SIZE) or hashlib.sha256(base).digest() != fields[K_BASE_HASH]):
             raise BundleError("the base image is not the one the bundle starts from")
-        image = apply_patch(base if is_delta else b"", patch)
+        image = apply_payload(base if is_delta else b"", patch, payload_format)
         if len(image) != fields.get(K_IMAGE_SIZE) or hashlib.sha256(image).digest() != fields.get(K_IMAGE_HASH):
             raise BundleError("applying the bundle does not give the image the manifest names")
         if new is not None and image != new:
@@ -377,6 +692,8 @@ def describe(bundle):
     ]
     if K_BASE_HASH in fields:
         lines.append("from the image  %s bytes, SHA-256 %s" % (fields.get(K_BASE_SIZE), fields[K_BASE_HASH].hex()))
+        if fields.get(K_PAYLOAD_FORMAT) == PAYLOAD_XZ_DETOOLS_ADDRESSES:
+            lines.append("difference      address-aware (payload format 2): for nodes whose firmware knows it")
     else:
         lines.append("from the image  none: this is a whole image")
     lines += [
@@ -446,9 +763,18 @@ def command_pubkey(args):
 
 def command_make(args):
     key = _load_key(args)
-    bundle = make_bundle(key, args.board, args.sequence, _read(args.new),
-                         base=_read(args.base) if args.base else b"", label=args.label or "")
-    check_bundle(bundle, public_bytes(key), base=_read(args.base) if args.base else b"", new=_read(args.new))
+    base = _read(args.base) if args.base else b""
+    new = _read(args.new)
+    bundle = make_bundle(key, args.board, args.sequence, new, base=base, label=args.label or "")
+    if args.address_aware:
+        if not base:
+            raise BundleError("--address-aware is for a difference: give --base")
+        aware = make_bundle(key, args.board, args.sequence, new, base=base, label=args.label or "",
+                            payload_format=PAYLOAD_XZ_DETOOLS_ADDRESSES)
+        # A change that moves nothing is as small without the map.
+        if len(aware.payload) < len(bundle.payload):
+            bundle = aware
+    check_bundle(bundle, public_bytes(key), base=base, new=new)
     with open(args.output, "wb") as handle:
         handle.write(bundle.to_bytes())
     print(describe(bundle))
@@ -489,6 +815,9 @@ def main(argv=None):
     make.add_argument("--new", required=True, help="the new app image")
     make.add_argument("--base", help="the app image the nodes run now; without it the bundle holds the whole image")
     make.add_argument("--label", help="a name for people, such as the version")
+    make.add_argument("--address-aware", action="store_true",
+                      help="make the difference address-aware (payload format 2) when that is smaller; "
+                           "only for nodes whose firmware knows the format")
     make.add_argument("-o", "--output", required=True)
     make.set_defaults(run=command_make)
 

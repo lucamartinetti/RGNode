@@ -146,7 +146,7 @@ RFC 9124 asks of a firmware manifest:
 | 6 | image hash | its SHA-256 |
 | 7 | base size | only in a difference: the size of the image it starts from |
 | 8 | base hash | only in a difference: that image's SHA-256 |
-| 9 | payload format | 1: an xz stream holding a detools patch |
+| 9 | payload format | 1: an xz stream holding a detools patch. 2: the same with an address map in front of the patch, for a difference only ("An address-aware difference") |
 | 10 | payload size | |
 | 11 | patch size | the payload decompressed |
 | 12 | block size | 4096 |
@@ -172,6 +172,134 @@ the manifest names.
 Between RTNode releases a difference has been 1 to 10 % of the image
 (FIRMWARE_UPDATE_PLAN.md, "Sizes and airtime").
 
+### What makes a difference large, and the link order
+
+A difference is much larger than the change it carries. Between 2.0.7 and
+2.0.8 about 8 KB of code was new, and the difference was 116 KB, 92 % of it
+for program code that had only moved: new code pushes everything behind it
+to other addresses, and every call, every constant load and every stored
+address that points across such a move changes with it.
+
+The framework's linker script puts a program's own objects first, so each
+release moved nearly all of the libraries too (9,700 functions, by about 30
+different amounts). The release builds (`custom_link_order =
+libraries_first` in platformio.ini, done by `link_order.py`) put the
+libraries first and the firmware's own code, constants and variables after
+them, so the libraries stay where they are from one release to the next.
+2.0.7 and 2.0.8 built that way differ by 68.8 KB where they differed by
+116.0 KB: 41 % less. A single added line changes little either way (22.9 KB
+to 20.1 KB): there it is the firmware's own code that moves.
+
+- The first update from an image in the old order to one in the new order
+  moves everything once: 150.8 KB for 2.0.8, more than a release.
+- `link_order.py` changes a copy of the framework's `sections.ld` in the
+  build directory and stops the build when that script does not look as it
+  expects, as it may after a framework update.
+
+### An address-aware difference (payload format 2)
+
+What is left of a difference after that is the firmware's own code moving:
+one added line was still 20 KB. In payload format 2 the node first rewrites
+the addresses in its own image to where the same things sit in the new one,
+and the patch is made against the image rewritten so. The xz stream then
+holds an **address map** and, behind it, a detools patch as before; the
+patch size in the manifest is that of both.
+
+| | 2.0.7 to 2.0.8 | 2.0.8 with one line added |
+|---|---|---|
+| format 1, the framework's link order | 116.0 KB | 22.9 KB |
+| format 1, libraries first | 68.8 KB | 20.1 KB |
+| format 2, the framework's link order | 69.7 KB | 4.9 KB |
+| format 2, libraries first | 43.8 KB | 4.2 KB |
+
+The released V4 images as they are, in the framework's link order (the
+whole bundle file, with its manifest):
+
+| | Format 1 | Format 2 |
+|---|---|---|
+| 2.0.2 to 2.0.3 | 140.6 KB | 84.6 KB |
+| 2.0.3 to 2.0.4 | 96.6 KB | 45.9 KB |
+| 2.0.4 to 2.0.5 | 123.8 KB | 73.9 KB |
+| 2.0.5 to 2.0.6 | 153.2 KB | 96.1 KB |
+| 2.0.6 to 2.0.7 | 64.0 KB | 22.9 KB |
+| 2.0.7 to 2.0.8 | 116.7 KB | 70.3 KB |
+
+The map, all numbers little-endian:
+
+| Bytes | |
+|---|---|
+| 4 | `RGA` and the byte 1 |
+| 2, 2, 2 | how many regions (16 at most), ranges (16) and moves (1024) follow |
+| 2 | 0 |
+| 16 each | a **region** of the base image: its offset in the image, its size, the address its first byte is loaded at, and its kind (0: data; 1: Xtensa code). In rising order, none empty, none past the base image, none overlapping |
+| 8 each | a **range**: a value from its low end up to, and not with, its high end counts as an address |
+| 8 each | a **move**: an address, and how far (signed) everything from that address on has moved. By rising address. Before the first move nothing moved |
+
+The rule, the same in `FwAddressMap.h` and in `rgnode_bundle.py`. A region
+is taken in chunks of 4096 bytes from its start, each chunk on its own, so
+that any part of the image can be rewritten without the parts before it. In
+a chunk:
+
+1. **Stored addresses.** Every 4-byte word that starts at an address
+   divisible by 4 and lies whole in the chunk: when its value is an address
+   (in a range), the shift for that value is added to it, and its bytes are
+   *taken*.
+2. **Instructions**, in a region of kind 1, from the start of the chunk
+   while 3 bytes are left. A taken byte is stepped over. Otherwise the low
+   4 bits of the byte say what stands there: 5 is a call (`CALL0`, `CALL4`,
+   `CALL8`, `CALL12`), 1 a constant load (`L32R`), and 8 or more an
+   instruction of 2 bytes; everything else has 3. For a call or a load none
+   of whose 3 bytes is taken, the target is worked out as the processor
+   does; when it is an address, the distance in the instruction is set to
+   what leads from where the instruction is now (its address and its shift)
+   to where the target is now (the target and its shift), if that is a
+   whole number of words and fits the instruction.
+
+Bytes outside every region stay as they are.
+
+The rule looks at bytes and does not know where a function starts. It need
+not: it does not have to find every address, nor only addresses. What it
+misses or gets wrong is in the patch, and the image that comes out is
+compared with the manifest's hash as any other. A map therefore cannot make
+a node start a wrong image; a map that is not in order (the table above), or
+missing, makes the build fail (reason 10).
+
+`rgnode_bundle.py make --address-aware` finds the moves by itself, from the
+two images: stretches of 16 bytes that occur once in each give where the
+contents of a region went; the stored addresses of variables that have no
+bytes in the image (the bss) give how those moved; and the matching is done
+again on the image as rewritten so far, three rounds, because a stretch
+with addresses in it matches only once they are right. A stretch is looked
+for in every region of its kind, by address: the build tool cuts what goes
+to RAM into segments where it suits the image's layout in flash, so two
+builds of one firmware need not have the same segments in the same order.
+When there are more moves than a map holds, the ones that hold for the
+shortest stretches of addresses are left out. It needs ESP32-S3 app images.
+It makes the plain difference as well and keeps the smaller bundle: a
+change that moves nothing is as small without a map.
+
+- **Only for nodes whose firmware knows format 2.** An older node refuses
+  the offer (reason 4) and keeps running; nothing is sent to it. Updates
+  *to* the first release with format 2 are format 1.
+- While it builds, the node keeps the map (8.6 KB at most; 2 KB for a
+  release) and one chunk (4.6 KB) in memory, beside what format 1 needs.
+- The self-test at the start of a trial builds a small address-aware
+  bundle too, so an image whose rewriting does not work is not confirmed.
+- The node gives detools the first 8 bytes of the patch at once
+  (`Builder::feed`). detools' C library works out how much patch follows
+  its header (5 bytes for an image of this size) from where the header ends
+  in the bytes it was just given; with the header in two parts it expects
+  more patch than there is and calls a good patch corrupt at its very end.
+  The stream comes out of the decompression in parts that end anywhere.
+  With format 1 the header is the stream's first bytes and never came in
+  two parts; behind a map it can, and did: one of 28 pairs of real images
+  failed to build on the host for this reason (reason 10) before the node
+  collected the bytes. `tools/rgnode_bundle.py` applies a bundle with
+  detools' Python code, which does not have the fault, so it is
+  `tests/native/fw_real_images.sh OLD.bin NEW.bin` that says whether a
+  node builds a bundle: run it for the images of a release before its
+  bundles go out.
+
 ### Making one
 
 ```
@@ -179,6 +307,7 @@ tools/rgnode_bundle.py keygen release.key          # once; asks for a passphrase
 tools/rgnode_bundle.py pubkey release.key          # the public key, for the nodes' setup pages
 tools/rgnode_bundle.py make --key release.key --board heltec_v4 --sequence 12 --label v2.1.0 \
       --base v2.0.0/rgnode_heltec_v4.bin --new v2.1.0/rgnode_heltec_v4.bin -o v2.1.0-from-v2.0.0.rgfw
+tools/rgnode_bundle.py make ... --address-aware ...  # for nodes that know payload format 2: several times smaller
 tools/rgnode_bundle.py inspect v2.1.0-from-v2.0.0.rgfw
 tools/rgnode_bundle.py verify v2.1.0-from-v2.0.0.rgfw --pubkey <64 hex digits> --base v2.0.0/rgnode_heltec_v4.bin
 ```
@@ -333,7 +462,8 @@ and read back; if not it is dropped, and the next status says so.
 ### Building
 
 With every block stored the node decompresses the payload and applies the
-patch, reading the base from the running image and writing the new image to
+patch, reading the base from the running image (in payload format 2: as the
+address map in front of the patch rewrites it) and writing the new image to
 the start of the unused slot, a sector for each pass of the main loop. Then
 it reads the image back and compares its SHA-256 with the manifest's. Only
 then is the update ready.
@@ -346,9 +476,10 @@ starts and for how long, sets the unused slot to start next, answers, and
 restarts a few seconds later.
 
 The new image runs **on trial**. It runs a self-test of the update code (a
-signed manifest read and a changed one refused, a small payload built into
-the image it is to give, a sector of the staging area written and read
-back) and works as usual. It takes no offers.
+signed manifest read and a changed one refused, two small payloads, a plain
+and an address-aware one, each built into the image it is to give, a sector
+of the staging area written and read back) and works as usual. It takes no
+offers.
 
 - `confirm`, for the update that was started, with the self-test passed:
   the image is kept, and its sequence number is the node's from now on.
@@ -930,6 +1061,16 @@ No board is needed for any of these.
 - `tests/native/run.sh` builds and runs `test_fw_bundle.cpp` and
   `test_fw_receiver.cpp` with the others, with the address and
   undefined-behaviour sanitizers on. They need `libsodium`.
+  - `tests/native/fw_random_programs.sh [COUNT [SEED]]` has the node's code
+    build address-aware bundles of generated program pairs (random sizes,
+    segments cut and ordered alike or not, forwards and backwards, and now
+    and then an image that has nothing of its base), each twice: as the
+    firmware reads the stream and a few bytes at a time. 2,100 pairs with
+    three seeds (2026-12-18): all built as meant.
+  - `test_fw_receiver_pieces.cpp` is `test_fw_receiver.cpp` once more with a
+    build that reads the payload a byte at a time and takes five bytes of
+    patch at a time (`FWUPDATE_BUILD_IN_SIZE`, `FWUPDATE_BUILD_OUT_SIZE`),
+    so that the address map and the patch's header arrive in parts.
   - The manifests and messages are `rgnode_bundle.py`'s and LXMF's own
     (`fw_vectors.py make`); what the node's code writes is read back by LXMF
     (`test_fw_bundle --emit | fw_vectors.py check`).
@@ -944,6 +1085,21 @@ No board is needed for any of these.
     of thousands of messages, restarts and power cuts in random order, in
     which the node must never start a slot that does not hold the image a
     signed manifest names.
+  - An address-aware update (payload format 2) between two made-up
+    programs laid out as an ESP32-S3 image, of which the second has a
+    function, a text and a variable more: built byte for byte, also after
+    a restart in the middle; ten bundles, properly signed, whose map or
+    payload is wrong in one way each (no map, only a map, a region past
+    the image, moves out of order, a map that does not fit the patch, …):
+    nothing is built or started.
+- `tests/native/test_fw_address_map.cpp`: the rule on chunks
+  `rgnode_bundle.py` rewrote (calls, loads and stored addresses mixed,
+  chunks that start off a word or are a few bytes long, the end of the
+  address space, every value an address): the same bytes come out. Maps
+  not in order are not taken. `fw_vectors.py chunks 20000 |
+  test_fw_address_map --check` does the same on random maps and chunks,
+  with moves that are not whole words and addresses at both ends of the
+  address space.
 - `tests/native/test_node_settings.cpp`, with the others: every kind of
   value taken and refused; a change confirmed, not confirmed in time,
   cancelled, and ended by a restart during its trial; a change refused whole
@@ -953,9 +1109,11 @@ No board is needed for any of these.
   settings_table.py` checks that the firmware, the updater and the table
   above have the same settings.
 - `tests/native/fw_real_images.sh OLD.bin NEW.bin ...` runs real app images
-  through the same code on a flash the size of a V4's: the difference and
-  the whole image, in 256-byte pieces, compared byte for byte with NEW.bin.
-  Six pairs of releases from v1.0.49 to v1.0.54 pass.
+  through the same code on a flash the size of a V4's: the difference, the
+  address-aware difference and the whole image, in 256-byte pieces,
+  compared byte for byte with NEW.bin. Six pairs of releases from v1.0.49
+  to v1.0.54 pass; 2.0.7 to 2.0.8 in both link orders, and 2.0.8 with a
+  line added, pass with the address-aware difference.
 - `tests/host_node/run_update.sh` builds the node's transport and update
   code for the host, on a board whose flash is two files, and runs
   `tools/rgnode_update.py` against it over Python Reticulum and LXMF
@@ -984,7 +1142,9 @@ No board is needed for any of these.
   an image on trial given up after a power cycle (on a board whose OTA data
   held nothing yet), after a crash, and when its trial runs out; a confirmed
   image still there after a power cycle; going back with the manifest alone;
-  a whole image; what the board refuses; and a flasher's update on a board
+  a whole image; what the board refuses; signed address-aware bundles whose
+  map is not the patch's or is not in order, which fail without a wrong
+  image and without memory lost; and a flasher's update on a board
   that runs from its second slot, which starts with the boot slot record and
   not without. Then the whole firmware, started once: without a radio,
   settings or a network it gets as far as its setup portal, which says the
@@ -1000,7 +1160,10 @@ No board is needed for any of these.
   million inputs) found no fault. That is a short run, not the day the plan
   asks for.
 - `tests/update_checks.py` checks the two tools without Reticulum: bundles
-  made, read back and changed in any byte; the release key's file; a status
+  made, read back and changed in any byte; address-aware bundles from small
+  programs shaped as app images (`tests/native/fw_programs.py`), among them
+  images whose segments are cut and ordered differently, maps that are wrong
+  and still give the image, and a map that is full; the release key's file; a status
   and an info read from bytes; the time a message is on air; the updater's
   way through a transfer with pieces lost; and its lost and late answers
   ("Lost and late answers").

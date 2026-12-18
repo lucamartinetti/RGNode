@@ -203,6 +203,8 @@ The config portal activates automatically on:
 
 When active, the device creates a WiFi access point named **`RGNode-Setup`**. It is an open network unless [Setup Access](#-setup-access) says otherwise: then it asks for a passphrase, either one the node made, which is on the display, or your own. A captive portal should appear automatically when you connect; if not, browse to `http://10.0.0.1`.
 
+Select **Save & Reboot** to review the settings you changed. The table shows the previous and new values. Passwords and passphrases show only whether they will be set, replaced or removed. **Cancel** returns to the form with your edits intact. Select **Save & Reboot** in the dialog to save and restart the node. You can also confirm a restart without changing any settings.
+
 ### Config Page Options
 
 The web form's sections include:

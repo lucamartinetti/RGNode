@@ -81,6 +81,10 @@ int main() {
     auto& lora = node.add("lora");
     auto& wan = node.add("wan", true);
     node.start();
+    // A cheap stamp on path requests. One waits for its stamp for 15 seconds
+    // and is then given up, and on a slow machine the full stamp was not
+    // always made in that time: the test is not about hashing speed.
+    RNS::Transport::path_request_stamp_value(RNS::NetStamp::cost(4));
 
     // Two destinations on the LoRa side: a neighbour, and one 3 hops away.
     RNS::Identity near_identity, far_identity;

@@ -18,7 +18,9 @@
 //  hashing and building are done a small step for each call of loop().
 //
 //  The payload is an xz stream (lib/xz-embedded) holding a detools patch
-//  (lib/detools).
+//  (lib/detools); in payload format 2 an address map comes before the patch,
+//  and the patch reads the base image as that map rewrites it
+//  (FwAddressMap.h).
 // ─────────────────────────────────────────────────────────────────────────────
 #ifndef FW_RECEIVER_H
 #define FW_RECEIVER_H
@@ -28,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "FwAddressMap.h"
 #include "FwBundle.h"
 #include "FwSelfTestVectors.h"
 #include "lib/detools/rgnode/detools_rgnode.h"
@@ -57,6 +60,15 @@ static const uint16_t TRIAL_MINUTES_DEFAULT = FWUPDATE_TRIAL_MINUTES;
 #define FWUPDATE_TRIAL_MINUTES_MIN 5
 #endif
 static const uint16_t TRIAL_MINUTES_MIN     = FWUPDATE_TRIAL_MINUTES_MIN;
+// How much of the payload the build reads at a time, and how much of the
+// patch it takes out of it at a time. A test sets them to a few bytes, so
+// that everything in the stream arrives in parts.
+#ifndef FWUPDATE_BUILD_IN_SIZE
+#define FWUPDATE_BUILD_IN_SIZE 512
+#endif
+#ifndef FWUPDATE_BUILD_OUT_SIZE
+#define FWUPDATE_BUILD_OUT_SIZE 1024
+#endif
 static const uint16_t TRIAL_MINUTES_MAX     = 24 * 60;
 // Below this, and not charging, a node does not start a new image.
 #ifndef FWUPDATE_MIN_BATTERY_MV
@@ -171,6 +183,10 @@ public:
 // each step(). Where the payload and the base image come from and where the
 // image goes is the caller's: the receiver gives it flash, the self-test
 // memory.
+//
+// An address-aware payload (format 2) starts with an address map. The map is
+// kept as it comes out of the stream, and from then on the patch reads the
+// base image a chunk at a time, each rewritten with the map.
 class Builder {
 public:
     struct Io {
@@ -192,8 +208,11 @@ public:
 
     // `sector` is BLOCK_SIZE bytes of the caller's, used until stop().
     bool start(const Io& io, uint32_t payload_size, uint32_t patch_size, uint32_t base_size,
-               uint32_t image_size, uint8_t* sector) {
+               uint32_t image_size, uint8_t* sector, uint8_t payload_format = FwBundle::PAYLOAD_XZ_DETOOLS) {
         stop();
+        if (payload_format != FwBundle::PAYLOAD_XZ_DETOOLS && payload_format != FwBundle::PAYLOAD_XZ_DETOOLS_ADDRESSES) { return false; }
+        _addresses = payload_format == FwBundle::PAYLOAD_XZ_DETOOLS_ADDRESSES;
+        if (_addresses && base_size == 0) { return false; }
         _io = io;
         _payload_size = payload_size;
         _patch_size = patch_size;
@@ -211,7 +230,9 @@ public:
         _in = (uint8_t*)malloc(IN_SIZE);
         _out = (uint8_t*)malloc(OUT_SIZE);
         _patch = (struct detools_apply_patch_t*)malloc(sizeof(struct detools_apply_patch_t));
-        if (_xz == nullptr || _in == nullptr || _out == nullptr || _patch == nullptr || sector == nullptr) {
+        if (_addresses) { _chunk = (uint8_t*)malloc(FwAddressMap::CHUNK + FwAddressMap::CHUNK / 8); }
+        if (_xz == nullptr || _in == nullptr || _out == nullptr || _patch == nullptr || sector == nullptr ||
+            (_addresses && _chunk == nullptr)) {
             stop();
             return false;
         }
@@ -221,7 +242,8 @@ public:
         _buffer.out = _out;
         _buffer.out_pos = 0;
         _buffer.out_size = OUT_SIZE;
-        if (detools_apply_patch_init(_patch, from_read, from_seek, patch_size, to_write, this) != 0) {
+        // With an address map the patch starts where the map ends: feed().
+        if (!_addresses && detools_apply_patch_init(_patch, from_read, from_seek, patch_size, to_write, this) != 0) {
             stop();
             return false;
         }
@@ -246,7 +268,7 @@ public:
             if (_buffer.out_pos > 0) {
                 _patch_fed += _buffer.out_pos;
                 if (_patch_fed > _patch_size) { return fail(); }
-                if (detools_apply_patch_process(_patch, _out, _buffer.out_pos) != 0 || _write_failed) { return fail(); }
+                if (!feed(_out, _buffer.out_pos)) { return fail(); }
                 _buffer.out_pos = 0;
             }
             if (result == XZ_STREAM_END) { return finish(); }
@@ -261,22 +283,88 @@ public:
         free(_in);
         free(_out);
         free(_patch);
+        free(_chunk);
+        free(_map_bytes);
         _xz = nullptr;
         _in = nullptr;
         _out = nullptr;
         _patch = nullptr;
+        _chunk = nullptr;
+        _map_bytes = nullptr;
+        _map = FwAddressMap::Map();
+        _map_fill = 0;
+        _map_size = 0;
+        _chunk_region = -1;
+        _head_fill = 0;
+        _head_given = false;
     }
 
 private:
-    static const size_t IN_SIZE  = 512;
-    static const size_t OUT_SIZE = 1024;
+    static const size_t IN_SIZE  = FWUPDATE_BUILD_IN_SIZE;
+    static const size_t OUT_SIZE = FWUPDATE_BUILD_OUT_SIZE;
 
     Step fail() {
         stop();
         return Step::Failed;
     }
 
+    // What the stream gives out: the patch; for an address-aware payload its
+    // map first.
+    bool feed(const uint8_t* data, size_t size) {
+        while (_addresses && !_map.loaded() && size > 0) {
+            size_t take;
+            if (_map_fill < FwAddressMap::HEAD_SIZE) {
+                take = FwAddressMap::HEAD_SIZE - _map_fill;
+                if (take > size) { take = size; }
+                memcpy(_map_head + _map_fill, data, take);
+                _map_fill += (uint32_t)take;
+                if (_map_fill == FwAddressMap::HEAD_SIZE) {
+                    // The patch follows the map: a payload that is all map has none.
+                    _map_size = (uint32_t)FwAddressMap::size_from_head(_map_head);
+                    if (_map_size == 0 || _map_size >= _patch_size) { return false; }
+                    _map_bytes = (uint8_t*)malloc(_map_size);
+                    if (_map_bytes == nullptr) { return false; }
+                    memcpy(_map_bytes, _map_head, FwAddressMap::HEAD_SIZE);
+                }
+            } else {
+                take = _map_size - _map_fill;
+                if (take > size) { take = size; }
+                memcpy(_map_bytes + _map_fill, data, take);
+                _map_fill += (uint32_t)take;
+            }
+            data += take;
+            size -= take;
+            if (_map_bytes != nullptr && _map_fill == _map_size) {
+                if (!_map.load(_map_bytes, _map_size, _base_size)) { return false; }
+                if (detools_apply_patch_init(_patch, from_read, from_seek, _patch_size - _map_size, to_write, this) != 0) { return false; }
+            }
+        }
+        // detools works out how much patch follows its header (the patch's
+        // kind and the image's size, 6 bytes at most) from where the header
+        // ends in the bytes it was just given: with a header given in two
+        // parts it expects more patch than there is and calls a good patch
+        // corrupt at its end. The stream is cut wherever the decompression
+        // stops, so the patch's first bytes are collected and given at once.
+        if (!_head_given) {
+            const uint32_t patch_size = _patch_size - _map_size;
+            const size_t want = patch_size < sizeof(_head) ? patch_size : sizeof(_head);
+            size_t take = want - _head_fill;
+            if (take > size) { take = size; }
+            memcpy(_head + _head_fill, data, take);
+            _head_fill += (uint8_t)take;
+            data += take;
+            size -= take;
+            if (_head_fill < want) { return true; }
+            _head_given = true;
+            if (_head_fill > 0 && (detools_apply_patch_process(_patch, _head, _head_fill) != 0 || _write_failed)) { return false; }
+        }
+        if (size == 0) { return true; }
+        return detools_apply_patch_process(_patch, data, size) == 0 && !_write_failed;
+    }
+
     Step finish() {
+        // A stream that ended inside the address map held no patch.
+        if (_addresses && !_map.loaded()) { return fail(); }
         // All of the payload was the stream, all of the stream was the patch,
         // and the patch gave an image of the size the manifest names.
         const bool all_used = _payload_at == _payload_size && _buffer.in_pos == _buffer.in_size &&
@@ -297,9 +385,46 @@ private:
     static int from_read(void* arg, uint8_t* out, size_t size) {
         Builder* self = (Builder*)arg;
         if (size > self->_base_size || self->_base_at > self->_base_size - size) { return -1; }
-        if (!self->_io.read_base(self->_io.arg, self->_base_at, out, size)) { return -1; }
+        if (self->_map.loaded()) {
+            if (!self->read_rewritten(self->_base_at, out, size)) { return -1; }
+        } else if (!self->_io.read_base(self->_io.arg, self->_base_at, out, size)) {
+            return -1;
+        }
         self->_base_at += (uint32_t)size;
         return 0;
+    }
+    // The base image as the address map rewrites it. A region is rewritten a
+    // chunk at a time, each chunk on its own, so any part can be read without
+    // the parts before it; the last chunk is kept, as the patch mostly reads
+    // on from where it was. What lies between the regions is read as it is.
+    bool read_rewritten(uint32_t at, uint8_t* out, size_t size) {
+        while (size > 0) {
+            uint32_t next;
+            const int index = _map.region_of(at, next);
+            size_t take;
+            if (index < 0) {
+                take = next - at < size ? next - at : size;
+                if (!_io.read_base(_io.arg, at, out, take)) { return false; }
+            } else {
+                const FwAddressMap::Region region = _map.region((uint16_t)index);
+                const uint32_t in_region = at - region.offset;
+                const uint32_t start = in_region - in_region % FwAddressMap::CHUNK;
+                const uint32_t length = region.size - start < FwAddressMap::CHUNK ? region.size - start : FwAddressMap::CHUNK;
+                if (_chunk_region != index || _chunk_start != start) {
+                    _chunk_region = -1;
+                    if (!_io.read_base(_io.arg, region.offset + start, _chunk, length)) { return false; }
+                    _map.rewrite_chunk(_chunk, length, region.address + start, region.kind, _chunk + FwAddressMap::CHUNK);
+                    _chunk_region = index;
+                    _chunk_start = start;
+                }
+                take = start + length - in_region < size ? start + length - in_region : size;
+                memcpy(out, _chunk + (in_region - start), take);
+            }
+            at += (uint32_t)take;
+            out += take;
+            size -= take;
+        }
+        return true;
     }
     static int from_seek(void* arg, int offset) {
         Builder* self = (Builder*)arg;
@@ -341,6 +466,18 @@ private:
     struct xz_dec* _xz = nullptr;
     struct xz_buf  _buffer;
     struct detools_apply_patch_t* _patch = nullptr;
+    // For an address-aware payload.
+    bool      _addresses = false;
+    uint8_t   _map_head[FwAddressMap::HEAD_SIZE];
+    uint8_t*  _map_bytes = nullptr;        // the map as the stream gave it; _map reads from it
+    uint32_t  _map_fill = 0, _map_size = 0;
+    FwAddressMap::Map _map;
+    uint8_t*  _chunk = nullptr;            // a rewritten chunk of the base image, and the room to rewrite it in
+    uint8_t   _head[8];                    // the patch's first bytes, given to detools at once
+    uint8_t   _head_fill = 0;
+    bool      _head_given = false;
+    int       _chunk_region = -1;          // which chunk that is: none
+    uint32_t  _chunk_start = 0;
 };
 
 // ─── The receiver ───────────────────────────────────────────────────────────
@@ -843,7 +980,8 @@ private:
         _reason = Reason::None;
         const Builder::Io io = { this, read_payload, read_base, write_image };
         if (!_builder.start(io, _manifest.payload_size, _manifest.patch_size,
-                            _manifest.delta ? _manifest.base_size : 0, _manifest.image_size, _block)) {
+                            _manifest.delta ? _manifest.base_size : 0, _manifest.image_size, _block,
+                            _manifest.payload_format)) {
             _state = State::Failed;
             _reason = Reason::Memory;
         }
@@ -1005,17 +1143,23 @@ private:
 // ─── The self-test ──────────────────────────────────────────────────────────
 namespace detail {
     struct SelfTestIo {
+        const uint8_t* payload;
+        size_t   payload_size;
+        const uint8_t* base;
+        size_t   base_size;
         uint8_t* image;
         size_t   image_room;
     };
-    inline bool self_test_payload(void*, uint32_t offset, uint8_t* out, size_t length) {
-        if (offset > sizeof(FwSelfTest::PAYLOAD) || length > sizeof(FwSelfTest::PAYLOAD) - offset) { return false; }
-        memcpy(out, FwSelfTest::PAYLOAD + offset, length);
+    inline bool self_test_payload(void* arg, uint32_t offset, uint8_t* out, size_t length) {
+        SelfTestIo* io = (SelfTestIo*)arg;
+        if (offset > io->payload_size || length > io->payload_size - offset) { return false; }
+        memcpy(out, io->payload + offset, length);
         return true;
     }
-    inline bool self_test_base(void*, uint32_t offset, uint8_t* out, size_t length) {
-        if (offset > sizeof(FwSelfTest::BASE) || length > sizeof(FwSelfTest::BASE) - offset) { return false; }
-        memcpy(out, FwSelfTest::BASE + offset, length);
+    inline bool self_test_base(void* arg, uint32_t offset, uint8_t* out, size_t length) {
+        SelfTestIo* io = (SelfTestIo*)arg;
+        if (offset > io->base_size || length > io->base_size - offset) { return false; }
+        memcpy(out, io->base + offset, length);
         return true;
     }
     inline bool self_test_image(void* arg, uint32_t offset, const uint8_t* data, size_t length) {
@@ -1024,44 +1168,55 @@ namespace detail {
         memcpy(io->image + offset, data, length);
         return true;
     }
+    // A signed bundle of one block is read, and its payload gives the image
+    // its manifest names. `sector` and `image` are BLOCK_SIZE bytes each.
+    inline bool self_test_bundle(const uint8_t* manifest_bytes, size_t manifest_size, uint32_t sequence, uint8_t payload_format,
+                                 const uint8_t* payload, size_t payload_size, const uint8_t* base, size_t base_size,
+                                 uint8_t* sector, uint8_t* image) {
+        uint8_t keys[1][PUBLIC_KEY_LENGTH];
+        memcpy(keys[0], FwSelfTest::PUBLIC_KEY, PUBLIC_KEY_LENGTH);
+        FwBundle::Manifest manifest;
+        if (FwBundle::read_manifest(manifest_bytes, manifest_size, keys, 1, manifest) != FwBundle::Verdict::Good) { return false; }
+        if (manifest.sequence != sequence || manifest.payload_format != payload_format || manifest.payload_size != payload_size ||
+            !manifest.delta || manifest.base_size != base_size || manifest.blocks != 1 || manifest.image_size > BLOCK_SIZE) { return false; }
+        if (!FwBundle::block_matches(manifest, 0, payload, payload_size)) { return false; }
+        SelfTestIo memory = { payload, payload_size, base, base_size, image, BLOCK_SIZE };
+        const Builder::Io io = { &memory, self_test_payload, self_test_base, self_test_image };
+        Builder builder;
+        if (!builder.start(io, manifest.payload_size, manifest.patch_size, manifest.base_size, manifest.image_size, sector,
+                           manifest.payload_format)) { return false; }
+        Builder::Step step = Builder::Step::More;
+        for (int i = 0; i < 64 && step == Builder::Step::More; i++) { step = builder.step(); }
+        if (step != Builder::Step::Done) { return false; }
+        uint8_t hash[HASH_LENGTH];
+        FwBundle::sha256(image, manifest.image_size, hash);
+        return FwBundle::same(hash, manifest.image_hash, HASH_LENGTH);
+    }
 }
 
 inline bool Receiver::self_test() {
-    // A signed manifest is read, and the same manifest with a bit changed is not.
-    uint8_t keys[1][PUBLIC_KEY_LENGTH];
-    memcpy(keys[0], FwSelfTest::PUBLIC_KEY, PUBLIC_KEY_LENGTH);
-    FwBundle::Manifest manifest;
-    if (FwBundle::read_manifest(FwSelfTest::MANIFEST, sizeof(FwSelfTest::MANIFEST), keys, 1, manifest) != FwBundle::Verdict::Good) { return false; }
-    if (manifest.sequence != FwSelfTest::SEQUENCE || manifest.payload_size != sizeof(FwSelfTest::PAYLOAD) ||
-        !manifest.delta || manifest.base_size != sizeof(FwSelfTest::BASE) || manifest.blocks != 1) { return false; }
-    if (!FwBundle::block_matches(manifest, 0, FwSelfTest::PAYLOAD, sizeof(FwSelfTest::PAYLOAD))) { return false; }
-
     uint8_t* sector = (uint8_t*)malloc(BLOCK_SIZE);
     uint8_t* image = (uint8_t*)malloc(BLOCK_SIZE);
-    bool ok = sector != nullptr && image != nullptr && manifest.image_size <= BLOCK_SIZE &&
-              sizeof(FwSelfTest::MANIFEST) <= BLOCK_SIZE;
+    bool ok = sector != nullptr && image != nullptr && sizeof(FwSelfTest::MANIFEST) <= BLOCK_SIZE;
+
+    // A signed manifest is read, and the same manifest with a bit changed is not.
     if (ok) {
+        uint8_t keys[1][PUBLIC_KEY_LENGTH];
+        memcpy(keys[0], FwSelfTest::PUBLIC_KEY, PUBLIC_KEY_LENGTH);
         memcpy(sector, FwSelfTest::MANIFEST, sizeof(FwSelfTest::MANIFEST));
         sector[sizeof(FwSelfTest::MANIFEST) / 2] ^= 0x01;
         FwBundle::Manifest changed;
         ok = FwBundle::read_manifest(sector, sizeof(FwSelfTest::MANIFEST), keys, 1, changed) != FwBundle::Verdict::Good;
     }
 
-    // The payload gives the image the manifest names.
-    if (ok) {
-        detail::SelfTestIo memory = { image, BLOCK_SIZE };
-        const Builder::Io io = { &memory, detail::self_test_payload, detail::self_test_base, detail::self_test_image };
-        Builder builder;
-        ok = builder.start(io, manifest.payload_size, manifest.patch_size, manifest.base_size, manifest.image_size, sector);
-        Builder::Step step = Builder::Step::More;
-        for (int i = 0; ok && i < 64 && step == Builder::Step::More; i++) { step = builder.step(); }
-        ok = ok && step == Builder::Step::Done;
-        if (ok) {
-            uint8_t hash[HASH_LENGTH];
-            FwBundle::sha256(image, manifest.image_size, hash);
-            ok = FwBundle::same(hash, manifest.image_hash, HASH_LENGTH);
-        }
-    }
+    // A payload gives the image its manifest names: a plain difference, and
+    // an address-aware one.
+    ok = ok && detail::self_test_bundle(FwSelfTest::MANIFEST, sizeof(FwSelfTest::MANIFEST), FwSelfTest::SEQUENCE,
+                                        FwBundle::PAYLOAD_XZ_DETOOLS, FwSelfTest::PAYLOAD, sizeof(FwSelfTest::PAYLOAD),
+                                        FwSelfTest::BASE, sizeof(FwSelfTest::BASE), sector, image);
+    ok = ok && detail::self_test_bundle(FwSelfTest::AWARE_MANIFEST, sizeof(FwSelfTest::AWARE_MANIFEST), FwSelfTest::AWARE_SEQUENCE,
+                                        FwBundle::PAYLOAD_XZ_DETOOLS_ADDRESSES, FwSelfTest::AWARE_PAYLOAD, sizeof(FwSelfTest::AWARE_PAYLOAD),
+                                        FwSelfTest::AWARE_BASE, sizeof(FwSelfTest::AWARE_BASE), sector, image);
 
     // The staging area's last sector takes an erase and a write and gives the
     // bytes back. Only where no update can be stored there.

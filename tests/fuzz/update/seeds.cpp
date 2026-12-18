@@ -16,9 +16,11 @@ static void put(const std::string& path, const std::vector<uint8_t>& bytes) {
 #define BYTES(array) std::vector<uint8_t>(array, array + sizeof(array))
 
 // A payload with the header fuzz_builder.cpp reads in front of it.
-static std::vector<uint8_t> for_builder(uint32_t patch_size, uint32_t image_size, bool with_base, const std::vector<uint8_t>& payload) {
+static std::vector<uint8_t> for_builder(uint32_t patch_size, uint32_t image_size, bool with_base, const std::vector<uint8_t>& payload,
+                                        bool addresses = false) {
     std::vector<uint8_t> out = { (uint8_t)patch_size, (uint8_t)(patch_size >> 8), (uint8_t)(patch_size >> 16),
-                                 (uint8_t)image_size, (uint8_t)(image_size >> 8), (uint8_t)(image_size >> 16), (uint8_t)(with_base ? 1 : 0), 0 };
+                                 (uint8_t)image_size, (uint8_t)(image_size >> 8), (uint8_t)(image_size >> 16),
+                                 (uint8_t)((with_base ? 1 : 0) | (addresses ? 2 : 0)), 0 };
     out.insert(out.end(), payload.begin(), payload.end());
     return out;
 }
@@ -50,5 +52,10 @@ int main(int argc, char** argv) {
     put(d + "/builder/self-test", for_builder(0, 0, true, BYTES(FwSelfTest::PAYLOAD)));
     put(d + "/builder/whole", for_builder(5024, 5000, false, BYTES(FWV_WHOLE_PAYLOAD)));
     put(d + "/builder/delta", for_builder(FWV_DELTA_PATCH_SIZE, FWV_DELTA_IMAGE_SIZE, true, BYTES(FWV_DELTA_PAYLOAD)));
+    put(d + "/builder/address-aware", for_builder(FWV_AWARE_PATCH_SIZE, sizeof(FWV_AWARE_IMAGE), true, BYTES(FWV_AWARE_PAYLOAD), true));
+    for (const FwvBadAddressMap& bad : FWV_BAD_ADDRESS_MAPS) {
+        put(d + "/builder/" + std::string("bad-map-") + std::to_string(&bad - FWV_BAD_ADDRESS_MAPS),
+            for_builder(FWV_AWARE_PATCH_SIZE, sizeof(FWV_AWARE_IMAGE), true, std::vector<uint8_t>(bad.payload, bad.payload + bad.payload_length), true));
+    }
     return 0;
 }

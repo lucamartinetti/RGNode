@@ -21,6 +21,8 @@ import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "native"))
+import fw_programs as programs  # noqa: E402
 import rgnode_bundle as bundles  # noqa: E402
 import rgnode_update as update  # noqa: E402
 
@@ -113,6 +115,108 @@ def bundle_checks(work):
     wrong = _quietly(lambda: bundles.main(["verify", out, "--pubkey", public.hex()]))
     check("keygen, make, verify on the command line", (quiet, made, verified) == (0, 0, 0) and wrong == 1, "%s" % ((quiet, made, verified, wrong),))
     return delta, base, new
+
+
+def address_aware_checks(work):
+    """Payload format 2: an address map in front of the difference."""
+    key = bundles.private_key_from_seed(bytes(range(32)))
+    public = bundles.public_bytes(key)
+    aware_format = bundles.PAYLOAD_XZ_DETOOLS_ADDRESSES
+    base, new = programs.aware_images()
+    plain = bundles.make_bundle(key, "heltec_v4", 5, new, base=base)
+    aware = bundles.make_bundle(key, "heltec_v4", 5, new, base=base, payload_format=aware_format)
+    check("an address-aware difference is smaller than the plain one", len(aware.payload) < 0.9 * len(plain.payload),
+          "%d, %d" % (len(aware.payload), len(plain.payload)))
+    check("it is good, and says its format", refused(lambda: bundles.check_bundle(aware, public, base=base, new=new)) is None
+          and aware.field(bundles.K_PAYLOAD_FORMAT) == aware_format and plain.field(bundles.K_PAYLOAD_FORMAT) == bundles.PAYLOAD_XZ_DETOOLS
+          and "address-aware" in bundles.describe(aware) and "address-aware" not in bundles.describe(plain))
+    patch = bundles.decompress(aware.payload)
+    address_map, size = bundles.AddressMap.unpack(patch, len(base))
+    check("its payload: the map, then a patch for the base rewritten with it",
+          bundles.apply_payload(base, patch, aware_format) == new and bundles.apply_patch(address_map.rewrite(base), patch[size:]) == new
+          and address_map.pack() == patch[:size])
+    check("the same images give the same bundle", bundles.make_bundle(key, "heltec_v4", 5, new, base=base, payload_format=aware_format).to_bytes()
+          == aware.to_bytes())
+    check("not for another base", "base image" in (refused(lambda: bundles.check_bundle(aware, public, base=new)) or ""))
+    check("not without a base", "needs a base" in (refused(lambda: bundles.make_bundle(key, "heltec_v4", 5, new, payload_format=aware_format)) or ""))
+    check("not from images that are no ESP32-S3 app images",
+          "ESP32-S3" in (refused(lambda: bundles.make_bundle(key, "heltec_v4", 5, new, base=images()[0], payload_format=aware_format)) or "")
+          and "ESP32-S3" in (refused(lambda: bundles.make_bundle(key, "heltec_v4", 5, images()[0], base=base, payload_format=aware_format)) or ""))
+    check("a payload format the tool does not know is not made", refused(lambda: bundles.make_bundle(key, "heltec_v4", 5, new, base=base, payload_format=3)) is not None)
+
+    # Nothing the map says can give another image: the patch is made against what the map makes of the base.
+    moves = address_map.moves
+    for name, other in (("a map that says nothing moved", bundles.AddressMap(address_map.regions, address_map.ranges, [])),
+                        ("a map with moves that are not the real ones", bundles.AddressMap(address_map.regions, address_map.ranges,
+                                                                                         [(address, 4 * (i % 7) - 12) for i, (address, _) in enumerate(moves)])),
+                        ("a map without ranges", bundles.AddressMap(address_map.regions, [], moves)),
+                        ("a map that takes everything for code", bundles.AddressMap([(o, n, a, 1) for o, n, a, _ in address_map.regions],
+                                                                                    [(0, 0xFFFFFFFF)], moves))):
+        with_it = other.pack() + bundles.make_patch(other.rewrite(base), new)
+        check("%s still gives the image" % name, bundles.apply_payload(base, with_it, aware_format) == new)
+    for name, wrong in (("no map", patch[size:]), ("a map cut short", patch[:size - 3]), ("a map of another version", b"RGA\x02" + patch[4:]),
+                        ("a map with moves out of order", patch[:size - 16] + patch[size - 8:size] + patch[size - 16:size - 8] + patch[size:]),
+                        ("a map with a region past the base", patch[:12 + 4] + struct.pack("<I", len(base)) + patch[12 + 8:])):
+        check("%s is refused" % name, refused(lambda: bundles.apply_payload(base, wrong, aware_format)) is not None)
+
+    # The build tool cuts and orders an image's segments as suits its layout: the moves are found all the same.
+    _, cut = programs.aware_images(cut=40)
+    aware_cut = bundles.make_bundle(key, "heltec_v4", 5, cut, base=base, payload_format=aware_format)
+    plain_cut = bundles.make_bundle(key, "heltec_v4", 5, cut, base=base)
+    back = bundles.make_bundle(key, "heltec_v4", 6, base, base=cut, payload_format=aware_format)
+    plain_back = bundles.make_bundle(key, "heltec_v4", 6, base, base=cut)
+    check("images whose segments are cut and ordered differently: the moves are found",
+          len(aware_cut.payload) < 0.9 * len(plain_cut.payload) and len(back.payload) < 0.9 * len(plain_back.payload)
+          and len(aware_cut.payload) < len(aware.payload) + 48,
+          "%d against %d plain, back %d against %d; with the same segments %d"
+          % (len(aware_cut.payload), len(plain_cut.payload), len(back.payload), len(plain_back.payload), len(aware.payload)))
+    check("and the bundles are good", refused(lambda: bundles.check_bundle(aware_cut, public, base=base, new=cut)) is None
+          and refused(lambda: bundles.check_bundle(back, public, base=cut, new=base)) is None)
+
+    # A larger program, and one changed in many places.
+    large_base, large_new = programs.aware_images(functions_count=600, seed=5)
+    large = bundles.make_bundle(key, "heltec_v4", 7, large_new, base=large_base, payload_format=aware_format)
+    large_plain = bundles.make_bundle(key, "heltec_v4", 7, large_new, base=large_base)
+    check("a larger program: less than half of the plain difference", len(large.payload) < 0.5 * len(large_plain.payload),
+          "%d, %d" % (len(large.payload), len(large_plain.payload)))
+    most = bundles.ADDRESS_MOVES_MAX
+    try:
+        bundles.ADDRESS_MOVES_MAX = 6                 # more moves than a map holds: the ones that say the most are kept
+        few = bundles.make_bundle(key, "heltec_v4", 7, large_new, base=large_base, payload_format=aware_format)
+    finally:
+        bundles.ADDRESS_MOVES_MAX = most
+    few_moves = bundles.AddressMap.unpack(bundles.decompress(few.payload), len(large_base))[0].moves
+    all_moves = bundles.AddressMap.unpack(bundles.decompress(large.payload), len(large_base))[0].moves
+    check("more moves than a map holds: the map is full, the bundle good and still the smaller",
+          len(all_moves) > 6 == len(few_moves) and refused(lambda: bundles.check_bundle(few, public, base=large_base, new=large_new)) is None
+          and len(large.payload) <= len(few.payload) < len(large_plain.payload),
+          "%d moves kept of %d; %d bytes, %d with all, %d plain" % (len(few_moves), len(all_moves), len(few.payload), len(large.payload), len(large_plain.payload)))
+    same = bundles.make_bundle(key, "heltec_v4", 8, base, base=base, payload_format=aware_format)
+    check("an image onto itself", refused(lambda: bundles.check_bundle(same, public, base=base, new=base)) is None)
+    other_program = programs.program(*programs.program_parts(30, 77))
+    unrelated = bundles.make_bundle(key, "heltec_v4", 9, other_program, base=base, payload_format=aware_format)
+    check("an image that has nothing of the base", refused(lambda: bundles.check_bundle(unrelated, public, base=base, new=other_program)) is None)
+
+    # The command line keeps the smaller of the two.
+    paths = {}
+    for name, content in (("old.bin", base), ("new.bin", new), ("flat-old.bin", images()[0])):
+        paths[name] = os.path.join(work, "aware-" + name)
+        with open(paths[name], "wb") as f:
+            f.write(content)
+    key_path = os.path.join(work, "aware.key")
+    out = os.path.join(work, "aware.rgfw")
+    _quietly(lambda: bundles.main(["keygen", key_path, "--no-passphrase"]))
+    common = ["make", "--key", key_path, "--board", "heltec_v4", "--sequence", "3", "-o", out]
+    made = _quietly(lambda: bundles.main(common + ["--base", paths["old.bin"], "--new", paths["new.bin"], "--address-aware"]))
+    with open(out, "rb") as f:
+        chosen = bundles.Bundle.from_bytes(f.read())
+    check("make --address-aware on the command line", made == 0 and chosen.field(bundles.K_PAYLOAD_FORMAT) == aware_format
+          and len(chosen.payload) == len(aware.payload))
+    made = _quietly(lambda: bundles.main(common + ["--base", paths["old.bin"], "--new", paths["old.bin"], "--address-aware"]))
+    with open(out, "rb") as f:
+        chosen = bundles.Bundle.from_bytes(f.read())
+    check("it keeps the plain difference when that is no larger", made == 0 and chosen.field(bundles.K_PAYLOAD_FORMAT) == bundles.PAYLOAD_XZ_DETOOLS)
+    check("and wants a base", _quietly(lambda: bundles.main(common + ["--new", paths["new.bin"], "--address-aware"])) != 0)
 
 
 def outcome(action):
@@ -736,6 +840,7 @@ def link_checks():
 
 with tempfile.TemporaryDirectory() as work:
     delta, base, new = bundle_checks(work)
+    address_aware_checks(work)
 message_checks()
 transfer_checks(delta)
 ticket_checks()
