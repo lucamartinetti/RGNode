@@ -10,15 +10,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **A link to a node behind a relay.** Two faults kept links from working
-  through a relay on LoRa, where a packet of its own to the same node got
-  there (`RETICULUM_BEHAVIOUR.md` §3):
+- **A link to a node behind a relay.** Two faults that cost a link through
+  a relay on LoRa its packets, where a packet of its own to the same node
+  got there. Both were found and measured on a host, with a channel that
+  models airtime and collisions; on radios the gain is not measured yet
+  (`RETICULUM_BEHAVIOUR.md` §3):
   - At every packet on a link that ended at the node, or on a link between
     others that it heard, the node sent a path request for the link's id,
     which nothing can answer. It went out as the packet came in, which is
     when the other end sends the link's next packet; the two ends of a link
     through a relay do not hear each other, and the frames collided at the
-    relay. The link came up and what followed was lost. No path is asked
+    relay. No path is asked
     for a packet on a link now (`tests/host/test_link_path_request.cpp`).
   - A packet on its way to another relay went into the duplicate filter. A
     node that heard the gateway send a link request to the relay then
