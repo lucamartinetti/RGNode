@@ -212,6 +212,18 @@ patch size in the manifest is that of both.
 | format 2, the framework's link order | 69.7 KB | 4.9 KB |
 | format 2, libraries first | 43.8 KB | 4.2 KB |
 
+The released V4 images as they are, in the framework's link order (the
+whole bundle file, with its manifest):
+
+| | Format 1 | Format 2 |
+|---|---|---|
+| 2.0.2 to 2.0.3 | 140.6 KB | 84.6 KB |
+| 2.0.3 to 2.0.4 | 96.6 KB | 45.9 KB |
+| 2.0.4 to 2.0.5 | 123.8 KB | 73.9 KB |
+| 2.0.5 to 2.0.6 | 153.2 KB | 96.1 KB |
+| 2.0.6 to 2.0.7 | 64.0 KB | 22.9 KB |
+| 2.0.7 to 2.0.8 | 116.7 KB | 70.3 KB |
+
 The map, all numbers little-endian:
 
 | Bytes | |
@@ -1049,6 +1061,12 @@ No board is needed for any of these.
 - `tests/native/run.sh` builds and runs `test_fw_bundle.cpp` and
   `test_fw_receiver.cpp` with the others, with the address and
   undefined-behaviour sanitizers on. They need `libsodium`.
+  - `tests/native/fw_random_programs.sh [COUNT [SEED]]` has the node's code
+    build address-aware bundles of generated program pairs (random sizes,
+    segments cut and ordered alike or not, forwards and backwards, and now
+    and then an image that has nothing of its base), each twice: as the
+    firmware reads the stream and a few bytes at a time. 2,100 pairs with
+    three seeds (2026-12-18): all built as meant.
   - `test_fw_receiver_pieces.cpp` is `test_fw_receiver.cpp` once more with a
     build that reads the payload a byte at a time and takes five bytes of
     patch at a time (`FWUPDATE_BUILD_IN_SIZE`, `FWUPDATE_BUILD_OUT_SIZE`),

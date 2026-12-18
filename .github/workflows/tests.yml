@@ -63,6 +63,8 @@ jobs:
         run: |
           c++ -std=c++17 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/test_fw_address_map" tests/native/test_fw_address_map.cpp -lsodium
           python tests/native/fw_vectors.py chunks 5000 | "$RUNNER_TEMP/test_fw_address_map" --check
+      - name: The node builds address-aware updates of generated programs (as the firmware reads them, and in small pieces)
+        run: tests/native/fw_random_programs.sh 200
       - name: Fuzzing the firmware update code (libFuzzer, 30 s each)
         run: tests/fuzz/update/run.sh 30
 
