@@ -8,6 +8,32 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added
+
+- **Address-aware firmware updates (payload format 2).** Most of what was
+  left of a difference was the firmware's own code moving: every call,
+  constant load and stored address pointing across a move changed. A node
+  can now rewrite the addresses in its running image to where the same
+  things sit in the new one, from a short map at the start of the payload,
+  and the patch is made against that (`FwAddressMap.h`;
+  `rgnode_bundle.py make --address-aware`, which finds the moves from the
+  two images and keeps the plain difference when that is smaller). With
+  the libraries first, 2.0.7 to 2.0.8 is 43.8 KB where it was 116.0 KB, and
+  a release with one line added 4.2 KB where it was 22.9 KB. The image
+  built is checked against the manifest's hash as before, and the
+  self-test of an image on trial builds an address-aware bundle too. Only
+  a node running this firmware or a later one takes such a bundle; an
+  older one refuses the offer ("a format the node does not know"), so the
+  update *to* this release is a plain one. Host tests against the tool's
+  own rewriting (random maps and chunks too), on 28 pairs of real images,
+  on an emulated ESP32-S3, and fuzzed. The pairs of real images found a
+  fault in detools' C library that a patch behind a map can meet (a header
+  given to it in two parts makes it call a good patch corrupt); the node
+  now gives it the header at once, and a test builds everything from a
+  stream that arrives a few bytes at a time.
+  ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "An address-aware
+  difference".)
+
 ### Changed
 
 - **Smaller firmware updates: the libraries first in the image.** A

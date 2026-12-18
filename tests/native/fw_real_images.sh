@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs real app images through the firmware update code on a host: for each
 # pair OLD.bin NEW.bin it has tools/rgnode_bundle.py make and sign a bundle
-# with the difference, and one with the whole of NEW.bin, and has the node's
+# with the difference, one with the address-aware difference (the plain one
+# again where that is not smaller), and one with the whole of NEW.bin, and has the node's
 # code (FwReceiver.h, on a flash that is memory, the size of a Heltec V4's)
 # take each in 256-byte pieces, build the image, and compare it with NEW.bin.
 #
@@ -45,6 +46,9 @@ while [ $# -ge 2 ]; do
     $bundle make --key "$out/key" --board heltec_v4 --sequence $sequence --base "$old" --new "$new" -o "$out/delta" > /dev/null
     printf '  difference: '
     "$out/receiver" "$out/delta" "$public" heltec_v4 "$new" "$old" || status=1
+    $bundle make --key "$out/key" --board heltec_v4 --sequence $sequence --base "$old" --new "$new" --address-aware -o "$out/aware" > /dev/null
+    printf '  address-aware difference (%s bytes, the plain one %s): ' "$(wc -c < "$out/aware")" "$(wc -c < "$out/delta")"
+    "$out/receiver" "$out/aware" "$public" heltec_v4 "$new" "$old" || status=1
     $bundle make --key "$out/key" --board heltec_v4 --sequence $sequence --new "$new" -o "$out/whole" > /dev/null
     printf '  whole:      '
     "$out/receiver" "$out/whole" "$public" heltec_v4 "$new" || status=1

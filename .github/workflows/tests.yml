@@ -59,6 +59,10 @@ jobs:
         run: |
           c++ -std=c++17 -O1 -Ilib/microReticulum/src -o "$RUNNER_TEMP/test_fw_bundle" tests/native/test_fw_bundle.cpp -lsodium
           "$RUNNER_TEMP/test_fw_bundle" --emit | python tests/native/fw_vectors.py check
+      - name: The node rewrites a base image's addresses as the bundle tool does (payload format 2)
+        run: |
+          c++ -std=c++17 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -o "$RUNNER_TEMP/test_fw_address_map" tests/native/test_fw_address_map.cpp -lsodium
+          python tests/native/fw_vectors.py chunks 5000 | "$RUNNER_TEMP/test_fw_address_map" --check
       - name: Fuzzing the firmware update code (libFuzzer, 30 s each)
         run: tests/fuzz/update/run.sh 30
 

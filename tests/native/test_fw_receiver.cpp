@@ -532,6 +532,66 @@ static void test_payload_is_exact() {
     }
 }
 
+// ── An address-aware difference ─────────────────────────────────────────────
+
+// Payload format 2: an address map, then a patch made against the base image
+// as the map rewrites it. The bundle is tools/rgnode_bundle.py's, for two
+// made-up programs of which the second has a function, a text and a variable
+// more (fw_vectors.py).
+static void test_address_aware_update() {
+    const std::vector<uint8_t> base(FWV_AWARE_BASE, FWV_AWARE_BASE + sizeof(FWV_AWARE_BASE));
+    const std::vector<uint8_t> image(FWV_AWARE_IMAGE, FWV_AWARE_IMAGE + sizeof(FWV_AWARE_IMAGE));
+    check(sizeof(FWV_AWARE_PAYLOAD) < FWV_AWARE_PLAIN_PAYLOAD_SIZE, "the address-aware payload is the smaller one");
+    {
+        Board board;
+        board.install(base);
+        board.expected_image = image;
+        Node node(board);
+        Sender sender(FWV_AWARE_MANIFEST, sizeof(FWV_AWARE_MANIFEST), FWV_AWARE_PAYLOAD, sizeof(FWV_AWARE_PAYLOAD));
+        sender.offer(node);
+        check(node.status().state == State::Receiving, "an address-aware update is taken");
+        sender.send_all(node);
+        node.run(State::Building);
+        check(node.status().state == State::Ready, "its image is built");
+        check(holds(board.unused(), image), "and is the new image, byte for byte");
+        check(holds(board.slots[0], base), "the running image is untouched");
+        node.command(sender.command(ACTIVATE));
+        check(board.saved.activated && !board.started_wrong_image, "and it can be started");
+    }
+    // The same on a node that restarts while it builds: it builds again from the start.
+    {
+        Board board;
+        board.install(base);
+        board.expected_image = image;
+        Node node(board);
+        Sender sender(FWV_AWARE_MANIFEST, sizeof(FWV_AWARE_MANIFEST), FWV_AWARE_PAYLOAD, sizeof(FWV_AWARE_PAYLOAD));
+        sender.offer(node);
+        sender.send_all(node);
+        check(node.status().state == State::Building, "an address-aware update, all stored");
+        node.receiver->loop(node.now);
+        node.start();
+        node.run(State::Checking);
+        node.run(State::Building);
+        check(node.status().state == State::Ready && holds(board.unused(), image), "built after a restart in the middle");
+    }
+    // A map or a payload that is wrong: properly signed, so the node takes it
+    // and gets as far as building. It builds nothing and starts nothing.
+    for (const FwvBadAddressMap& bad : FWV_BAD_ADDRESS_MAPS) {
+        Board board;
+        board.install(base);
+        board.expected_image = image;
+        Node node(board);
+        Sender sender(bad.manifest, bad.manifest_length, bad.payload, bad.payload_length);
+        sender.offer(node);
+        check(node.status().state == State::Receiving, std::string(bad.name) + ": the signed manifest is taken");
+        sender.send_all(node);
+        node.run(State::Building);
+        check(node.status().state == State::Failed && node.status().reason == Reason::BuildFailed, std::string(bad.name) + ": the image is not built");
+        node.command(sender.command(ACTIVATE));
+        check(board.restarts == 0 && !board.saved.activated, std::string(bad.name) + ": and nothing is started");
+    }
+}
+
 // ── Stopping at any moment ──────────────────────────────────────────────────
 
 static void test_restart_in_transfer() {
@@ -1195,6 +1255,7 @@ int main(int argc, char** argv) {
     test_damaged_piece();
     test_flash_that_does_not_store();
     test_payload_is_exact();
+    test_address_aware_update();
     test_restart_in_transfer();
     test_power_cuts();
     test_flash_decay();
