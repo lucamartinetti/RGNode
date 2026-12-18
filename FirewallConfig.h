@@ -28,6 +28,7 @@
 #include "CoordinateInput.h"
 #include "FrequencyInput.h"
 #include "PortalPolicy.h"
+#include "PortalReview.h"
 #include "PortalAccess.h"
 #if HAS_DISPLAY
 #include "PortalScreen.h"
@@ -317,7 +318,7 @@ static void config_send_html() {
         html += F("</div><div class='rr-note'>Captured before an automatic reboot. Clears on power cycle.</div></div>");
     }
 
-    html += F("<form method='POST' action='/save'>");
+    html += F("<form id='setup' method='POST' action='/save'>");
 
     // ── Node Name Section ──
     html += F(
@@ -562,14 +563,24 @@ static void config_send_html() {
     {
         static const uint8_t choices[] = { 1, 2, 6, 12, 24 };
         uint8_t current = firewall_state.telemetry_announce_hours ? firewall_state.telemetry_announce_hours : 2;
+        bool listed = false;
         for (size_t c = 0; c < sizeof(choices); c++) {
             html += F("<option value='");
             html += String((unsigned)choices[c]);
             html += F("'");
-            if (choices[c] == current) html += F(" selected");
+            if (choices[c] == current) { html += F(" selected"); listed = true; }
             html += F(">");
             html += String((unsigned)choices[c]);
             html += (choices[c] == 1) ? F(" hour</option>") : F(" hours</option>");
+        }
+        // An interval the list does not offer, and that a save would keep
+        // (1 to 24 hours), has an option of its own.
+        if (!listed && current <= 24) {
+            html += F("<option value='");
+            html += String((unsigned)current);
+            html += F("' selected>");
+            html += String((unsigned)current);
+            html += F(" hours</option>");
         }
     }
     html += F("</select>");
@@ -717,6 +728,7 @@ static void config_send_html() {
 
     // Bandwidth — dropdown
     html += F("<label>Bandwidth</label><select name='bw'>");
+    bool bw_listed = false;
     for (int i = 0; i < BW_OPTIONS_COUNT; i++) {
         uint32_t bw_hz = pgm_read_dword(&BW_OPTIONS_HZ[i]);
         char label_buf[16];
@@ -725,10 +737,23 @@ static void config_send_html() {
         html += F("<option value='");
         html += String(bw_hz);
         html += "'";
-        if (bw_hz == cur_bw) html += F(" selected");
+        if (bw_hz == cur_bw) { html += F(" selected"); bw_listed = true; }
         html += ">";
         html += label_buf;
         html += F("</option>");
+    }
+    // A saved bandwidth the list does not offer keeps an option of its own:
+    // without one the browser sends the first, and a save changes it unasked.
+    if (!bw_listed) {
+        html += F("<option value='");
+        html += String(cur_bw);
+        html += F("' selected>");
+        // In kHz as the listed ones are written: 203.125, 200, 62.5.
+        String khz = String(cur_bw / 1000.0, 3);
+        while (khz.endsWith("0")) khz.remove(khz.length() - 1);
+        if (khz.endsWith(".")) khz.remove(khz.length() - 1);
+        html += khz;
+        html += F(" kHz</option>");
     }
     html += F("</select>");
 
@@ -958,11 +983,14 @@ static void config_send_html() {
         if (mode == portal_access::Mode::Fixed) html += F(" selected");
         html += F(">A passphrase of my own</option>");
         html += F("</select>");
-        html += F("<label>Passphrase of my own (8 to 32 characters)</label>");
+        html += F("<div id='setup-passphrase'>"
+                  "<label for='setup-pass'>Passphrase of my own (8 to 32 characters)</label>");
         // Like the WiFi password: never sent back, empty keeps it.
-        html += F("<input name='setup_pass' type='password' minlength='8' maxlength='32' placeholder='");
-        html += has_passphrase ? F("Saved; leave empty to keep it") : F("Only for a passphrase of my own");
+        html += F("<input name='setup_pass' id='setup-pass' type='password' minlength='8' maxlength='32' ");
+        html += has_passphrase ? F("data-saved='1' placeholder='Saved; leave empty to keep it")
+                               : F("placeholder='Only for a passphrase of my own");
         html += F("' value=''>");
+        html += F("</div>");
         html += F("<p class='note'>Takes effect the next time setup starts. A new passphrase each time is "
                   "shown with a QR code that joins the network, and written to the USB serial console "
                   "(115200 baud) for a node whose display cannot be read. Typing <b>?</b> there during "
@@ -992,14 +1020,23 @@ static void config_send_html() {
     static const char* blank_labels[]   = { "Never", "1 minute", "5 minutes", "10 minutes", "30 minutes", "60 minutes" };
     static const int blank_count = 6;
 
+    bool blank_listed = false;
     for (int i = 0; i < blank_count; i++) {
         html += F("<option value='");
         html += String(blank_vals[i]);
         html += "'";
-        if (blank_vals[i] == cur_blank) html += F(" selected");
+        if (blank_vals[i] == cur_blank) { html += F(" selected"); blank_listed = true; }
         html += ">";
         html += blank_labels[i];
         html += F("</option>");
+    }
+    // A saved timeout the list does not offer has an option of its own.
+    if (!blank_listed) {
+        html += F("<option value='");
+        html += String(cur_blank);
+        html += F("' selected>");
+        html += String(cur_blank);
+        html += F(" minutes</option>");
     }
     html += F("</select>");
     html += F("<p class='note'>Turn off display after inactivity to save power</p>");
@@ -1021,13 +1058,10 @@ static void config_send_html() {
     html += F("<p class='note'>Choose the orientation that matches your OLED mounting. "
               "Landscape modes place the two status panes side by side; portrait modes stack them.</p>");
 
-    // ── Submit ──
-    html += F(
-        "<button type='submit'>Save &amp; Reboot</button>"
-        "</form></body></html>"
-    );
-
-    config_server->send(200, "text/html", html);
+    // Send the static end of the form from flash, without growing the page String.
+    config_server->setContentLength(html.length() + sizeof(portal_review) - 1);
+    config_server->send(200, "text/html; charset=utf-8", html);
+    config_server->sendContent_P(portal_review, sizeof(portal_review) - 1);
 }
 
 // ─── Handle POST /save ──────────────────────────────────────────────────────
