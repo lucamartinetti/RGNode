@@ -6,10 +6,18 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.9 (2026-12-18)
 
 ### Added
 
+- **A review before the setup page saves.** Save & Reboot now opens a
+  dialog that lists only the settings that changed, each with its value
+  before and after; for a password or passphrase it says only whether it
+  will be set, replaced or removed. Cancel goes back to the form with the
+  edits kept. With no change it says so, and the node can still be
+  restarted. The field for a setup WiFi passphrase of one's own is shown
+  only when that choice is selected (`PortalReview.h`, with browser tests
+  in `tests/test_portal_review.py`).
 - **Address-aware firmware updates (payload format 2).** Most of what was
   left of a difference was the firmware's own code moving: every call,
   constant load and stored address pointing across a move changed. A node
@@ -47,6 +55,17 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   everything once and is large (150.8 KB from 2.0.8 to the same code in the
   new order). ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "What makes a
   difference large, and the link order".)
+
+### Fixed
+
+- **The setup page could change a saved value by itself.** When the saved
+  bandwidth, telemetry announce interval or display blanking timeout was
+  not one of the choices in its list, the page showed another one, and
+  saving any other setting stored that one. The page now adds the saved
+  value to the list and selects it.
+- `test_transit_far` failed now and then on a slow machine: the full
+  stamp of its path requests was not always made before the test looked.
+  They now carry the cheap stamp other tests use.
 
 ## 2.0.8 (2026-12-17)
 
