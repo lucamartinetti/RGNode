@@ -228,6 +228,16 @@ class Board:
             return flash.read(length)
 
 
+def with_patch(key, good, patch):
+    """A properly signed bundle like `good` with another decompressed payload."""
+    payload = rgnode_bundle.compress(patch)
+    fields = {**good.fields, rgnode_bundle.K_PAYLOAD_SIZE: len(payload), rgnode_bundle.K_PATCH_SIZE: len(patch),
+              rgnode_bundle.K_BLOCK_HASHES: rgnode_bundle.block_hashes(payload)}
+    body = rgnode_bundle.pack(fields)
+    manifest = rgnode_bundle.pack([body, rgnode_bundle.key_id(rgnode_bundle.public_bytes(key)), key.sign(rgnode_bundle.signed_bytes(body))])
+    return rgnode_bundle.Bundle(manifest, payload)
+
+
 def build(pio, keep):
     """Both versions of the program. Returns their app images and the directory of the first build."""
     with open(os.path.join(HERE, "src", "generated_extra.h"), "w") as header:
@@ -349,14 +359,26 @@ def run(qemu, pio, work, report):
     images, build_dir = build(pio, work)
     v1, v2 = images
     key = rgnode_bundle.private_key_from_seed(RELEASE_SEED)
-    to_v2 = rgnode_bundle.make_bundle(key, BOARD, 2, v2, base=v1, label="v2")
+    # The update that goes through everything below is an address-aware one (payload format 2);
+    # the way back to version 1 is a plain difference.
+    to_v2 = rgnode_bundle.make_bundle(key, BOARD, 2, v2, base=v1, label="v2", payload_format=rgnode_bundle.PAYLOAD_XZ_DETOOLS_ADDRESSES)
+    plain_to_v2 = rgnode_bundle.make_bundle(key, BOARD, 2, v2, base=v1, label="v2")
+    # Signed, complete, and not what gives version 2: the patch of to_v2 behind a map that says nothing
+    # moved, and behind a map whose moves are not in order.
+    patch = rgnode_bundle.decompress(to_v2.payload)
+    address_map, map_size = rgnode_bundle.AddressMap.unpack(patch, len(v1))
+    wrong_map = with_patch(key, to_v2, rgnode_bundle.AddressMap(address_map.regions, address_map.ranges, []).pack() + patch[map_size:])
+    unordered = address_map.pack()
+    unordered = unordered[:-16] + unordered[-8:] + unordered[-16:-8]
+    unordered_map = with_patch(key, to_v2, unordered + patch[map_size:])
     back_to_v1 = rgnode_bundle.make_bundle(key, BOARD, 3, v1, base=v2, label="v1 again")
     to_v2_again = rgnode_bundle.make_bundle(key, BOARD, 4, v2, base=v1, label="v2 again")
     whole_v2 = rgnode_bundle.make_bundle(key, BOARD, 5, v2, label="v2 whole")
     other_board = rgnode_bundle.make_bundle(key, "another_board", 9, v2, base=v1)
     other_key = rgnode_bundle.make_bundle(rgnode_bundle.private_key_from_seed(bytes(range(100, 132))), BOARD, 9, v2, base=v1)
-    print("  version 1 is %d bytes, version 2 %d; the difference is %d bytes in %d blocks, the whole of version 2 %d bytes"
-          % (len(v1), len(v2), len(to_v2.payload), to_v2.blocks, len(whole_v2.payload)), flush=True)
+    print("  version 1 is %d bytes, version 2 %d; the address-aware difference is %d bytes in %d blocks (the plain one %d bytes), "
+          "the whole of version 2 %d bytes"
+          % (len(v1), len(v2), len(to_v2.payload), to_v2.blocks, len(plain_to_v2.payload), len(whole_v2.payload)), flush=True)
 
     flash = os.path.join(work, "flash.bin")
     flash_image(flash, build_dir, v1)
@@ -401,6 +423,26 @@ def run(qemu, pio, work, report):
         report.check("another-board", status.state == FAILED and status.reason == 5, str(status))
         status = board.offer(other_key)
         report.check("another-key", status.state == FAILED and status.reason == 2, str(status))
+
+        # ── An address map that is not the patch's, and one that is not a map ─
+        # Twice each: what the first build of a start takes and keeps is not
+        # counted, what a failed build would lose each time is.
+        heap = [[int(value) for value in board.ask("H")["H"].split()]]
+        failed_as_they_should = True
+        for _ in range(2):
+            status = board.send(wrong_map)
+            wrong_image = board.slot(1, len(v2)) == v2
+            other = board.send(unordered_map)
+            failed_as_they_should = (failed_as_they_should and status.state == FAILED and status.reason == 10
+                                     and other.state == FAILED and other.reason == 10 and not wrong_image)
+            heap.append([int(value) for value in board.ask("H")["H"].split()])
+        report.check("wrong-address-map", failed_as_they_should and board.ask("I") is not None,
+                     "a map that says nothing moved: %s; moves out of order: %s; the board goes on" % (status, other))
+        # (A build, good or not, leaves some 130 bytes less free on the emulated chip, with a plain
+        # difference as well: not the map's or the chunk's, which are 4 KB and more.)
+        report.check("memory-given-back", abs(heap[1][0] - heap[2][0]) < 1024 and abs(heap[1][3] - heap[2][3]) < 1024,
+                     "free at the start, after two builds that failed and after two more: %s bytes of the internal heap, %s of PSRAM"
+                     % (", ".join(str(h[0]) for h in heap), ", ".join(str(h[3]) for h in heap)))
 
         # ── A transfer with the power lost again and again ──────────────────
         cuts = 0
