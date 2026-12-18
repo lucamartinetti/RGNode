@@ -6,6 +6,22 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Changed
+
+- **Smaller firmware updates: the libraries first in the image.** A
+  difference between two releases was mostly program code that had only
+  moved, because the firmware's own code came first and every release
+  pushed all the libraries behind it to new addresses. The V3 and V4 builds
+  now link the libraries first and the firmware's own code, constants and
+  variables after them (`link_order.py`, `custom_link_order` in
+  platformio.ini). 2.0.7 and 2.0.8 built this way differ by 68.8 KB where
+  they differed by 116.0 KB. The first update onto the new order moves
+  everything once and is large (150.8 KB from 2.0.8 to the same code in the
+  new order). ([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "What makes a
+  difference large, and the link order".)
+
 ## 2.0.8 (2026-12-17)
 
 ### Added

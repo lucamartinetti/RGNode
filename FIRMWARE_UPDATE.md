@@ -172,6 +172,30 @@ the manifest names.
 Between RTNode releases a difference has been 1 to 10 % of the image
 (FIRMWARE_UPDATE_PLAN.md, "Sizes and airtime").
 
+### What makes a difference large, and the link order
+
+A difference is much larger than the change it carries. Between 2.0.7 and
+2.0.8 about 8 KB of code was new, and the difference was 116 KB, 92 % of it
+for program code that had only moved: new code pushes everything behind it
+to other addresses, and every call, every constant load and every stored
+address that points across such a move changes with it.
+
+The framework's linker script puts a program's own objects first, so each
+release moved nearly all of the libraries too (9,700 functions, by about 30
+different amounts). The release builds (`custom_link_order =
+libraries_first` in platformio.ini, done by `link_order.py`) put the
+libraries first and the firmware's own code, constants and variables after
+them, so the libraries stay where they are from one release to the next.
+2.0.7 and 2.0.8 built that way differ by 68.8 KB where they differed by
+116.0 KB: 41 % less. A single added line changes little either way (22.9 KB
+to 20.1 KB): there it is the firmware's own code that moves.
+
+- The first update from an image in the old order to one in the new order
+  moves everything once: 150.8 KB for 2.0.8, more than a release.
+- `link_order.py` changes a copy of the framework's `sections.ld` in the
+  build directory and stops the build when that script does not look as it
+  expects, as it may after a framework update.
+
 ### Making one
 
 ```
