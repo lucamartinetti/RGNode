@@ -178,6 +178,42 @@ double the airtime of every announce on LoRa.
   On a shared medium such as LoRa the node can hear a copy of such a packet
   before the copy it is meant to relay. Filtering the early copy would make
   it drop the one that matters.
+- **A packet for another relay.** A packet in transport names its next hop.
+  When that is another transport node, the packet is not this node's: it
+  is dropped before the duplicate filter sees it, as in Reticulum. Up to
+  2.0.9 its hash went into the filter. On LoRa a node within earshot of a
+  sender two hops away hears the packet twice, addressed to the relay and
+  then from the relay without that address, with the same hash. A link
+  request in the first copy was left alone, since it named another next
+  hop, and the relay's copy was dropped as a duplicate: the request was
+  never answered. A packet from the node that its gateway heard the same
+  way, before the relay passed it on, was lost at the gateway likewise. A
+  packet of data in the first copy was taken, and proved, there and then;
+  now the node takes the relay's copy.
+
+  Read from the code, and seen with two host nodes and a Reticulum 1.6.2
+  relay where the node hears the gateway and the gateway does not hear the
+  node. Reproduced in `tests/host/test_other_relay_copy.cpp`.
+- **A packet on a link asks for no path.** When a packet without a transport
+  header comes from the node's LAN side for a destination it has no path to,
+  the node asks for one. Not when the packet is addressed to a link: a
+  link's id is never announced, so nothing can answer. Up to 2.0.9 the node
+  held back only for the links it relays. At every packet on a link that
+  ends at the node itself (to its LXMF address), and on a link between
+  others that it merely hears, it sent a path request for the link's id.
+
+  On LoRa that request goes out the moment the packet has come in, which is
+  when the other end sends the link's next packet. Two ends in range of each
+  other wait for one another. Behind a relay they do not hear each other,
+  and the two frames collide at the relay: a link to a node behind a relay
+  came up, and what was sent over it right after (the proof of who asks,
+  then the message) was lost at the relay, while the same message in a
+  packet of its own got there. A node that only hears the link added its
+  own request each time.
+
+  Read from the code, and seen with two host nodes and a Reticulum 1.6.2
+  relay on a channel that models airtime, carrier sense and collisions.
+  Reproduced in `tests/host/test_link_path_request.cpp`.
 
 ## 4. When a client goes
 

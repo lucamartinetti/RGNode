@@ -1736,6 +1736,20 @@ static uint32_t ingress_dropped = 0;
 }
 
 /*static*/ bool Transport::packet_filter(const Packet& packet) {
+	// A packet in transport that names another transport node as its next
+	// hop is that node's to pass on, and nothing here: as in Reticulum, it
+	// is dropped before the duplicate filter sees it. On LoRa a node hears
+	// such a packet on its way to a relay, and then the same packet, with
+	// the same hash, from the relay. The first copy went into the filter,
+	// though the node did nothing else with it, and the relay's copy, the
+	// one meant for this node, was dropped as a duplicate: no link request
+	// through a relay reached a node that also heard its sender
+	// (RETICULUM_BEHAVIOUR.md §3).
+	if (packet.transport_id() && packet.packet_type() != Type::Packet::ANNOUNCE
+	    && (!_identity || packet.transport_id() != _identity.hash())) {
+		return false;
+	}
+
 	// TODO: Think long and hard about this.
 	// Is it even strictly necessary with the current
 	// transport rules?
@@ -2411,9 +2425,11 @@ static uint32_t ingress_dropped = 0;
 						// No path to destination. Link_ids are handled by the
 						// link transport section below — only request a path
 						// for locally-originated packets to unknown destinations.
+						// Never for a packet on a link (RETICULUM_BEHAVIOUR.md §3).
 						{
 							bool from_backbone = is_backbone_interface(packet.receiving_interface());
-							if (!from_backbone && _link_table.find(packet.destination_hash()) == _link_table.end()) {
+							if (!from_backbone && packet.destination_type() != Type::Destination::LINK
+							    && _link_table.find(packet.destination_hash()) == _link_table.end()) {
 								WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - NO-PATH next-hop, requesting");
 								request_path(packet.destination_hash(), packet.receiving_interface());
 							}
@@ -2565,8 +2581,19 @@ static uint32_t ingress_dropped = 0;
 						else if (!entry) {
 							// Only request path if the destination is not a link_id
 							// (link data packets are handled by link transport below,
-							// not by standard transport path lookup).
-							if (_link_table.find(packet.destination_hash()) == _link_table.end()) {
+							// not by standard transport path lookup). The link
+							// table holds only the links this node relays: a
+							// packet on a link that ends at this node, or on one
+							// between others that the node merely hears, is on a
+							// link all the same, and no announce ever answers a
+							// request for a link's id. The node asked for one at
+							// every such packet: on LoRa the request went out
+							// just when the other end sent the link's next
+							// packet, and behind a relay, where the two ends do
+							// not hear each other, the two collided at the relay
+							// (RETICULUM_BEHAVIOUR.md §3).
+							if (packet.destination_type() != Type::Destination::LINK
+							    && _link_table.find(packet.destination_hash()) == _link_table.end()) {
 								WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - NO-PATH requesting");
 								request_path(packet.destination_hash(), packet.receiving_interface());
 							}
