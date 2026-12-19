@@ -338,11 +338,15 @@
       at its v1.0.54 and is developed separately, in
       <a href="https://github.com/lucamartinetti/RGNode" target="_blank" rel="noopener">lucamartinetti/RGNode</a>;
       report its problems there, not to RTNode.
-      The first version in the list, <code>v2.0.9</code>, makes firmware updates over LXMF much
+      The first version in the list, <code>v2.0.10</code>, fixes three faults in how a node handles
+      a link that runs through a relay on LoRa: a path request that collided with the link's next
+      packet, a relay's copy of a packet dropped as a duplicate, and a link that came up and carried
+      nothing. They were found and measured on a host; between real radios the gain is not measured yet.
+      <code>v2.0.9</code>, below it, makes firmware updates over LXMF much
       smaller: an update that took 116 KB takes about 44 KB, and a small fix about 4 KB. The update to
       2.0.9 itself is still a large one; the ones after it are small. The setup page now shows what
       changed before it saves.
-      <code>v2.0.8</code>, below it, tells a collector more about each node: the
+      <code>v2.0.8</code> tells a collector more about each node: the
       way its telemetry replies go back and whether they were acknowledged, how a firmware update is
       coming in, the chip's temperature, and what the node did since it started, counted. After an
       answer that was not acknowledged, the route it takes from a neighbour is on trial, and the old
@@ -373,9 +377,9 @@
       <code>v2.0.1</code> adds firmware updates over LXMF (V4 and V4 R8; off until turned on in the setup
       page) and a path table that keeps near and recently heard routes and takes nothing from beyond
       4 hops over LoRa unless asked. <code>v2.0.0</code> is RGNode's first release.
-      All ten are for the Heltec V4 (V4.2 / V4.3), the V4 R8 and the V3. 2.0.0 to 2.0.2 have run on
+      All eleven are for the Heltec V4 (V4.2 / V4.3), the V4 R8 and the V3. 2.0.0 to 2.0.2 have run on
       Heltec V4.2s. Of 2.0.3, the settings from a distance have run on one; its other changes are tested
-      on a host and on an emulated board. Of 2.0.4, the published image starts on a Heltec V4.2, and the same code runs on it as a gateway that sees its replies acknowledged; what it does when a reply goes unacknowledged is tested on a host among Python Reticulum nodes, not on a board yet. 2.0.5 has run on Heltec V4s since, as a gateway and as a node. 2.0.6 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its published V4 image runs on one Heltec V4 as a gateway, where a link to the node and the setup WiFi with a passphrase have not been used yet. 2.0.7 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its published V4 image runs on one Heltec V4 as a gateway set to none from its backbones, where it stopped repeating internet announces on LoRa; the other two choices have not been used on a board yet. 2.0.8 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its new telemetry has run on a Heltec V4 with LoRa and Bluetooth, answering a collector over LoRa, and the route on trial has not run on a board or over real LoRa yet. 2.0.9 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its smaller updates ran on one Heltec V4 in builds made before the release, which took four of them over LoRa (4 to 20 KB); its published V4 image runs on two Heltec V4s, one of them a gateway updated from 2.0.8 over LXMF. The V3 and V4 R8 builds are tested the same
+      on a host and on an emulated board. Of 2.0.4, the published image starts on a Heltec V4.2, and the same code runs on it as a gateway that sees its replies acknowledged; what it does when a reply goes unacknowledged is tested on a host among Python Reticulum nodes, not on a board yet. 2.0.5 has run on Heltec V4s since, as a gateway and as a node. 2.0.6 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its published V4 image runs on one Heltec V4 as a gateway, where a link to the node and the setup WiFi with a passphrase have not been used yet. 2.0.7 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its published V4 image runs on one Heltec V4 as a gateway set to none from its backbones, where it stopped repeating internet announces on LoRa; the other two choices have not been used on a board yet. 2.0.8 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its new telemetry has run on a Heltec V4 with LoRa and Bluetooth, answering a collector over LoRa, and the route on trial has not run on a board or over real LoRa yet. 2.0.9 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its smaller updates ran on one Heltec V4 in builds made before the release, which took four of them over LoRa (4 to 20 KB); its published V4 image runs on two Heltec V4s, one of them a gateway updated from 2.0.8 over LXMF. 2.0.10 is tested on a host among Python Reticulum 1.6.2 nodes and on an emulated board; its published V4 image runs on two Heltec V4s, one of them a gateway updated from 2.0.9 over LXMF (7 KB), and both answer requests over a link; a link through a real relay has not been measured with it. The V3 and V4 R8 builds are tested the same
       way but have not run on those boards.
       <em>Update firmware</em> over RTNode or an earlier RGNode keeps the node's settings, identity and
       Bluetooth address; going back to a version before 2.0.0 afterwards opens the setup portal. What

@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.10",
+    "name": "v2.0.10 \u2014 fixes for a link that runs through a relay on LoRa",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-19T10:36:55Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v2.0.9",
     "name": "v2.0.9 \u2014 much smaller firmware updates over LXMF; the setup page shows what changed before it saves",
     "stability": "beta",
