@@ -169,6 +169,38 @@ double the airtime of every announce on LoRa.
 - **A packet travelling a link back towards its initiator** is relayed only
   when its hop count equals exactly the hop count recorded for that direction
   of the link.
+- **A link's proof comes the link's way, or is not passed on.** The proof of
+  a link request is relayed only when its hop count is the one the request
+  was sent on with: the hops from this node to the destination by the path
+  it took. Up to 2.0.9 the count was not looked at. On LoRa a gateway may
+  hear a far node's proof straight from it, one hop, before the relay it
+  sent the request through passes the same proof on, two hops. It passed on
+  the first, with its count of one. The side that had asked for the link, a
+  Reticulum instance, then took the link's way to be a hop shorter
+  (Reticulum's re-balancing of a link's path) and dropped everything that
+  came through the relay as a hop too many, while the gateway, which still
+  counted two, dropped what it heard straight from the far node: the link
+  came up and nothing sent on it arrived by either way. Now the first copy
+  is left alone, and the relay's copy, which the duplicate filter does not
+  hold against it (above), brings the link up along the way its packets
+  take. No link is lost by this that worked before: a link whose proof
+  comes with another count than its way has its packets dropped by the
+  rule above anyhow.
+
+  Unlike Reticulum 1.6, which takes a proof with another hop count from the
+  link's next-hop interface as news of a shorter or longer way: it changes
+  the link's and the path's hop count to match and passes the proof on
+  (`Transport.ALLOW_LINK_PATH_REBALANCE`, on by default; with it off
+  Reticulum does what the node does now). That holds where what is heard
+  one way is heard the other way too, every time. On LoRa a proof heard
+  once from beyond the next hop says neither.
+
+  Read from the code, and seen with two host nodes and a Reticulum 1.6.2
+  relay on a channel where the gateway hears the far node and the far node
+  does not hear the gateway: of 12 requests over a link, none was answered
+  before and all 12 after; with Reticulum's re-balancing built into the
+  gateway instead, 3 of 12. Reproduced in
+  `tests/host/test_link_proof_hops.cpp`.
 - **The duplicate filter.** An accepted packet normally goes into the filter
   of packets already seen as soon as it arrives. Two kinds do not:
   - a packet addressed to a link this node carries goes in only once link
