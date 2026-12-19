@@ -27,6 +27,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     dropped the relay's copy as a duplicate and never answered. Such a
     packet is dropped before the filter, as in Reticulum
     (`tests/host/test_other_relay_copy.cpp`).
+- **A link that came up and carried nothing.** A gateway that heard a far
+  node's proof of a link request straight from it, before the relay the
+  link runs through passed it on, sent that first copy on with its shorter
+  hop count. The side that asked for the link then expected everything a
+  hop sooner than the relay could deliver it, and dropped it. A link's proof
+  is passed on only with the hop count of the link's own way now; the
+  relay's copy brings the link up. Found and measured on a host; not seen
+  on radios yet (`RETICULUM_BEHAVIOUR.md` §3,
+  `tests/host/test_link_proof_hops.cpp`).
 
 ## 2.0.9 (2026-12-18)
 

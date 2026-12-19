@@ -3387,7 +3387,22 @@ static uint32_t ingress_dropped = 0;
 					DEBUG("LRPROOF-XPORT: recv_iface=" + packet.receiving_interface().toString() + " entry_out=" + link_entry._outbound_interface.toString() + " entry_recv=" + link_entry._receiving_interface.toString());
 
 					bool interface_match = (packet.receiving_interface() == link_entry._outbound_interface);
-					if (interface_match) {
+					// A proof whose hop count is not that of the link's way did not
+					// come that way: on LoRa the node may hear it from beyond its
+					// next hop, before the next hop passes it on. Sent on with its
+					// count, it made the side that asked for the link expect
+					// everything a hop sooner than the next hop delivers it, and
+					// the link came up and carried nothing. It is left alone; the
+					// next hop's copy is no duplicate of it (a link request proof
+					// does not go into the duplicate filter) and brings the link
+					// up (RETICULUM_BEHAVIOUR.md §3). Reticulum 1.6 re-balances
+					// the link to the new count instead, which holds only where
+					// what is heard once one way is heard both ways every time.
+					const bool hops_match = (packet.hops() == link_entry._remaining_hops);
+					if (interface_match && !hops_match) {
+						WLOG(packet, "TO: " + short_hash(packet.destination_hash()) + " (" + dest_zone(packet.destination_hash()) + ") - LRPROOF-DROP: " + std::to_string(packet.hops()) + " hops, the link's way has " + std::to_string(link_entry._remaining_hops));
+					}
+					else if (interface_match) {
 						try {
 							size_t expected_size = (Type::Identity::SIGLENGTH/8 + Type::Link::ECPUBSIZE/2);
 							size_t expected_size_with_mtu = expected_size + Type::Link::LINK_MTU_SIZE;
