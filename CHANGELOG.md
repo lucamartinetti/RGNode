@@ -6,7 +6,7 @@ RTNode's v1.0.54, and is maintained separately from here on; everything below
 is a change made after that split. Changes are listed newest first; the format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 2.0.10 (2026-12-19)
 
 ### Fixed
 
@@ -20,8 +20,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     which nothing can answer. It went out as the packet came in, which is
     when the other end sends the link's next packet; the two ends of a link
     through a relay do not hear each other, and the frames collided at the
-    relay. No path is asked
-    for a packet on a link now (`tests/host/test_link_path_request.cpp`).
+    relay. No path is asked for a packet on a link now
+    (`tests/host/test_link_path_request.cpp`).
   - A packet on its way to another relay went into the duplicate filter. A
     node that heard the gateway send a link request to the relay then
     dropped the relay's copy as a duplicate and never answered. Such a
