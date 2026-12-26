@@ -4,6 +4,7 @@
     rgnode_telemetry.py address                      this collector's LXMF address, for the nodes' setup pages
     rgnode_telemetry.py pull NAME=ADDRESS ...        ask each node once and print the answers
     rgnode_telemetry.py serve NAME=ADDRESS ...       keep asking, and serve the answers at /metrics
+    rgnode_telemetry.py neighbours NAME=ADDRESS ...  ask each node whom it hears by radio, directly and through relays
     rgnode_telemetry.py table [--markdown]           the table of values
 
 A node answers only the LXMF addresses listed in its setup page ("Telemetry"),
@@ -20,13 +21,16 @@ each node last answered, so that a restart does not forget it.
 
 It also reads nodes that still run RTNode's firmware, whose replies carry
 the label "rtnode" where RGNode's carry "rgnode"; the metrics are the same.
-TELEMETRY.md in the RGNode repository describes all of it.
+TELEMETRY.md in the RGNode repository describes all of it, and
+RADIO_NEIGHBOURS.md the tables of radio neighbours.
 """
 
 import argparse
+import datetime
 import http.server
 import json
 import os
+import struct
 import sys
 import threading
 import time
@@ -162,6 +166,27 @@ COLLECTOR_METRICS = [
     ("rgnode_telemetry_reply_over_link", "gauge", "Whether the last answer came over a link (1) or in a packet of its own (0)."),
 ]
 
+# What serve --neighbours adds. The first three are per table; `neighbour` is a
+# node heard directly, `origin` one heard through the relay in `relay`, whose
+# signal is the relay's: the last leg, not the origin's own.
+NEIGHBOUR_METRICS = [
+    ("rgnode_radio_nodes", "gauge", "Entries in a table of nodes heard by radio: direct, or relayed."),
+    ("rgnode_radio_nodes_gave_way_total", "counter", "Entries of a full table that gave their place to a new one."),
+    ("rgnode_radio_nodes_since_timestamp_seconds", "gauge", "Since when the node has kept the table: its last start. Nothing in it was first heard before."),
+    ("rgnode_neighbour_rssi_dbm", "gauge", "Signal strength of a node heard directly: the last, smoothed, lowest and highest, in the stat label."),
+    ("rgnode_neighbour_snr_db", "gauge", "Signal to noise ratio of a node heard directly, the same. LoRa only."),
+    ("rgnode_neighbour_samples_total", "counter", "Announces heard directly from a node. Stops at 65535."),
+    ("rgnode_neighbour_first_heard_timestamp_seconds", "gauge", "When a node was first heard directly, since the table is kept."),
+    ("rgnode_neighbour_last_heard_timestamp_seconds", "gauge", "When a node was last heard directly."),
+    ("rgnode_neighbour_device_info", "gauge", "1, and which device a program heard directly runs on. Only for those whose announce names it."),
+    ("rgnode_relayed_hops", "gauge", "Hops to a node heard through a relay: 2 with the relay alone in between."),
+    ("rgnode_relayed_last_leg_rssi_dbm", "gauge", "Signal strength of the relay that passed on a node's announces, not of that node."),
+    ("rgnode_relayed_last_leg_snr_db", "gauge", "Signal to noise ratio of the relay that passed on a node's announces, not of that node. LoRa only."),
+    ("rgnode_relayed_samples_total", "counter", "Announces of a node heard through a relay, copies included. Stops at 65535."),
+    ("rgnode_relayed_first_heard_timestamp_seconds", "gauge", "When a node was first heard through a relay, since the table is kept."),
+    ("rgnode_relayed_last_heard_timestamp_seconds", "gauge", "When a node was last heard through a relay."),
+]
+
 # How a request goes to a node (--delivery). "packet": in a packet of its own,
 # answered the same way, which needs the node to hold a route to the
 # collector. "link": over a Reticulum link to the node, as LXMF's direct
@@ -180,6 +205,25 @@ SENSOR_BATTERY = 0x04
 SENSOR_CUSTOM = 0xFF
 CUSTOM_LABEL = "rgnode"
 OLD_CUSTOM_LABEL = "rtnode"   # RTNode's firmware, and RGNode before 2.0.0
+FIELD_CUSTOM_TYPE = 0xFB
+FIELD_CUSTOM_DATA = 0xFC
+
+# The tables of radio neighbours (RadioNeighbours.h, RADIO_NEIGHBOURS.md): the
+# custom type of their messages, the kinds, and their layout.
+TABLE_TYPE = b"rgnb"
+TABLES = {"direct": 0x01, "relayed": 0x02}      # the request's kind; the reply's has REPLY_BIT too
+REPLY_BIT = 0x10
+TABLE_HEADER = struct.Struct(">BBBB3sI")
+DIRECT_ENTRY = struct.Struct(">16sB4B4bH3s3s")
+RELAYED_ENTRY = struct.Struct(">16sBB4B4bH3s3s")
+MEDIA = {1: "lora", 2: "ble"}
+ON_DEVICE = 0x80        # in a direct entry's medium: the device's transport id follows the entry
+RSSI_NONE = 0xFF
+SNR_NONE = -128
+STATS = ("last", "smoothed", "lowest", "highest")
+# How long after a node's last reply it is asked for a table. A node gives a
+# requester one reply a minute, of any kind.
+TABLE_AFTER = 65
 
 ANNOUNCE_INTERVAL = 2 * 60 * 60
 # serve: how soon after its last announce the collector announces again once
@@ -282,6 +326,121 @@ def decode(telemetry):
     return metrics
 
 
+def table_reply(fields):
+    """A table's bytes from a message's fields, and what they answer: (kind, entries passed over). None for any other message."""
+    if not isinstance(fields, dict) or fields.get(FIELD_CUSTOM_TYPE) not in (TABLE_TYPE, TABLE_TYPE.decode()):
+        return None
+    data = fields.get(FIELD_CUSTOM_DATA)
+    if not isinstance(data, bytes) or len(data) < TABLE_HEADER.size or data[0] & ~REPLY_BIT not in TABLES.values() or not data[0] & REPLY_BIT:
+        return None
+    return data, (data[0] & ~REPLY_BIT, data[3])
+
+
+def decode_table(data, at):
+    """One reply's part of a table of radio neighbours. `at` is the time in the reply; the ages in it are counted back from there.
+    Raises ValueError when it is not one."""
+    if len(data) < TABLE_HEADER.size:
+        raise ValueError("%d bytes is no table" % len(data))
+    kind, kept, places, skipped, gave_way, kept_for = TABLE_HEADER.unpack_from(data)
+    rest = data[TABLE_HEADER.size:]
+    relayed = kind == TABLES["relayed"] | REPLY_BIT
+    if not relayed and kind != TABLES["direct"] | REPLY_BIT:
+        raise ValueError("kind %#x is no table" % kind)
+    relays = []
+    if relayed:
+        if not rest or len(rest) < 1 + 16 * rest[0]:
+            raise ValueError("the relays are cut short")
+        relays = [rest[1 + 16 * i:17 + 16 * i].hex() for i in range(rest[0])]
+        rest = rest[1 + 16 * len(relays):]
+    layout = RELAYED_ENTRY if relayed else DIRECT_ENTRY
+    entries = []
+    while rest:
+        if len(rest) < layout.size:
+            raise ValueError("%d bytes left, an entry has %d" % (len(rest), layout.size))
+        fields, rest = layout.unpack_from(rest), rest[layout.size:]
+        entry = {"node": fields[0].hex()}
+        if relayed:
+            hops, which = fields[1:3]
+            if which & 15 >= len(relays):
+                raise ValueError("an entry's relay is not in the reply")
+            entry.update({"relay": relays[which & 15], "hops": hops})
+            fields, medium = fields[3:], which >> 4
+        else:
+            fields, medium = fields[2:], fields[1]
+            entry["device"] = None
+            if medium & ON_DEVICE:
+                if len(rest) < 16:
+                    raise ValueError("an entry's device is cut short")
+                entry["device"], rest, medium = rest[:16].hex(), rest[16:], medium & ~ON_DEVICE
+        entry["medium"] = MEDIA.get(medium, "medium %d" % medium)
+        # A relayed frame was received from the relay: its signal is named so.
+        prefix = "last_leg_" if relayed else ""
+        entry[prefix + "rssi_dbm"] = None if fields[0] == RSSI_NONE else dict(zip(STATS, (-value for value in fields[0:4])))
+        entry[prefix + "snr_db"] = None if fields[4] == SNR_NONE else dict(zip(STATS, (value * 0.25 for value in fields[4:8])))
+        entry["samples"] = fields[8]
+        entry["first_heard"] = at - int.from_bytes(fields[10], "big")
+        entry["last_heard"] = at - int.from_bytes(fields[9], "big")
+        entries.append(entry)
+    return {"time": at, "kept_since": at - kept_for, "kept": kept, "places": places, "gave_way": int.from_bytes(gave_way, "big"),
+            "skipped": skipped, "entries": entries}
+
+
+def merge_tables(parts):
+    """One table of the replies that carried it, asked for one after another. An entry heard again in
+    between comes in two of them: the later one is kept."""
+    entries = {}
+    for part in parts:
+        for entry in part["entries"]:
+            entries[(entry["node"], entry.get("relay"), entry["medium"])] = entry
+    table = dict(parts[-1], entries=sorted(entries.values(), key=lambda entry: -entry["last_heard"]))
+    del table["skipped"]
+    return table
+
+
+def time_text(at):
+    return datetime.datetime.fromtimestamp(round(at)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def table_json(table):
+    """A table as `neighbours --json` prints it: times in ISO 8601, in local time with its offset."""
+    if table is None:
+        return None
+    def iso(at):
+        return datetime.datetime.fromtimestamp(round(at)).astimezone().isoformat()
+    return {"time": iso(table["time"]), "kept_since": iso(table["kept_since"]), "in_table": table["kept"], "sent": len(table["entries"]),
+            "places": table["places"], "gave_way": table["gave_way"],
+            "entries": [dict(entry, first_heard=iso(entry["first_heard"]), last_heard=iso(entry["last_heard"])) for entry in table["entries"]]}
+
+
+def table_text(table, relayed):
+    """A table for people."""
+    lines = ["Heard %s: %d of the %d in the table, at %s. The table is kept since %s." % (
+        "through a relay" if relayed else "directly", len(table["entries"]), table["kept"], time_text(table["time"]), time_text(table["kept_since"]))]
+    if table["gave_way"]:
+        lines.append("It is full (%d places): %d gave way to nodes heard later." % (table["places"], table["gave_way"]))
+    if not table["entries"]:
+        return "\n".join(lines)
+    if relayed:
+        lines.append("The signal is the relay's, received here: the last leg, not the signal of the node named.")
+    columns = "  %-32s  %4s  %-6s  %28s  %24s  %7s  %-19s  %-19s  %s"
+    head = [columns % ("", "", "", "SNR, dB".ljust(28), "RSSI, dBm".ljust(24), "", "", "", ""),
+            columns % ("Node", "Hops" if relayed else "", "Medium", "   last    avg    low   high", "  last   avg   low  high", "Samples", "First heard", "Last heard", "" if relayed else "On the device")]
+    def figures(values, form, width):
+        return "".join(form % values[stat] for stat in STATS) if values else "none".rjust(width // 4).ljust(width)
+    def row(entry):
+        prefix = "last_leg_" if relayed else ""
+        return columns % (entry["node"], entry.get("hops", ""), {"lora": "LoRa", "ble": "BLE"}.get(entry["medium"], entry["medium"]),
+                          figures(entry[prefix + "snr_db"], "%+7.2f", 28), figures(entry[prefix + "rssi_dbm"], "%6d", 24),
+                          "65535+" if entry["samples"] == 65535 else entry["samples"], time_text(entry["first_heard"]), time_text(entry["last_heard"]),
+                          "" if relayed else entry["device"] or "-")
+    if not relayed:
+        return "\n".join(line.rstrip() for line in lines + head + [row(entry) for entry in table["entries"]])
+    lines += head
+    for relay in dict.fromkeys(entry["relay"] for entry in table["entries"]):
+        lines += [" through %s" % relay] + [row(entry) for entry in table["entries"] if entry["relay"] == relay]
+    return "\n".join(line.rstrip() for line in lines)
+
+
 class Node:
     def __init__(self, name, address):
         self.name = name
@@ -301,6 +460,12 @@ class Node:
         self.asked_over = "packet"    # how its last request went
         self.link_up = None       # whether the link of its last request came up; None: it went in a packet
         self.over_link = False    # whether its last answer came over a link
+        self.identity = None      # its identity's hash, once its announce is known
+        # The tables of radio neighbours it last sent, by name (TABLES). Set
+        # whole, never changed: a scrape can come at any time.
+        self.tables = {}
+        self.table_reply = None   # when it last sent one
+        self.tables_asked = None  # serve: when it was last asked for them
 
 
 def parse_nodes(arguments):
@@ -374,7 +539,7 @@ def exposition(nodes, stale_after=None, now=None):
     helps.update({name: ("gauge", text) for bit, name, text in STATE_BITS})
     helps["rgnode_info"] = ("gauge", INFO_HELP)
     helps[NEXT_HOP_NAME] = ("gauge", NEXT_HOP_HELP)
-    helps.update({name: (kind, text) for name, kind, text in COLLECTOR_METRICS})
+    helps.update({name: (kind, text) for name, kind, text in COLLECTOR_METRICS + NEIGHBOUR_METRICS})
 
     for node in nodes:
         label = 'node="%s"' % node.name
@@ -393,6 +558,31 @@ def exposition(nodes, stale_after=None, now=None):
         add("rgnode_telemetry_confirmed_total", *helps["rgnode_telemetry_confirmed_total"], label, node.confirmed)
         if node.last_reply is not None:
             add("rgnode_telemetry_reply_over_link", *helps["rgnode_telemetry_reply_over_link"], label, 1 if node.over_link else 0)
+        for which, table in node.tables.items():
+            if stale_after is not None and now - table["time"] > stale_after:
+                continue
+            at = int(round(table["time"] * 1000))
+            def put(name, labels, value):
+                add(name, *helps[name], label + "," + labels, value, at)
+            put("rgnode_radio_nodes", 'table="%s"' % which, table["kept"])
+            put("rgnode_radio_nodes_gave_way_total", 'table="%s"' % which, table["gave_way"])
+            put("rgnode_radio_nodes_since_timestamp_seconds", 'table="%s"' % which, int(round(table["kept_since"])))
+            for entry in table["entries"]:
+                if which == "relayed":
+                    name, leg = "rgnode_relayed_", "last_leg_"
+                    this = 'origin="%s",relay="%s",medium="%s"' % (entry["node"], entry["relay"], entry["medium"])
+                    put(name + "hops", this, entry["hops"])
+                else:
+                    name, leg = "rgnode_neighbour_", ""
+                    this = 'neighbour="%s",medium="%s"' % (entry["node"], entry["medium"])
+                    if entry["device"]:
+                        put(name + "device_info", this + ',device="%s"' % entry["device"], 1)
+                for figure in ("rssi_dbm", "snr_db"):
+                    for stat, value in (entry[leg + figure] or {}).items():
+                        put(name + leg + figure, this + ',stat="%s"' % stat, value)
+                put(name + "samples_total", this, entry["samples"])
+                put(name + "first_heard_timestamp_seconds", this, int(round(entry["first_heard"])))
+                put(name + "last_heard_timestamp_seconds", this, int(round(entry["last_heard"])))
 
     lines = []
     for name in sorted(families):
@@ -432,7 +622,10 @@ class Collector:
         self.router.register_delivery_callback(self._delivered)
         self.address = self.destination.hash
         self.lock = threading.Lock()
-        self.waiting = {}      # node address -> [event, telemetry or None]
+        # What waits for an answer. Telemetry: node address -> [event, its
+        # bytes or None]. A table: (node address, what table_reply() says it
+        # answers) -> [event, (its bytes, the time in the reply) or None].
+        self.waiting = {}
         # Called with (address, telemetry) for a reply that comes when no
         # request waits for it; True when it was taken.
         self.late = None
@@ -452,15 +645,17 @@ class Collector:
 
     def _delivered(self, message):
         # A reply counts only when LXMF validated its signature, it comes
-        # from a node that was asked, and it holds telemetry.
+        # from a node that was asked, and it holds what was asked for.
         if not message.signature_validated:
             self.log("a message from %s whose signature LXMF could not validate: ignored" % message.source_hash.hex())
             return
         telemetry = (message.fields or {}).get(FIELD_TELEMETRY)
         with self.lock:
-            waiting = self.waiting.get(message.source_hash) if isinstance(telemetry, bytes) else None
+            table = None if isinstance(telemetry, bytes) else table_reply(message.fields)
+            waiting = self.waiting.get((message.source_hash, table[1]) if table else message.source_hash) \
+                if table or isinstance(telemetry, bytes) else None
             if waiting is not None:
-                waiting[1] = telemetry
+                waiting[1] = (table[0], message.timestamp) if table else telemetry
                 waiting[0].set()
                 return
         # A reply can take minutes over a slow way and come after its
@@ -469,8 +664,12 @@ class Collector:
             return
         self.log("a message from %s that answers no request: ignored" % message.source_hash.hex())
 
-    def request(self, address, timeout=120, confirmed=None, over="packet", link_up=None):
+    def request(self, address, timeout=120, confirmed=None, over="packet", link_up=None, table=None):
         """Asks the node at `address` for its telemetry. Returns the telemetry's bytes, or None when no reply came in `timeout` seconds.
+
+        With `table`, a pair of a table's kind (TABLES) and how many of its
+        entries to pass over, it asks for that instead, and returns the
+        reply's bytes and the time in it.
 
         `confirmed`, when given, is called once the node confirms that the
         request arrived: with LXMF's delivery proof, which comes back the way
@@ -501,21 +700,25 @@ class Collector:
 
         node = RNS.Destination(RNS.Identity.recall(address), RNS.Destination.OUT, RNS.Destination.SINGLE, "lxmf", "delivery")
         fields = {FIELD_COMMANDS: [{COMMAND_TELEMETRY_REQUEST: [time.time(), False]}]}
+        key = address
+        if table is not None:
+            fields = {FIELD_CUSTOM_TYPE: TABLE_TYPE, FIELD_CUSTOM_DATA: bytes(table)}
+            key = (address, tuple(table))
         if over == "link":
-            return self._request_on_link(address, node, fields, deadline, confirmed, link_up)
+            return self._request_on_link(key, node, fields, deadline, confirmed, link_up)
         message = LXMF.LXMessage(node, self.destination, "", fields=fields, desired_method=LXMF.LXMessage.OPPORTUNISTIC)
         if confirmed is not None:
             message.register_delivery_callback(lambda message: confirmed())
 
         waiting = [threading.Event(), None]
         with self.lock:
-            self.waiting[address] = waiting
+            self.waiting[key] = waiting
         try:
             self.router.handle_outbound(message)
             waiting[0].wait(max(0, deadline - time.time()))
         finally:
             with self.lock:
-                self.waiting.pop(address, None)
+                self.waiting.pop(key, None)
             if waiting[1] is None:
                 # Stop LXMF sending it again after we have stopped listening.
                 try:
@@ -524,7 +727,7 @@ class Collector:
                     pass
         return waiting[1]
 
-    def _request_on_link(self, address, node, fields, deadline, confirmed, link_up):
+    def _request_on_link(self, key, node, fields, deadline, confirmed, link_up):
         """The request as LXMF's direct delivery has it: over a Reticulum link to the node's
         LXMF address, in one packet. The collector shows on the link who it is (Reticulum's
         link identification, which LXMF does too) before it asks, so the node can check the
@@ -551,15 +754,15 @@ class Collector:
             if message.representation != LXMF.LXMessage.PACKET:
                 return None
             with self.lock:
-                self.waiting[address] = waiting
+                self.waiting[key] = waiting
             receipt = RNS.Packet(link, message.packed).send()
             if receipt and confirmed is not None:
                 receipt.set_delivery_callback(lambda receipt: confirmed())
             waiting[0].wait(max(0, deadline - time.time()))
         finally:
             with self.lock:
-                if self.waiting.get(address) is waiting:
-                    self.waiting.pop(address, None)
+                if self.waiting.get(key) is waiting:
+                    self.waiting.pop(key, None)
             link.teardown()
         return waiting[1]
 
@@ -632,6 +835,33 @@ class Collector:
             node.way = "packet" if node.packet_answered else "link"
         return answered
 
+    def pull_table(self, node, which, skip=0, timeout=120):
+        """Asks a Node for a table of radio neighbours (TABLES), from entry `skip` on, the way its telemetry goes.
+        Returns that part of it (decode_table()), or None.
+
+        What came of it changes nothing of how its telemetry is asked for,
+        and is not in the counts of requests and answers."""
+        import RNS
+        started = time.time()
+        up = []
+        table = (TABLES[which], skip)
+        over = node.way if self.delivery == "auto" else self.delivery
+        reply = self.request(node.address, timeout, None, over, up.append, table)
+        left = timeout - (time.time() - started)
+        if reply is None and self.delivery == "auto" and up == [False] and left >= 1:
+            reply = self.request(node.address, left, None, "packet", None, table)
+        identity = RNS.Identity.recall(node.address)
+        if identity is not None:
+            node.identity = identity.hash.hex()
+        if reply is None:
+            return None
+        node.table_reply = time.time()
+        try:
+            return decode_table(*reply)
+        except ValueError as e:
+            self.log("%s: its reply is no table of neighbours: %s" % (node.name, e))
+            return None
+
 
 def keep_settings(previous, metrics):
     """A reply's metrics, with the LoRa settings of the last reply that had
@@ -670,6 +900,42 @@ def take_reply(node, telemetry, asked_at, log, now=None):
     return True
 
 
+def fetch_table(collector, node, which, timeout, everything=False, tries=1, until=None, clock=time.time, sleep=time.sleep):
+    """Asks a Node for a table of radio neighbours and keeps it in node.tables. True when it came.
+
+    One reply carries the entries heard last. With `everything` the rest is
+    asked for too. Each request waits until TABLE_AFTER after the node's last
+    reply, and is sent up to `tries` times; none is sent that could still
+    wait for its answer TABLE_AFTER before `until`."""
+    parts, skip, left = [], 0, tries
+    while True:
+        last = max(node.last_reply or 0, node.table_reply or 0)
+        wait = max(0, last + TABLE_AFTER - clock()) if last else 0
+        if until is not None and clock() + wait + timeout + TABLE_AFTER > until:
+            collector.log("%s: no time left in this round to ask whom it hears" % node.name)
+            break
+        if wait:
+            sleep(wait)
+        part = collector.pull_table(node, which, skip, timeout)
+        if part is None:
+            left -= 1
+            if left <= 0:
+                break
+            # It may have answered, and the answer got lost: its minute first.
+            sleep(TABLE_AFTER)
+            continue
+        left = tries
+        parts.append(part)
+        skip += len(part["entries"])
+        if not everything or not part["entries"] or skip >= part["kept"]:
+            break
+    tables = {name: table for name, table in node.tables.items() if name != which}
+    if parts:
+        tables[which] = merge_tables(parts)
+    node.tables = tables
+    return bool(parts)
+
+
 def outcome_text(node, answered):
     """What came of a node's last request, for the log."""
     on_link = getattr(node, "asked_over", "packet") == "link"
@@ -692,7 +958,8 @@ def announce_due(now, announced_at, sooner=False):
     return now - announced_at >= (ANNOUNCE_SOONER_INTERVAL if sooner else ANNOUNCE_INTERVAL)
 
 
-def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None, clock=time.time, sleep=time.sleep, count=None):
+def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None, clock=time.time, sleep=time.sleep, count=None,
+           neighbours_every=None):
     """Asks every node once an interval, for ever or `count` times.
 
     A node that left its request unanswered is asked again in the same round,
@@ -711,7 +978,12 @@ def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None,
     slow way) is a reading all the same, with the time from the node's last
     request as its answer time. It is given out until the node's next
     request ends unanswered, and that request is not a node that stopped
-    answering: no announce comes sooner for it."""
+    answering: no announce comes sooner for it.
+
+    With neighbours_every, a node that answered is asked for its tables of
+    radio neighbours too, once in that many seconds: one reply of each, the
+    entries heard last, after its telemetry and only while that leaves the
+    next round's request its own minute."""
     lost = set()    # nodes that stopped answering, with no announce since
     by_address = {node.address: node for node in nodes}
     settling = threading.Lock()     # a late reply comes on a thread of its own
@@ -759,11 +1031,22 @@ def rounds(collector, nodes, interval, timeout, retry_after=(), state_path=None,
                 break
             sleep(wait)
             unanswered = [node for node in unanswered if not ask(node, retry + 2)]
+        # Half an interval early counts as due: rounds do not start to the second.
+        due = [node for node in nodes if neighbours_every and node.up
+               and (node.tables_asked is None or clock() - node.tables_asked >= neighbours_every - interval / 2)]
+        for which in TABLES:
+            for node in list(due):
+                node.tables_asked = clock()
+                if fetch_table(collector, node, which, timeout, until=started + interval, clock=clock, sleep=sleep):
+                    collector.log("%s: %d nodes heard %s" % (node.name, node.tables[which]["kept"], "directly" if which == "direct" else "through relays"))
+                else:
+                    collector.log("%s: did not say whom it hears (are its radio neighbours turned on?)" % node.name)
+                    due.remove(node)
         sleep(max(1, started + interval - clock()))
         done += 1
 
 
-def serve(collector, nodes, listen, interval, timeout, stale_after, retry_after=(), state_path=None):
+def serve(collector, nodes, listen, interval, timeout, stale_after, retry_after=(), state_path=None, neighbours_every=None):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path.split("?")[0] != "/metrics":
@@ -786,7 +1069,7 @@ def serve(collector, nodes, listen, interval, timeout, stale_after, retry_after=
 
     if state_path:
         load_last_answers(state_path, nodes, collector.log)
-    rounds(collector, nodes, interval, timeout, retry_after, state_path)
+    rounds(collector, nodes, interval, timeout, retry_after, state_path, neighbours_every=neighbours_every)
 
 
 def default_storage(log):
@@ -801,7 +1084,7 @@ def default_storage(log):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("address", "pull", "serve", "table"))
+    parser.add_argument("command", choices=("address", "pull", "serve", "neighbours", "table"))
     parser.add_argument("nodes", nargs="*", metavar="NAME=ADDRESS")
     parser.add_argument("--storage", default=None, help="where the collector keeps its identity (default ~/.rgnode-telemetry)")
     parser.add_argument("--rns-config", default=None, help="Reticulum's configuration directory (default: Reticulum's own default)")
@@ -819,6 +1102,12 @@ def main():
                              "link, which needs no route from the node back to the collector (firmware after 2.0.5); or 'auto' "
                              "(default): the way the node last answered, a link after a packet it left unanswered, and a packet again only for "
                              "a node that has answered one")
+    parser.add_argument("--neighbours", type=float, default=None, metavar="SECONDS",
+                        help="serve: also ask each node whom it hears by radio, once in this many seconds, and give out series for each "
+                             "of them (default: not at all)")
+    parser.add_argument("--json", action="store_true", help="neighbours: print JSON, with every value")
+    parser.add_argument("--first", action="store_true",
+                        help="neighbours: one reply of each table, those heard last, and not the rest, which takes a minute a reply")
     parser.add_argument("--markdown", action="store_true", help="table: as the Markdown table in TELEMETRY.md")
     arguments = parser.parse_args()
 
@@ -845,6 +1134,8 @@ def main():
         retry_after = [] if arguments.retry_after.strip().lower() in ("", "none") else [float(wait) for wait in arguments.retry_after.split(",")]
     except ValueError:
         parser.error("--retry-after is a list of seconds, or 'none'")
+    if arguments.neighbours is not None and arguments.neighbours < arguments.interval:
+        parser.error("--neighbours is at least --interval: a node is asked once a round at most")
     if any(wait < 60 for wait in retry_after):
         parser.error("--retry-after: each wait is at least 60, a node answers a requester once a minute")
     collector.announce()
@@ -854,9 +1145,27 @@ def main():
         print(exposition(nodes), end="")
         return 0 if all(answered) else 1
 
+    if arguments.command == "neighbours":
+        answered = list(nodes)
+        for which in TABLES:
+            for node in list(answered):
+                if not fetch_table(collector, node, which, arguments.timeout, everything=not arguments.first, tries=2):
+                    log("%s: no answer; its telemetry and \"Radio neighbours\" must be on, and this collector listed" % node.name)
+                    answered.remove(node)
+        if arguments.json:
+            print(json.dumps({node.name: {"address": node.address.hex(), "identity": node.identity,
+                                          **{which: table_json(node.tables.get(which)) for which in TABLES}} for node in nodes}, indent=1))
+        else:
+            for node in nodes:
+                print("%s: address %s, identity %s" % (node.name, node.address.hex(), node.identity or "not known"))
+                for which, table in node.tables.items():
+                    print(table_text(table, which == "relayed"))
+                print()
+        return 0 if len(answered) == len(nodes) else 1
+
     stale_after = arguments.stale_after if arguments.stale_after is not None else min(1.5 * arguments.interval, 3000)
     serve(collector, nodes, arguments.listen, arguments.interval, arguments.timeout, stale_after,
-          retry_after, os.path.join(arguments.storage, STATE_FILE))
+          retry_after, os.path.join(arguments.storage, STATE_FILE), arguments.neighbours)
 
 
 if __name__ == "__main__":

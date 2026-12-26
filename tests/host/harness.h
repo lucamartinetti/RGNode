@@ -184,6 +184,10 @@ public:
         InterfaceImpl::handle_outgoing(data);
     }
     void receive(const RNS::Bytes& data) { InterfaceImpl::handle_incoming(data); }
+    // As a radio does, with the signal it measured (NAN: none).
+    void receive(const RNS::Bytes& data, RNS::RadioSignal::Medium medium, float rssi, float snr) {
+        InterfaceImpl::handle_incoming(data, medium, rssi, snr);
+    }
     // The share of its airtime relayed announces may take, as the board
     // gives its LoRa interface (RETICULUM_BEHAVIOUR.md §7). None unless set.
     void announce_cap(float cap) { _announce_cap = cap; }

@@ -585,6 +585,18 @@ static void config_send_html() {
     }
     html += F("</select>");
 
+    html += F("<label>Radio neighbours</label><select name='tlm_nbr'>");
+    html += F("<option value='1'");
+    if (firewall_state.telemetry_neighbours) html += F(" selected");
+    html += F(">Enabled</option>");
+    html += F("<option value='0'");
+    if (!firewall_state.telemetry_neighbours) html += F(" selected");
+    html += F(">Disabled</option>");
+    html += F("</select>"
+              "<p class='note'>With telemetry on, keep two tables, of the nodes heard directly over LoRa and "
+              "Bluetooth, with their signal, and of those heard through a relay, and send them to a requester "
+              "that asks.  They are kept in memory only and start empty.</p>");
+
     html += F("<div class='node-hash' style='margin-top:8px;'><span class='nh-label'>&#x1f4c8; Telemetry Address (LXMF)</span><code>");
     {
         // Thirty-two hex digits, or it is not an address a normal boot left here.
@@ -1299,6 +1311,10 @@ static void config_handle_save() {
     {
         long hours = config_server->arg("tlm_hours").toInt();
         firewall_state.telemetry_announce_hours = (hours >= 1 && hours <= 24) ? (uint8_t)hours : 0;
+    }
+    // A page from before this field leaves it as it was.
+    if (config_server->hasArg("tlm_nbr")) {
+        firewall_state.telemetry_neighbours = (config_server->arg("tlm_nbr").toInt() == 1);
     }
 
 #if defined(HAS_POWER_GUARD)

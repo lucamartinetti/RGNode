@@ -17,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <cassert>
+#include <cmath>
 #include <stdint.h>
 
 namespace RNS {
@@ -41,11 +42,26 @@ namespace RNS {
 		Bytes _raw;
 	};
 
+	// How a radio received a frame. NAN is a figure the radio does not give:
+	// Bluetooth has no SNR.
+	struct RadioSignal {
+		enum Medium : uint8_t { NONE = 0, LORA = 1, BLE = 2 };
+		Medium medium = NONE;    // NONE: not from a radio (TCP, a backbone)
+		float rssi = NAN;        // dBm
+		float snr = NAN;         // dB
+		uint64_t at = 0;         // when, on ingress_clock()
+	};
+
 	// Ingress control (RETICULUM_BEHAVIOUR.md §1): one gate per source, which
 	// is an interface, or a client slot on an interface that serves several
 	// clients (TcpInterface). Held announces are kept exactly as they arrived,
-	// IFAC included, so each is checked in full when it is let in.
-	using IngressGate = AnnounceGate<Bytes>;
+	// IFAC included, so each is checked in full when it is let in, and with
+	// the signal they arrived with.
+	struct HeldAnnounce {
+		Bytes raw;
+		RadioSignal signal;
+	};
+	using IngressGate = AnnounceGate<Bytes, HeldAnnounce>;
 
 	// Milliseconds since boot, the clock ingress control runs on. OS::time()
 	// carries Reticulum's saved time offset, restored after interfaces
@@ -76,6 +92,9 @@ namespace RNS {
 		void handle_outgoing(const Bytes& data);
 		// CBA Internal method to handle data coming in on interface and pass on to transport
 		virtual void handle_incoming(const Bytes& data);
+		// The same, from a radio: Transport hands the signal on with an
+		// announce (Transport::set_radio_announce_callback()).
+		void handle_incoming(const Bytes& data, RadioSignal::Medium medium, float rssi, float snr);
 
 		virtual const Bytes get_hash() const {
 			return Identity::full_hash({toString()});
@@ -124,6 +143,9 @@ namespace RNS {
 		std::string _remote_version;
 		//Bytes _hash;
 		HInterface _parent_interface;
+		// The signal of the frame being handed to Transport, set only while
+		// that lasts (Interface::Receiving).
+		RadioSignal _signal;
 		// Ingress control: this interface's own gate.
 		IngressGate _ingress{ingress_clock()};
 		// The gate of whoever is delivering the packet now: this interface's
@@ -213,6 +235,22 @@ namespace RNS {
 		//inline void handle_incoming(const Bytes& data) { assert(_impl); _impl->handle_incoming(data); }
 		// Public method to handle data coming in on interface and pass on to impl
 		void handle_incoming(const Bytes& data);
+		// From a radio, with the signal it was received with, in dBm and dB.
+		void handle_incoming(const Bytes& data, RadioSignal::Medium medium, float rssi, float snr);
+		// The signal of the frame being handed to Transport.
+		inline const RadioSignal& radio_signal() const { assert(_impl); return _impl->_signal; }
+		// Gives the frame handed to Transport in its lifetime a signal, and
+		// takes it back on every way out, so no later frame can carry it.
+		class Receiving {
+		public:
+			Receiving(InterfaceImpl& impl, const RadioSignal& signal) : _impl(impl) { _impl._signal = signal; }
+			Receiving(const Interface& interface, const RadioSignal& signal) : Receiving(*interface._impl, signal) {}
+			~Receiving() { _impl._signal = RadioSignal(); }
+			Receiving(const Receiving&) = delete;
+			Receiving& operator=(const Receiving&) = delete;
+		private:
+			InterfaceImpl& _impl;
+		};
 
 	protected:
 		// setters
@@ -248,7 +286,7 @@ namespace RNS {
 		bool hold_new_announce(const Bytes& destination_hash, const Bytes& raw, uint8_t hops, bool room_overall);
 		// The 5-second round for each of this interface's gates: look, then
 		// let in at most one held announce, appended to released.
-		void release_held(std::vector<Bytes>& released);
+		void release_held(std::vector<HeldAnnounce>& released);
 		size_t held_announces() const;
 		inline Type::Interface::modes mode() const { assert(_impl); return _impl->_mode; }
 		inline void mode(Type::Interface::modes mode) { assert(_impl); _impl->_mode = mode; }

@@ -1518,6 +1518,7 @@ void setup() {
       fwupdate_init();
 #ifdef RGNODE_BLE
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
+        ble::keep_signal(telemetry::neighbours() != nullptr);
         ble::start();
       }
       firewall_state.ble_running = ble::is_started();
@@ -1599,7 +1600,9 @@ inline void kiss_write_packet(const uint8_t *buf, uint16_t len) {
   for (uint16_t i = 0; i < len; i++) {
     data << buf[i];
   }
-  lora_interface.handle_incoming(data);
+  // With the packet's own signal: last_rssi and last_snr_raw are set from it
+  // just before each call.
+  lora_interface.handle_incoming(data, RNS::RadioSignal::LORA, (float)last_rssi, (int8_t)last_snr_raw * 0.25f);
 #endif
 
   serial_write(FEND);

@@ -380,6 +380,7 @@ inline void telemetry_init() {
     settings.requester_count = FIREWALL_TELEMETRY_REQUESTERS;
     memcpy(settings.requesters, firewall_state.telemetry_requesters, sizeof(settings.requesters));
     settings.side_of = telemetry_side_of;
+    settings.neighbours = firewall_state.telemetry_neighbours;
 
 #if defined(ESP32)
     telemetry::keep_floors(&telemetry_floors);

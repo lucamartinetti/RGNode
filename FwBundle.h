@@ -298,12 +298,13 @@ inline bool block_matches(const Manifest& manifest, uint32_t block, const uint8_
 // ─── The messages ───────────────────────────────────────────────────────────
 // Each travels as the custom data of an LXMF message whose custom type is
 // CUSTOM_TYPE. Numbers are big-endian. The first byte is the kind.
-static const uint8_t FIELD_CUSTOM_TYPE = 0xFB;   // LXMF's fields for data of an application's own
-static const uint8_t FIELD_CUSTOM_DATA = 0xFC;
+using LxmfLite::FIELD_CUSTOM_TYPE;
+using LxmfLite::FIELD_CUSTOM_DATA;
 static const char    CUSTOM_TYPE[]     = "rgfw";
 static const size_t  CUSTOM_TYPE_LENGTH = 4;
-// What fits one packet next to the type (LxmfLite::PACKET_CONTENT_MAX).
+// What fits one packet next to the type.
 static const size_t  CUSTOM_DATA_MAX   = 275;
+static_assert(CUSTOM_DATA_MAX == LxmfLite::custom_data_max(CUSTOM_TYPE_LENGTH), "custom data is what fits beside its type");
 
 enum Message : uint8_t {
     // From the updater.
@@ -598,48 +599,14 @@ inline size_t write_info(const Info& info, uint8_t out[INFO_MAX]) {
 // fields map as LxmfLite::read_message() leaves it. False for any other
 // message.
 inline bool read_custom(const uint8_t* fields, size_t fields_length, const uint8_t*& data, size_t& length) {
-    using namespace detail;
-    Reader r(fields, fields_length);
-    Head map;
-    if (!read_head(r, map) || map.kind != Kind::Map) { return false; }
-    bool typed = false, found = false;
-    for (uint64_t pair = 0; pair < map.number; pair++) {
-        Head key;
-        if (!read_head(r, key)) { return false; }
-        if (key.kind == Kind::Uint && key.number == FIELD_CUSTOM_TYPE) {
-            Head type;
-            if (!read_head(r, type) || (type.kind != Kind::Bin && type.kind != Kind::Str)) { return false; }
-            typed = type.number == CUSTOM_TYPE_LENGTH && memcmp(r.at, CUSTOM_TYPE, CUSTOM_TYPE_LENGTH) == 0;
-            r.at += type.number;
-            if (!typed) { return false; }
-        } else if (key.kind == Kind::Uint && key.number == FIELD_CUSTOM_DATA) {
-            if (!read_bin(r, data, length)) { return false; }
-            found = true;
-        } else {
-            // The key was a number or something else: pass over what is left of it, and its value.
-            if (key.kind == Kind::Str || key.kind == Kind::Bin || key.kind == Kind::Ext) { r.at += key.number; }
-            else if (key.kind == Kind::Array || key.kind == Kind::Map) { return false; }
-            if (!skip(r)) { return false; }
-        }
-    }
-    return typed && found && length >= 1 && length <= CUSTOM_DATA_MAX;
+    return LxmfLite::read_custom(fields, fields_length, CUSTOM_TYPE, CUSTOM_TYPE_LENGTH, data, length);
 }
 
 // The list of an LXMF message that carries custom data and nothing else: the
 // time, an empty title, an empty content, and the two fields. Returns its
 // length, or 0 when it does not fit.
 inline size_t write_message(uint8_t* out, size_t capacity, double timestamp, const uint8_t* data, size_t length) {
-    LxmfLite::Writer w(out, capacity);
-    w.array(4);
-    w.float64(timestamp);
-    w.bin(nullptr, 0);
-    w.bin(nullptr, 0);
-    w.map(2);
-    w.unsigned_int(FIELD_CUSTOM_TYPE);
-    w.bin((const uint8_t*)CUSTOM_TYPE, CUSTOM_TYPE_LENGTH);
-    w.unsigned_int(FIELD_CUSTOM_DATA);
-    w.bin(data, length);
-    return w.ok() ? w.size() : 0;
+    return LxmfLite::write_custom_message(out, capacity, timestamp, CUSTOM_TYPE, CUSTOM_TYPE_LENGTH, data, length);
 }
 
 } // namespace FwBundle

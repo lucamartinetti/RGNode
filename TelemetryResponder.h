@@ -12,6 +12,11 @@
 //  spread over passes of the main loop, one signature or key agreement to a
 //  pass, and one request is in hand at a time.
 //
+//  A listed requester can also ask whom the node hears by radio, directly
+//  and through relays, when the operator has turned that on
+//  (RadioNeighbours.h, RADIO_NEIGHBOURS.md). That request is held to the same
+//  checks and shares the same one reply a minute.
+//
 //  This file knows Reticulum but not Arduino: the firmware's side of it is
 //  Telemetry.h, and tests/host_node runs it on a host against Python LXMF.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -33,6 +38,7 @@
 #include "LxmfLite.h"
 #include "LxmfEndpoint.h"
 #include "Metrics.h"
+#include "RadioNeighbours.h"
 
 namespace telemetry {
 
@@ -63,6 +69,7 @@ struct Settings {
     uint8_t     requester_count;
     uint8_t     requesters[REQUESTERS][LxmfLite::HASH_LENGTH];
     SideOf      side_of;                 // none: the replies say no side
+    bool        neighbours;              // keep the tables of radio neighbours, and answer requests for them
 };
 
 // Fills in what the node measures. Called once for each reply, after the
@@ -84,6 +91,7 @@ struct Requester {
     bool             path_requested = false;
     lxmf_endpoint::WayBack way;              // whether the last reply got there
     bool             last_in_packet = false; // the last reply went in a packet, not on a link
+    bool             telemetry_lost = false; // the last telemetry went unacknowledged, and a table went after it
     Metrics::Schedule schedule;              // which values its replies carry (Metrics.h)
 };
 
@@ -102,11 +110,15 @@ struct State {
     uint8_t          requester_count = 0;
     uint32_t         replies = 0;
     uint32_t         rejected = 0;
+    // The radio neighbours; none with that turned off.
+    RadioNeighbours::Tables* neighbours = nullptr;
 
     // The request in hand.
     Step             step = Step::Idle;
     uint8_t          requester = 0;
     bool             repeat = false;         // a copy of the request just answered: acknowledge only
+    uint8_t          for_table = 0;          // the table of radio neighbours it asks for; 0: telemetry
+    uint8_t          table_skip = 0;         // the entries of it to pass over
     RNS::Packet      packet = {RNS::Type::NONE};
     RNS::Link        link = {RNS::Type::NONE};   // the link it came over; none: in a packet of its own
     RNS::Bytes       id;
@@ -181,11 +193,47 @@ static void ask_for(Requester& requester) {
     RNS::Transport::request_path(requester.address);
 }
 
+// ─── Radio neighbours ───────────────────────────────────────────────────────
+// The tables' clock, in seconds: time since start, which nothing sets.
+static uint32_t neighbour_clock() { return (uint32_t)(RNS::ingress_clock() / 1000); }
+
+// Transport hands every announce here that came by radio and whose signature
+// is good, each copy of it (Transport::set_radio_announce_callback()).
+// It carries the public key of the identity that made it, and, passed on, the
+// transport id of who sent this copy. The identity is proven; the hops and
+// the transport id are not signed.
+//
+// One hop counted: the device it was made on sent the frame itself. Its
+// header names that device when the announce is a program's and the device's
+// shared Reticulum instance sent it, which does not count a hop. More hops:
+// the one named is a relay. With hops and nobody named it is left out.
+//
+// A relay's answer to a path request is an announce out of its path table,
+// of any age: it does not say that the node was heard, and is not entered.
+// With one hop the device sent it, and was heard.
+static void on_radio_announce(const RNS::Packet& packet, const RNS::RadioSignal& signal) {
+    if (!started() || state->neighbours == nullptr) { return; }
+    static_assert(RadioNeighbours::LORA == RNS::RadioSignal::LORA && RadioNeighbours::BLE == RNS::RadioSignal::BLE, "the media are the same");
+    const bool straight = packet.hops() == 1, named = packet.header_type() == RNS::Type::Packet::HEADER_2;
+    if (!straight && (!named || packet.context() == RNS::Type::Packet::PATH_RESPONSE)) { return; }
+    const RNS::Bytes& own = RNS::Transport::identity().hash();
+    const RNS::Bytes& sender = packet.transport_id();
+    if (named && (sender.size() != RadioNeighbours::ID_LENGTH || sender == own)) { return; }
+    const RNS::Bytes id = RNS::Identity::truncated_hash(packet.data().left(RNS::Type::Identity::KEYSIZE / 8));
+    if (id == own) { return; }
+    const uint32_t at = (uint32_t)(signal.at / 1000);
+    if (straight) { state->neighbours->heard_directly(id.data(), signal.medium, signal.rssi, signal.snr, at, named ? sender.data() : nullptr); }
+    else { state->neighbours->heard_through(id.data(), sender.data(), packet.hops(), signal.medium, signal.rssi, signal.snr, at); }
+}
+
+// The tables; nullptr with telemetry or the neighbours turned off.
+inline const RadioNeighbours::Tables* neighbours() { return started() ? state->neighbours : nullptr; }
+
 // ─── A message arrives ──────────────────────────────────────────────────────
 // Called by LxmfEndpoint with an LXMF message that came to the node's
-// address. A telemetry request from a listed requester is this file's to
-// deal with; anything else is not. Only cheap checks here; the signature
-// waits for the next pass of loop().
+// address. A telemetry request from a listed requester, or its request for
+// the radio neighbours, is this file's to deal with; anything else is not.
+// Only cheap checks here; the signature waits for the next pass of loop().
 static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& content, const RNS::Packet& packet) {
     (void)content;
     if (!started()) { return false; }
@@ -197,7 +245,12 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
     if (found < 0) { return false; }
     Requester& requester = state->requesters[found];
 
-    if (!LxmfLite::has_telemetry_request(message.fields, message.fields_length)) { return false; }
+    uint8_t for_table = 0, table_skip = 0;
+    if (!LxmfLite::has_telemetry_request(message.fields, message.fields_length)) {
+        if (!RadioNeighbours::read_request(message.fields, message.fields_length, for_table, table_skip)) { return false; }
+        // Not acknowledged either, as by firmware that knows no such request.
+        if (state->neighbours == nullptr) { reject("asked for the radio neighbours, which are off"); return true; }
+    }
     if (state->step != Step::Idle) {
         // One request is in hand at a time. One that waits for its
         // requester's key gives way to one that can be checked now: a
@@ -235,6 +288,8 @@ static bool on_message(const LxmfLite::Message& message, const RNS::Bytes& conte
 
     state->requester = (uint8_t)found;
     state->repeat = false;
+    state->for_table = for_table;
+    state->table_skip = table_skip;
     state->packet = packet;
     state->link = lxmf_endpoint::link_of(packet);
     state->id = id;
@@ -379,22 +434,37 @@ static void build() {
     // The node has no clock: the time is the requester's, from its request,
     // and what has passed since.
     const double reply_time = state->timestamp + (now - state->received_at);
-    Metrics::Sample sample;
-    Metrics::Battery battery = { false, 0, false };
-    way_back(sample, requester, reply_time);
-    if (state->collect) { state->collect(sample, battery); }
-
-    const uint32_t reply_seconds = reply_time >= 0 && reply_time < 4294967295.0 ? (uint32_t)reply_time : 0;
-    // Which values go: those of every reply, and the groups due to this
-    // requester, as many as fit (Metrics::Schedule).
-    const bool last_lost = requester.last_in_packet && lxmf_endpoint::unacknowledged(requester.way);
-    const Metrics::Groups groups = requester.schedule.plan(sample, last_lost);
-    Metrics::Packed packed;
-    uint8_t telemetry[LxmfLite::TELEMETRY_MAX];
-    const size_t telemetry_length = Metrics::pack_telemetry(telemetry, sizeof(telemetry), reply_seconds, battery, sample, groups, &packed);
+    // The last telemetry went unacknowledged: its settings are due again,
+    // also when a table has gone since.
+    const bool last_lost = requester.telemetry_lost || (requester.last_in_packet && lxmf_endpoint::unacknowledged(requester.way));
     uint8_t list[LxmfLite::PACKET_CONTENT_MAX - LxmfLite::ADDRESSING_LENGTH];
-    const size_t list_length = LxmfLite::write_telemetry_message(list, sizeof(list), reply_time, telemetry, telemetry_length);
-    if (telemetry_length == 0 || list_length == 0) {
+    size_t list_length = 0;
+    if (state->for_table) {
+        requester.telemetry_lost = last_lost;
+        uint8_t table[RadioNeighbours::REPLY_MAX];
+        const size_t table_length = state->neighbours->write(state->for_table, state->table_skip, table, neighbour_clock());
+        list_length = LxmfLite::write_custom_message(list, sizeof(list), reply_time, RadioNeighbours::CUSTOM_TYPE,
+                                                     RadioNeighbours::CUSTOM_TYPE_LENGTH, table, table_length);
+    }
+    else {
+        Metrics::Sample sample;
+        Metrics::Battery battery = { false, 0, false };
+        way_back(sample, requester, reply_time);
+        if (state->collect) { state->collect(sample, battery); }
+
+        const uint32_t reply_seconds = reply_time >= 0 && reply_time < 4294967295.0 ? (uint32_t)reply_time : 0;
+        // Which values go: those of every reply, and the groups due to this
+        // requester, as many as fit (Metrics::Schedule).
+        const Metrics::Groups groups = requester.schedule.plan(sample, last_lost);
+        Metrics::Packed packed;
+        uint8_t telemetry[LxmfLite::TELEMETRY_MAX];
+        const size_t telemetry_length = Metrics::pack_telemetry(telemetry, sizeof(telemetry), reply_seconds, battery, sample, groups, &packed);
+        if (telemetry_length > 0) { list_length = LxmfLite::write_telemetry_message(list, sizeof(list), reply_time, telemetry, telemetry_length); }
+        state->reply_values = packed.values;
+        state->reply_groups = packed.groups;
+        state->reply_settings = Metrics::Schedule::digest(sample, Metrics::Group::Settings);
+    }
+    if (list_length == 0) {
         reject("the reply could not be written");
         done();
         return;
@@ -412,9 +482,6 @@ static void build() {
     state->reply.append(own);
     state->reply.append(signature);
     state->reply.append(list, list_length);
-    state->reply_values = packed.values;
-    state->reply_groups = packed.groups;
-    state->reply_settings = Metrics::Schedule::digest(sample, Metrics::Group::Settings);
     state->step = Step::Send;
 }
 
@@ -445,18 +512,31 @@ static void send() {
     }
     const uint32_t send_ms = (uint32_t)(RNS::Utilities::OS::ltime() - began);
     state->replies++;
-    requester.schedule.sent(state->reply_groups, state->reply_settings);
-    requester.last_in_packet = !on_link;
-    // The groups it carried besides those of every reply: s the settings,
-    // r and n the two groups of counters.
-    std::string carried;
-    if (state->reply_groups & (1u << Metrics::Group::Settings)) { carried += 's'; }
-    if (state->reply_groups & (1u << Metrics::Group::Radio))    { carried += 'r'; }
-    if (state->reply_groups & (1u << Metrics::Group::Network))  { carried += 'n'; }
+    std::string what;
+    if (state->for_table) {
+        // Whether this one is acknowledged says nothing of the last telemetry.
+        requester.last_in_packet = false;
+        const bool relayed = state->for_table == RadioNeighbours::RELAYED_REQUEST;
+        what = std::string(relayed ? "nodes heard through relays (" : "nodes heard directly (")
+             + std::to_string(relayed ? state->neighbours->relayed().count() : state->neighbours->direct().count())
+             + " in the table, from " + std::to_string(state->table_skip) + ")";
+    }
+    else {
+        requester.schedule.sent(state->reply_groups, state->reply_settings);
+        requester.last_in_packet = !on_link;
+        requester.telemetry_lost = false;
+        // The groups it carried besides those of every reply: s the settings,
+        // r and n the two groups of counters.
+        std::string carried;
+        if (state->reply_groups & (1u << Metrics::Group::Settings)) { carried += 's'; }
+        if (state->reply_groups & (1u << Metrics::Group::Radio))    { carried += 'r'; }
+        if (state->reply_groups & (1u << Metrics::Group::Network))  { carried += 'n'; }
+        what = std::to_string(state->reply_values) + " values (" + (carried.empty() ? std::string("-") : carried) + ")";
+    }
     // The times are what a board's signatures and key agreement cost it,
     // each in a pass of the loop of its own.
-    RNS::notice("[Telemetry] Reply to " + requester.address.toHex().substr(0, 8) + (on_link ? " on its link: " : ": ") + std::to_string(state->reply_values) + " values ("
-                + (carried.empty() ? std::string("-") : carried) + "), " + std::to_string(state->reply.size()) + " bytes, "
+    RNS::notice("[Telemetry] Reply to " + requester.address.toHex().substr(0, 8) + (on_link ? " on its link: " : ": ") + what + ", "
+                + std::to_string(state->reply.size()) + " bytes, "
                 + std::to_string((int)((RNS::Utilities::OS::time() - state->received_at) * 1000)) + " ms after the request (check "
                 + std::to_string(state->verify_ms) + ", proof " + std::to_string(state->prove_ms) + ", sign "
                 + std::to_string(state->build_ms) + ", send " + std::to_string(send_ms) + " ms)");
@@ -504,6 +584,11 @@ inline bool begin(const Settings& settings, Collect collect) {
         delete state;
         state = nullptr;
         return false;
+    }
+    if (settings.neighbours) {
+        state->neighbours = new RadioNeighbours::Tables(neighbour_clock());
+        RNS::Transport::set_radio_announce_callback(on_radio_announce);
+        RNS::notice("[Telemetry] Keeping tables of the nodes heard over LoRa and Bluetooth");
     }
 
     RNS::notice("[Telemetry] Answering telemetry requests at " + lxmf_endpoint::address().toHex() + " from "

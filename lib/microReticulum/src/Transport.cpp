@@ -643,23 +643,24 @@ static uint32_t ingress_dropped = 0;
 	static const uint64_t ROUND_MS = 5000;
 	static uint64_t last_round_end = 0;
 	if (ingress_clock() < last_round_end + ROUND_MS) { return; }
-	std::vector<std::pair<Bytes, Interface>> releases;
+	std::vector<std::pair<HeldAnnounce, Interface>> releases;
 	for (auto& [hash, interface] : _interfaces) {
-		std::vector<Bytes> released;
+		std::vector<HeldAnnounce> released;
 		interface.release_held(released);
-		for (auto& raw : released) {
-			releases.push_back({raw, interface});
+		for (auto& announce : released) {
+			releases.push_back({announce, interface});
 		}
 	}
 	last_round_end = ingress_clock();
-	for (auto& [raw, interface] : releases) {
+	for (auto& [announce, interface] : releases) {
 		VERBOSEF("[INGRESS] %s releasing a held announce (%u still held)", interface.toString().c_str(),
 		         (unsigned)interface.held_announces());
 		struct Releasing {
 			Releasing() { releasing_held_announce = true; }
 			~Releasing() { releasing_held_announce = false; }
 		} releasing;
-		inbound(raw, interface);
+		Interface::Receiving receiving(interface, announce.signal);
+		inbound(announce.raw, interface);
 	}
 }
 
@@ -2845,6 +2846,16 @@ static uint32_t ingress_dropped = 0;
 			if (iter == _destinations.end() && Identity::validate_announce(packet)) {
 #endif
 				TRACE("Transport::inbound: Packet is announce for non-local destination, processing...");
+				// Heard by a radio: its signature is good, and whether it is
+				// news is for the path table below to say.
+				if (_callbacks._radio_announce && interface && interface.radio_signal().medium != RadioSignal::NONE) {
+					try {
+						_callbacks._radio_announce(packet, interface.radio_signal());
+					}
+					catch (std::exception& e) {
+						DEBUG("Error while executing radio announce callback. The contained exception was: " + std::string(e.what()));
+					}
+				}
 #ifdef FIREWALL_MODE
 				// A valid announce received from LoRa or the local TCP server proves
 				// that destination is locally reachable. Record it before replay/path

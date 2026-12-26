@@ -15,6 +15,10 @@ and, for a node that has LoRa only and is moved (the run "moved"):
     host_node --- air --- far --- far-uplink --- core --- collector
                          new --- new-uplink ----'
 
+and, for whom the node hears by radio (the run "device"):
+
+    host_node --- device: a shared instance --- collector, a program on it
+
 There the air is a radio channel (air.py): what one station sends, every
 station in reach hears. The node is in reach of the near neighbour, then of
 the far one instead, then of the new one too while the far one has lost its
@@ -33,7 +37,7 @@ Each line of the output is one thing the node should or should not have
 done (CONTRACT_TESTS.md, "Telemetry over LXMF, on a host").
 run_telemetry.sh builds the node and calls this.
 
-    telemetry_interop.py --node HOST_NODE [--python PY] [--only gateway,lora-only,moved]
+    telemetry_interop.py --node HOST_NODE [--python PY] [--only gateway,lora-only,moved,device]
 
 HOST_NODE must be built with -DTELEMETRY_REPLY_INTERVAL_S=8, so that the wait
 between two replies to one requester does not take a minute each time.
@@ -122,6 +126,9 @@ class Collector(Agent):
     def pull(self, address, timeout, **how):
         return self.call("pull", timeout + 30, address=address, timeout=timeout, **how)
 
+    def table(self, address, which, timeout, **how):
+        return self.call("table", timeout + 30, address=address, which=which, timeout=timeout, **how)
+
     def direct(self, address, timeout):
         return self.call("direct", timeout + 60, address=address, timeout=timeout)
 
@@ -152,7 +159,7 @@ class Air(Agent):
 class Node:
     """A host_node process."""
 
-    def __init__(self, binary, work, name, lan_port, wan_port=None, requesters=None, announce_interval=None):
+    def __init__(self, binary, work, name, lan_port, wan_port=None, requesters=None, announce_interval=None, neighbours=None):
         self.binary = binary
         self.arguments = ["--lan", "127.0.0.1:%d" % lan_port, "--keep", os.path.join(work, name + "-kept")]
         if wan_port:
@@ -161,6 +168,8 @@ class Node:
             self.arguments += ["--telemetry", ",".join(requesters)]
         if announce_interval:
             self.arguments += ["--announce-interval", str(announce_interval)]
+        if neighbours:
+            self.arguments += ["--neighbours", neighbours]
         os.makedirs(os.path.join(work, name + "-kept"), exist_ok=True)
         self.log_path = os.path.join(work, name + ".log")
         self.process = None
@@ -279,6 +288,11 @@ def gateway(binary, python, work, port, report):
         replies += 1 if later["answered"] else 0
         rejected = later["metrics"].get("rgnode_telemetry_rejected_total", 0)
 
+        # Its radio neighbours, of which this node keeps no table.
+        time.sleep(REPLY_INTERVAL + 2)
+        off = collector.table(address, "direct", 12)
+        report.check("no-neighbours-when-off", not off["answered"], "a node with them turned off: %s" % ("answered" if off["answered"] else "no answer"))
+
         # Someone the node does not list, and someone using a listed address.
         unlisted = stranger.pull(address, 25)
         report.check("stranger", not unlisted["answered"], "an unlisted collector: %s" % ("answered" if unlisted["answered"] else "no answer"))
@@ -361,7 +375,7 @@ def lora_only(binary, python, work, port, report):
             raise RuntimeError("the collector did not start")
 
         nodes.append(Node(binary, work, "gateway", air_port, wan_port))
-        far_node = Node(binary, work, "node", air_port, None, [collector_ready["address"]])
+        far_node = Node(binary, work, "node", air_port, None, [collector_ready["address"]], neighbours="-97,5.25")
         nodes.append(far_node)
         address = far_node.telemetry_address()
 
@@ -381,6 +395,25 @@ def lora_only(binary, python, work, port, report):
         if linked["answered"]:
             check_way_back(report, "way-back-on-a-link", linked["metrics"], None, LORA)
 
+        # Whom the node hears by radio: nobody directly, and the gateway's
+        # announce through one relay, the air. The collector's came only as
+        # the answer to the node's path request, so it is not entered.
+        for name, which, over in (("neighbours-direct", "direct", "packet"), ("neighbours-relayed", "relayed", "packet"),
+                                  ("neighbours-over-a-link", "relayed", "link")):
+            time.sleep(REPLY_INTERVAL + 2)
+            answer = collector.table(address, which, 60, over=over)
+            table = answer["table"] or {"entries": [], "kept": None, "time": 0}
+            entries = table["entries"]
+            good = answer["answered"] and table["kept"] == len(entries) and answer["now"] - 60 < table["time"] <= answer["now"]
+            if which == "direct":
+                good = good and entries == []
+            else:
+                good = good and len(entries) == 1 and entries[0]["node"] != answer["identity_of_collector"] and all(
+                    entry["hops"] == 2 and entry["medium"] == "lora" and set(entry["last_leg_rssi_dbm"].values()) == {-97}
+                    and set(entry["last_leg_snr_db"].values()) == {5.25}
+                    and table["kept_since"] - 1 <= entry["first_heard"] <= entry["last_heard"] <= table["time"] for entry in entries)
+            report.check(name, good, "%.1f s, %r" % (answer["seconds"], [(entry["node"][:8], entry.get("relay", "")[:8], entry.get("hops"), entry["samples"]) for entry in entries]))
+
         time.sleep(STALE_AFTER + 8)
         stale = collector.pull(address, 40)
         report.check("path-gone-stale", stale["answered"], "%.1f s" % stale["seconds"] if stale["answered"] else "no answer")
@@ -389,6 +422,51 @@ def lora_only(binary, python, work, port, report):
             node.stop()
         for agent in agents:
             agent.stop()
+
+
+def device(binary, python, work, port, report):
+    """A node beside a device whose shared Reticulum instance serves a program, the collector."""
+    for transport in (True, False):
+        case = "device-transport-%s" % ("on" if transport else "off")
+        os.makedirs(os.path.join(work, case))
+        agents = []
+        node = None
+        try:
+            def shared(on, interfaces):
+                return config(on, interfaces).replace("share_instance = No", "share_instance = Yes\n  instance_name = rgnode-%d-%d" % (os.getpid(), port))
+            host = Agent(python, "device", shared(transport, tcp_server("radio", port)), os.path.join(work, case))
+            agents.append(host)
+            host_ready = host.wait("ready", 60)
+            if not host_ready:
+                raise RuntimeError("the device did not start")
+            collector = Collector(python, "collector", shared(False, ""), os.path.join(work, case), os.path.join(work, case, "storage"), quiet=True)
+            agents.append(collector)
+            ready = collector.wait("ready", 60)
+            if not ready:
+                raise RuntimeError("the collector did not start")
+            node = Node(binary, os.path.join(work, case), "node", port, None, [ready["address"]], neighbours="-97,5.25")
+            address = node.telemetry_address()
+            time.sleep(3)
+            # The program's announce, and one of the device's own.
+            collector.call("announce", 90)
+            host.ask("announce")
+            report.check(case, collector.pull(address, 120)["answered"], "a program on it asks the node")
+            time.sleep(REPLY_INTERVAL + 2)
+            answer = collector.table(address, "direct", 60)
+            entries = {entry["node"]: entry for entry in (answer["table"] or {"entries": []})["entries"]}
+            program, own = entries.get(answer["identity_of_collector"]), entries.get(host_ready["identity"])
+            report.check("program-is-direct", program is not None and program["device"] == host_ready["transport"]
+                         and set(program["rssi_dbm"].values()) == {-97} and set(program["snr_db"].values()) == {5.25},
+                         "on %s, really %s" % (program and str(program["device"])[:8], host_ready["transport"][:8]))
+            report.check("device-is-direct", own is not None and own["device"] is None, "%r" % (own and (own["node"][:8], own["device"]),))
+            time.sleep(REPLY_INTERVAL + 2)
+            answer = collector.table(address, "relayed", 60)
+            report.check("nobody-relayed", answer["answered"] and answer["table"]["entries"] == [], "")
+        finally:
+            if node:
+                node.stop()
+            for agent in reversed(agents):
+                agent.stop()
 
 
 def links(binary, python, work, port, report):
@@ -666,6 +744,7 @@ def moved(binary, python, work, port, report):
 RUNS = [
     ("gateway", "a node with a backbone, asked from the backbone", gateway),
     ("lora-only", "a node with LoRa only, asked through a node with a backbone", lora_only),
+    ("device", "a node that hears a program on a device with a shared instance", device),
     ("moved", "a node with LoRa only, moved, and then a neighbour that loses its uplink", moved),
     ("links", "a node with a backbone, asked over a link", links),
     ("links-off", "a node that takes no links, as firmware up to 2.0.5", links_off),
@@ -677,7 +756,7 @@ def main():
     parser.add_argument("--node", required=True, help="host_node, built with -DTELEMETRY_REPLY_INTERVAL_S=%d" % REPLY_INTERVAL)
     parser.add_argument("--python", default=sys.executable, help="a Python with rns 1.6.1 and lxmf 1.3.1, or later")
     parser.add_argument("--node-no-links", help="host_node built with -DLXMF_LINKS=0 as well, for the run links-off (without it: not run)")
-    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, moved, links, links-off (default: all)")
+    parser.add_argument("--only", help="runs to do, comma-separated: gateway, lora-only, device, moved, links, links-off (default: all)")
     parser.add_argument("--base-port", type=int, default=4510)
     args = parser.parse_args()
 

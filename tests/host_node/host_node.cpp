@@ -6,6 +6,7 @@
 //
 //   host_node --lan HOST:PORT [--radio BITRATE] [--lan2 HOST:PORT] [--wan HOST:PORT] [--keep DIR]
 //             [--telemetry ADDRESS[,ADDRESS...]] [--announce-interval SECONDS]
+//             [--neighbours RSSI,SNR]
 //             [--update ADDRESS[,ADDRESS] --release-key HEX --slots DIR [--board NAME]]
 //
 // --lan connects a LAN-side interface, registered as LoRa and Bluetooth are;
@@ -21,7 +22,9 @@
 // --telemetry it answers telemetry requests from those LXMF addresses
 // (TelemetryResponder.h; tests/host_node/telemetry_interop.py), with made-up
 // values, and announces that address every --announce-interval seconds
-// where a board does every two hours. With --update it takes firmware
+// where a board does every two hours. With --neighbours it keeps the tables of
+// radio neighbours (RADIO_NEIGHBOURS.md), and everything on the LAN side comes
+// in as over LoRa, with that signal in dBm and dB. With --update it takes firmware
 // updates from those LXMF addresses, signed by that release key
 // (FirmwareUpdateResponder.h;
 // tests/host_node/update_interop.py), on a board whose flash is two files in
@@ -160,6 +163,13 @@ public:
         _bitrate = bitrate;
     }
 
+    // Every frame comes in with this signal, as from a radio.
+    void signal(float rssi, float snr) {
+        _has_signal = true;
+        _rssi = rssi;
+        _snr = snr;
+    }
+
     bool start() override {
         _fd = socket(AF_INET, SOCK_STREAM, 0);
         sockaddr_in address{};
@@ -226,7 +236,13 @@ private:
     void deframe(uint8_t byte) {
         if (byte == FLAG) {
             if (_in_frame && !_frame.empty()) {
-                InterfaceImpl::handle_incoming(RNS::Bytes(_frame.data(), _frame.size()));
+                const RNS::Bytes data(_frame.data(), _frame.size());
+#ifdef HOST_NODE_TELEMETRY
+                if (_has_signal) { InterfaceImpl::handle_incoming(data, RNS::RadioSignal::LORA, _rssi, _snr); }
+                else { InterfaceImpl::handle_incoming(data); }
+#else
+                InterfaceImpl::handle_incoming(data);
+#endif
             }
             _frame.clear();
             _in_frame = true;
@@ -243,6 +259,9 @@ private:
     std::string _host;
     int _port;
     int _fd = -1;
+    bool _has_signal = false;
+    float _rssi = 0;
+    float _snr = 0;
     bool _in_frame = false;
     bool _escape = false;
     std::vector<uint8_t> _frame;
@@ -575,6 +594,8 @@ int main(int argc, char** argv) {
     int lan_port = 0, wan_port = 0;
     uint32_t radio_bitrate = 0;                 // > 0: the LAN side says of itself what LoRa says
     uint32_t telemetry_announce_interval = 0;   // 0: as a board, every two hours
+    bool neighbours = false;
+    float neighbours_rssi = 0, neighbours_snr = 0;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--lan")) { host_and_port(argv[i + 1], lan_host, lan_port); }
         else if (!strcmp(argv[i], "--wan")) { host_and_port(argv[i + 1], wan_host, wan_port); }
@@ -583,6 +604,7 @@ int main(int argc, char** argv) {
         else if (!strcmp(argv[i], "--radio")) { radio_bitrate = (uint32_t)atoi(argv[i + 1]); }
         else if (!strcmp(argv[i], "--telemetry")) { telemetry_requesters = argv[i + 1]; }
         else if (!strcmp(argv[i], "--announce-interval")) { telemetry_announce_interval = (uint32_t)atoi(argv[i + 1]); }
+        else if (!strcmp(argv[i], "--neighbours")) { neighbours = sscanf(argv[i + 1], "%f,%f", &neighbours_rssi, &neighbours_snr) == 2; }
         else if (!strcmp(argv[i], "--update")) { update_updaters = argv[i + 1]; }
         else if (!strcmp(argv[i], "--release-key")) { release_key = argv[i + 1]; }
         else if (!strcmp(argv[i], "--slots")) { slots_dir = argv[i + 1]; }
@@ -590,7 +612,7 @@ int main(int argc, char** argv) {
     }
     if (!lan_port) {
         fprintf(stderr, "usage: host_node --lan HOST:PORT [--radio BITRATE] [--lan2 HOST:PORT] [--wan HOST:PORT] [--keep DIR]\n"
-                        "                 [--telemetry ADDRESS[,ADDRESS...]]\n"
+                        "                 [--telemetry ADDRESS[,ADDRESS...]] [--neighbours RSSI,SNR]\n"
                         "                 [--update ADDRESS[,ADDRESS] --release-key HEX --slots DIR [--board NAME]]\n");
         return 2;
     }
@@ -662,6 +684,8 @@ int main(int argc, char** argv) {
         }
         settings.announce_interval_s = telemetry_announce_interval;
         settings.side_of = telemetry_side_of;
+        settings.neighbours = neighbours;
+        if (neighbours) { lan_link->signal(neighbours_rssi, neighbours_snr); }
         telemetry_lan = lan;
         telemetry_wan = wan;
         telemetry::begin(settings, collect_telemetry);

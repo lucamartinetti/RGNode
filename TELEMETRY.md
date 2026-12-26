@@ -22,6 +22,8 @@ the collector's business, set in one place, not on a roof.
 The request is Sideband's telemetry request and the answer is Sideband's
 telemetry format, so nothing here is a protocol of RGNode's own
 ([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9 has the formats). The
+one exception is separate and off by default: the tables of the nodes heard
+by radio ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md)). The
 values themselves are named and typed for Prometheus, and
 `tools/rgnode_telemetry.py` is a collector that asks a list of nodes and
 serves what they say at `/metrics`.
@@ -533,6 +535,8 @@ heap, version and the way back.
 [Telemetry] Answering telemetry requests at <the node's address> from 1 listed requester(s)
 [Telemetry] Announcing <address>
 [Telemetry] Reply to <requester>: N values (G), B bytes, T ms after the request (check V, proof P, sign S, send E ms)
+[Telemetry] Reply to <requester>: nodes heard directly (N in the table, from S), B bytes, ...
+[Telemetry] Reply to <requester>: nodes heard through relays (N in the table, from S), B bytes, ...
 [Telemetry] Not answered: <why> (N messages not answered so far)
 ```
 
@@ -548,7 +552,9 @@ one.
 
 The node answers a request when it is signed by one of the up to four LXMF
 addresses in its setup page, is newer than the last one it answered for
-that address, and comes at least a minute after it. The checks, in the
+that address, and comes at least a minute after it. A request for the
+radio neighbours ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md)) is held to
+the same, and shares that minute. The checks, in the
 order the node makes them, are in
 [RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9.
 

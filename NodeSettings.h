@@ -81,6 +81,7 @@ enum Id : uint8_t {
     TELEMETRY_HOURS      = 0x61,   // between announces of the address; 0: the default
     TELEMETRY_REQUESTER_FIRST = 0x62,
     TELEMETRY_REQUESTER_LAST  = 0x65,
+    TELEMETRY_NEIGHBOURS = 0x66,   // the tables of radio neighbours (RADIO_NEIGHBOURS.md)
 
     DISPLAY_BLANK_MINUTES = 0x70,  // 0: stays on
     DISPLAY_ROTATION     = 0x71,
@@ -162,6 +163,7 @@ static const Spec SPECS[] = {
     { TELEMETRY_REQUESTER_FIRST + 1, Type::Address, 0, 0 },
     { TELEMETRY_REQUESTER_FIRST + 2, Type::Address, 0, 0 },
     { TELEMETRY_REQUESTER_LAST,      Type::Address, 0, 0 },
+    { TELEMETRY_NEIGHBOURS,  Type::Flag,     0, 1 },
     { DISPLAY_BLANK_MINUTES, Type::Number8,  0, 255 },
     { DISPLAY_ROTATION,      Type::Number8,  0, 3 },
     { GUARD_ENABLED,         Type::Flag,     0, 1 },

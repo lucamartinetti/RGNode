@@ -69,10 +69,12 @@ namespace RNS {
 			using receive_packet = void(*)(const Bytes& raw, const Interface& interface);
 			using transmit_packet = void(*)(const Bytes& raw, const Interface& interface);
 			using filter_packet = bool(*)(const Packet& packet);
+			using radio_announce = void(*)(const Packet& packet, const RadioSignal& signal);
 		public:
 			receive_packet _receive_packet = nullptr;
 			transmit_packet _transmit_packet = nullptr;
 			filter_packet _filter_packet = nullptr;
+			radio_announce _radio_announce = nullptr;
 		friend class Transport;
 		};
 
@@ -608,6 +610,12 @@ namespace RNS {
 		static inline void set_receive_packet_callback(Callbacks::receive_packet callback) { _callbacks._receive_packet = callback; }
 		static inline void set_transmit_packet_callback(Callbacks::transmit_packet callback) { _callbacks._transmit_packet = callback; }
 		static inline void set_filter_packet_callback(Callbacks::filter_packet callback) { _callbacks._filter_packet = callback; }
+		// Given each copy of an announce that a radio received and this node
+		// takes: past the filters and the distance limit, its signature good,
+		// its hops counted (1: straight from its sender). One that ingress
+		// control held comes when it is let in, with the signal and the time
+		// it arrived with. It only looks on.
+		static inline void set_radio_announce_callback(Callbacks::radio_announce callback) { _callbacks._radio_announce = callback; }
 		static inline const Reticulum& reticulum() { return _owner; }
 		static inline const Identity& identity() { return _identity; }
 		inline static uint16_t path_table_maxsize() { return _path_table_maxsize; }

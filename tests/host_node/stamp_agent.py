@@ -70,7 +70,7 @@ def main():
 
     time.sleep(1.5)  # the interfaces coming up
     emit(event="ready", name=args.name, version=RNS.__version__, dest=destinations["main"].hash.hex(),
-         silent=destinations["silent"].hash.hex(),
+         silent=destinations["silent"].hash.hex(), identity=identity.hash.hex(), transport=RNS.Transport.identity.hash.hex(),
          requires_stamps=getattr(RNS.Transport, "STAMPS_ENFORCED", False),
          stamps=getattr(RNS.Transport, "STAMP_PRS", False))
 
