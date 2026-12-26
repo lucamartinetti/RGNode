@@ -1,5 +1,20 @@
 [
   {
+    "tag": "v2.0.11",
+    "name": "v2.0.11 \u2014 whom a node hears by radio, how well and when",
+    "stability": "beta",
+    "prerelease": false,
+    "published_at": "2026-12-26T11:14:36Z",
+    "assets": [
+      "rgnode_heltec_v3.bin",
+      "rgnode_heltec_v3_merged.bin",
+      "rgnode_heltec_v4.bin",
+      "rgnode_heltec_v4_merged.bin",
+      "rgnode_heltec_v4_r8.bin",
+      "rgnode_heltec_v4_r8_merged.bin"
+    ]
+  },
+  {
     "tag": "v2.0.10",
     "name": "v2.0.10 \u2014 fixes for a link that runs through a relay on LoRa",
     "stability": "beta",
