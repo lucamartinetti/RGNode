@@ -1,98 +1,191 @@
 # Radio neighbours
 
-**A proposal. Nothing here is built yet.**
+Whom a node hears by radio, how well and when, in two tables:
 
-## What for
+- **Heard directly**: the nodes whose own announces come straight to this
+  one over LoRa or Bluetooth, each with its signal.
+- **Heard through a relay**: the nodes whose announces another node passed
+  on, each with that relay, the number of hops, and the signal of the last
+  leg, from the relay to here.
 
-To know, for each node this one hears directly over LoRa, how well it is
-received and when it was last heard: a signal reading per direct link.
-
-Today a telemetry reply carries the RSSI and SNR of the last LoRa packet,
-whoever sent it. On a roof with several neighbours that does not say which
-one is heard well, which one has gone quiet, or whether the node hears
-anything by radio at all while its backbone is up.
-
-A neighbour here is a node heard over LoRa with nothing in between. A
-node reached through another is not one, though the one in between is.
+Telemetry ([TELEMETRY.md](TELEMETRY.md)) carries the RSSI and SNR of the
+last LoRa packet, whoever sent it. On a roof with several neighbours that
+does not say which one is heard well, which one has gone quiet, or what is
+reached only through another.
 
 It is the receiving side only. How well a neighbour hears this node is
 not something listening can tell, and is not part of this.
 
-The node only listens. It sends nothing to find its neighbours, and
-nothing about routing changes.
+The node only listens. It sends nothing to find its neighbours, nothing
+about routing uses the tables, and they go only to a listed telemetry
+requester that asks for them.
 
-## What the node would keep
-
-A fixed table of 16 entries in RAM (about 40 bytes each, some 640 bytes),
-filled only from packets received on the LoRa interface. Per entry: an
-identifier, how it was heard, the last, smoothed, lowest and highest RSSI
-and SNR, a sample count, and the ages of the first and last observation.
-
-When the table is full and a new neighbour is heard, an entry not heard for
-six hours goes first. Otherwise the entry with the lowest smoothed SNR goes,
-and only if the new one's is higher. A neighbour that finds no place is
-counted, so a collector can tell the table is too small for the site.
-
-Nothing is written to flash. After a restart the table is empty.
-
-## Who is a neighbour
-
-Only an announce says who sent the frame it came in:
-
-| Heard | The neighbour is | Entered as | Trust |
-|---|---|---|---|
-| An announce with no transport header and 0 hops | the identity that announces | `announcing` | the hop count is not signed |
-| An announce passed on by a transport | the transport id in the header | `relaying` | the transport id is not signed |
-| Anything else | nobody: counted as not attributed | | |
-
-Every entry is a node heard directly, one hop away, and the signal is its
-own. `announcing` is a node heard sending its own announce. `relaying` is
-a node heard passing on somebody else's: the entry is the node that passed
-it on, not the one that wrote the announce, which is not in the table at
-all.
-
-The identifiers are claims, not proofs. A transport node shows up under
-its transport id, as `relaying`, and again under each identity it
-announces, as `announcing`: the node cannot tell they are one device. The
-table counts identifiers, not devices.
-
-Announces are rare, by design, so a neighbour gives a few samples a day,
-not a live reading. That is enough to say who is heard, how well on
-average and who has gone quiet. It is not enough to tune an antenna by
-watching the numbers move.
-
-Packets from Bluetooth, the local TCP server and a backbone are never
-counted, nor are the node's own.
-
-## How it is asked for
-
-The table is sent only in answer to its own request, in one reply: the
-eight entries with the highest smoothed SNR, which with a short header fit
-the 284 bytes a reply has. No pages.
-
-| Field | Bytes | |
-|---|---|---|
-| identifier | 16 | whole, never shortened |
-| heard | 1 | `announcing` or `relaying` |
-| RSSI | 4 | last, smoothed, lowest, highest, in dBm |
-| SNR | 4 | last, smoothed, lowest, highest, in quarters of a dB |
-| samples | 2 | stops at its largest value |
-| age of the last observation | 2 | stops at its largest value |
-| age of the first observation | 2 | stops at its largest value |
-
-31 bytes an entry. Names are left out; a collector has them from the
-announces it hears.
-
-The request is answered for the requesters already listed for telemetry
-and for nobody else, under the same checks and the same one request a
-minute.
+**Not run on a board yet.** The tables and the requests are tested on
+a host ("Tests", below). Reading Bluetooth's RSSI is only compiled: no test
+reaches it.
 
 ## Turning it on
 
-Built into the `rgnode_heltec_*` builds and off until turned on in the
-setup page, next to telemetry, and only with telemetry on. While off the
-node keeps no table at all, so one turned on starts empty. That is one new
-stored setting; a node updated from an earlier version has it off.
+In the setup page, under Telemetry: **Radio neighbours**, off unless turned
+on; one setting for both tables. It works with telemetry on and a requester
+listed, and does nothing without. A node that takes firmware updates can
+have it set from afar: `rgnode_update.py set NODE telemetry_neighbours=on`
+([FIRMWARE_UPDATE.md](FIRMWARE_UPDATE.md), "Settings and a restart").
+While off, the node keeps no tables at all.
+
+The tables are in memory only: **a restart empties both**. "First heard" is
+the first time since then, not ever, and the same node starts over with one
+sample. Each reply says since when its table is kept, so a first heard just
+after that means nothing.
+
+## Who is entered, and where
+
+Only announces count: of all packets, only they say who sent them. A node
+is entered under the hash of its identity, once the announce's signature
+was found good.
+
+| An announce heard by radio | Entered |
+|---|---|
+| with no relay named, sent with 0 hops | heard directly: the identity that announces, with the signal it was received with |
+| with a relay's transport id in its header | heard through a relay: the identity that announces, with the relay, the hops, and the signal of the frame, which the relay sent |
+| with hops behind it but no relay named | nowhere: nobody can be named |
+| with a bad signature | nowhere |
+
+A relay gets no entry, and no sample, for what it passes on. It is heard
+directly only when it announces itself.
+
+Announces from the local TCP server or a backbone are never entered. Nor
+are the node's own that come back, nor one the node does not take at all:
+one without the network stamp a node asks for, of a type it is set to
+ignore, one that ingress control had no room to hold, or one from farther
+than the distance limit (four hops) for a destination it has no route to
+([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §1, §8, §10, §15). So
+nodes far away are missing from the second table, as they are from the
+node's paths.
+
+**LoRa and Bluetooth do not mix.** Each entry is for one medium, and a node
+heard over both has two. Bluetooth's RSSI is its connection's, at most five
+seconds old when the announce came. It has no SNR, which is sent and shown
+as none, not as 0. A V3 has no Bluetooth.
+
+**Several relays, other hops.** There is an entry for each node, relay and
+medium, so a change of relay shows: the new one has an entry of its own,
+and the old one stays with the time it was last heard. The hops are those
+of the last announce through that relay. 2 hops is the relay alone in
+between; 1 is a program on the relay itself.
+
+**In both tables.** Every neighbour's announce comes back from the relays
+around it, and would fill the second table with nodes heard directly. So
+while a node was heard directly in the last six hours, copies from a relay
+are not entered. After that they are, and the node is in both tables: the
+times say that it was heard directly until then, and through whom since.
+
+### How far to trust it
+
+The signature covers the node's identity, not the way the announce came:
+
+- **Proven**: that the node named made the announce.
+- **Not proven**: the relay's id and the number of hops, which are not
+  signed. Somebody in radio range can write any relay into a frame.
+- **A real announce can be replayed.** Recorded and sent again, it enters
+  its node as heard now, and directly, with the signal of whoever replayed
+  it.
+- Identities cost nothing to make, so somebody can fill the tables with
+  real ones of their own and push others out.
+
+Nothing but these tables is affected.
+
+## What the node keeps
+
+16 places for nodes heard directly, 32 for those heard through a relay. An
+entry has the last, smoothed, lowest and highest RSSI and SNR, a count of
+samples, and the times first and last heard. A smoothed value moves an
+eighth of the way to each new reading.
+
+16 is more than a LoRa node and its few Bluetooth connections usually hear
+directly; there are always more nodes behind a relay than beside one.
+
+In a full table the entry heard longest ago gives its place to a new one.
+Ranking by signal would need a figure that LoRa and Bluetooth share, and
+there is none; and a strong signal would push out the weak neighbours one
+wants to know about. How many gave way is counted, so a collector can tell
+the table is too small for the site.
+
+Times are seconds since the node started, a clock that nothing sets. An
+announce that ingress control held back is entered when it is let in, with
+the signal and the time it arrived with.
+
+## The messages
+
+LXMF messages of one packet, as telemetry's are
+([RETICULUM_BEHAVIOUR.md](RETICULUM_BEHAVIOUR.md) §9), with LXMF's fields
+for an application's own data: the custom type (`0xFB`) is `rgnb`, and the
+custom data (`0xFC`) is below. Sideband's telemetry has no place for such a
+table, so unlike telemetry this format is RGNode's own; firmware updates
+use the same two fields with the type `rgfw`. Numbers are big-endian.
+
+**A request** is `0x01` for the nodes heard directly or `0x02` for those
+heard through a relay. A second byte, if there is one, is how many entries
+to pass over: what did not fit one reply is asked for so. Entries are
+sorted when asked for, so one heard between two requests can come twice, or
+have moved past. A request is held to every check a telemetry request is:
+the listed requesters only, their signature, newer than the last request
+answered, and one reply a minute, of any kind. A node with the tables
+turned off neither answers nor acknowledges it, as one with older firmware
+does not.
+
+**A reply** begins with
+
+| Bytes | |
+|---|---|
+| 1 | `0x11` direct, `0x12` through a relay |
+| 1 | entries in the table |
+| 1 | places in the table |
+| 1 | entries passed over |
+| 3 | entries that gave way to others |
+| 4 | how long the table has been kept, in seconds |
+
+then, for nodes heard through a relay, one byte with the number of relays
+in this reply and their transport ids, 16 bytes each. Entries follow, those
+heard last first, as many as fit:
+
+| Bytes | |
+|---|---|
+| 16 | the node's identity |
+| 1 | through a relay only: hops |
+| 1 | medium: 1 LoRa, 2 Bluetooth; through a relay, that in the upper four bits and which of the relays above, from 0, in the lower |
+| 4 | RSSI last, smoothed, lowest, highest, each as dBm below zero (97 is -97 dBm); `0xFF`: none |
+| 4 | SNR last, smoothed, lowest, highest, signed, in quarters of a dB; `0x80`: none |
+| 2 | samples, up to 65,535 |
+| 3 | age of the last, in seconds, up to 16,777,215 (194 days) |
+| 3 | age of the first, the same |
+
+A reply has room for 275 bytes beside the type: eight nodes heard directly,
+or seven heard through one relay (five, if each has a relay of its own).
+Full tables take two replies and five to seven.
+
+**The time.** The node has no clock. A reply's time is the requester's,
+from its request, and what passed since it arrived, as for telemetry; the
+collector counts the ages back from it. So every time is early by as long
+as the request took to arrive: a second or so, or minutes over a slow way
+where it was sent more than once.
+
+## What it costs the node
+
+As [PERFORMANCE_STRATEGY.md](PERFORMANCE_STRATEGY.md) asks of every change.
+Sizes are of the builds; nothing here was measured on a board, except the
+signature check (`tests/bench_sha`).
+
+| | Off | On |
+|---|---|---|
+| Flash | 6.6 kB more on every board; a V3 then uses 50.5 % of its slot | the same |
+| Static RAM | none on a V3, 48 bytes on a V4 (Bluetooth) | the same |
+| Heap | none; while ingress control holds announces, 24 bytes more for each | 3 KB when telemetry starts, where Reticulum's other objects are (PSRAM on a V4), and no more after |
+| Loop time | a copy of 24 bytes per radio packet | the same, and for each announce by radio whose signature was good, one SHA-256 of 64 bytes and a walk over at most 48 entries |
+| Signature checks | none | none: Transport checks each copy of an announce it takes, 15 ms each, with or without this. A bad one goes no further, so a flood of them costs what it did |
+| Bluetooth's task | nothing | a command to the controller for the RSSI, and the wait for its answer, once in five seconds for each connection that writes. `loop()` never waits for it |
+| Flash writes | none | one when the setting is changed |
+| Airtime | none | none until asked. Each request over LoRa at SF8 and 250 kHz: the request 0.3 s, its proof 0.15 s, the reply up to 0.7 s when full (1.2 s at SF9), and the reply's proof. Everything from full tables is seven to nine of these, a minute apart |
 
 ## What it does not say
 
@@ -100,6 +193,11 @@ That a neighbour hears this node, how many of its packets are lost, or how
 far away it is. An announce heard is a reception, one way. A neighbour
 that is quiet may simply have sent nothing.
 
-## Open
+## Tests
 
-The four questions in the pull request this file came with.
+- `tests/native/test_radio_neighbours.cpp`: the tables (places, two media,
+  relays, hops, limits, times across a clock's wrap) and their bytes.
+- `tests/host/test_radio_announces.cpp`: which announces Transport hands
+  on, with what signal; bad signatures, TCP and backbones, ingress control.
+- `tests/host/test_neighbour_request.cpp`: who is entered in which table,
+  who gets them, the rate limit, and a node with them turned off.

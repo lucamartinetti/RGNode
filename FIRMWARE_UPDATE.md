@@ -653,6 +653,7 @@ page keeps them, and a value is checked as the page checks it.
 | `telemetry_requester1` | `0x63` | an LXMF address, or `none` | an address that may ask for telemetry |
 | `telemetry_requester2` | `0x64` | an LXMF address, or `none` | an address that may ask for telemetry |
 | `telemetry_requester3` | `0x65` | an LXMF address, or `none` | an address that may ask for telemetry |
+| `telemetry_neighbours` | `0x66` | on or off | the tables of radio neighbours, with telemetry on ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md)) |
 | `display_blank_minutes` | `0x70` | 0 to 255 | 0: the display stays on |
 | `display_rotation` | `0x71` | 0 to 3 |  |
 | `battery_guard` | `0x78` | on or off | the battery guard |

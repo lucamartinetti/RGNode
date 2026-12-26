@@ -70,6 +70,7 @@ void setup() {
     telemetry::Settings settings = {};
     settings.name = "Fuzz";
     settings.requester_count = 1;
+    settings.neighbours = true;
     memcpy(settings.requesters[0], collector_delivery.hash().data(), LxmfLite::HASH_LENGTH);
     telemetry::begin(settings, collect);
 }
@@ -244,10 +245,19 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
         if (length > 1100) length = 1100;
         const RNS::Bytes frame(data + i, length);
         i += length;
-        ((ctl & 1) ? wan : lan)->receive(frame);
+        // The LAN side stands for the radios: its frames come with a signal.
+        if (ctl & 1) { wan->receive(frame); }
+        else if (ctl & 0x80) { lan->impl->receive(frame, RNS::RadioSignal::BLE, -20.0f - ctl / 2, NAN); }
+        else { lan->impl->receive(frame, RNS::RadioSignal::LORA, -20.0f - ctl / 2, (ctl - 64) / 4.0f); }
         steps((ctl >> 1) & 7);
     }
     lan->sent.clear();
     wan->sent.clear();
+    // The tables of radio neighbours that came of it, as they would be sent.
+    uint8_t table[RadioNeighbours::REPLY_MAX];
+    for (uint8_t kind : {RadioNeighbours::DIRECT_REQUEST, RadioNeighbours::RELAYED_REQUEST}) {
+        const size_t length = telemetry::neighbours()->write(kind, size > 0 ? data[0] % 40 : 0, table, (uint32_t)size);
+        if (length < RadioNeighbours::HEADER_LENGTH || length > sizeof(table)) { __builtin_trap(); }
+    }
     return 0;
 }

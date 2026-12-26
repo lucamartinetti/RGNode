@@ -43,6 +43,12 @@
 //  The phone decides; each outcome is logged. Prns writes may come with or
 //  without response on DAT: a phone that sends without response puts
 //  several fragments in one connection event instead of one per round trip.
+//
+//  Signal. For the tables of radio neighbours (RADIO_NEIGHBOURS.md) the
+//  connection's RSSI goes with what a peer writes. Reading it is a command
+//  to the Bluetooth controller and a wait for its answer, so the host task
+//  does it, never loop(): at a write, at most every RSSI_EVERY_MS for each
+//  connection, and only while the tables are kept.
 // ─────────────────────────────────────────────────────────────────────────────
 #ifndef BLE_INTERFACE_H
 #define BLE_INTERFACE_H
@@ -95,6 +101,8 @@ static const uint16_t TIMEOUT_MIN   = 200;   // 2 s, in 10 ms units
 static const uint16_t TIMEOUT_MAX   = 600;   // 6 s
 static const uint16_t LL_OCTETS_MAX = 251;   // Data Length Extension's largest payload
 static const uint16_t LL_TIME_MAX   = 2120;  // µs for 251 octets on the 1M PHY
+static const uint32_t RSSI_EVERY_MS = 5000;
+static const int8_t   RSSI_UNKNOWN  = 127;   // as the controller says it has none
 static const uint16_t ADV_INTERVAL_MIN = 160;   // 100 ms, in 0.625 ms units
 static const uint16_t ADV_INTERVAL_MAX = 240;   // 150 ms
 
@@ -111,6 +119,7 @@ struct WriteEvent {
     uint16_t conn;
     uint16_t len;
     uint8_t  channel;
+    int8_t   rssi;     // the connection's, dBm, or RSSI_UNKNOWN
     uint8_t  data[VALUE_MAX];
 };
 
@@ -118,6 +127,10 @@ static QueueHandle_t control_queue = nullptr;
 static QueueHandle_t write_queue   = nullptr;
 static WriteEvent    host_write;     // NimBLE host task only
 static WriteEvent    loop_write;     // loop() only
+// The last RSSI read of each connection. NimBLE host task only.
+struct RssiReading { bool used; uint16_t conn; uint32_t at_ms; int8_t rssi; };
+static RssiReading   host_rssi[SLOTS] = {};
+static volatile bool read_rssi = false;   // set by loop() (keep_signal())
 // Written by the host task; read by loop(). A write wait is a write that
 // found the write queue full and waited for room.
 static volatile uint32_t control_drops = 0, write_waits = 0;
@@ -208,11 +221,12 @@ public:
 
     std::string label() const { return toString(); }
 
-    void deliver(const uint8_t* data, size_t len) {
+    // rssi: RSSI_UNKNOWN for none. Bluetooth has no SNR to give.
+    void deliver(const uint8_t* data, size_t len, int8_t rssi) {
         rx_packets++;
         rx_bytes += len;
         res::Timed res_rx(res::RX);
-        handle_incoming(RNS::Bytes(data, len));
+        handle_incoming(RNS::Bytes(data, len), RNS::RadioSignal::BLE, rssi == RSSI_UNKNOWN ? NAN : (float)rssi, NAN);
     }
 
 protected:
@@ -260,6 +274,32 @@ static std::string short_identity(const uint8_t* identity) {
 }
 
 // ─── NimBLE host task: copy and hand over, nothing else ─────────────────────
+// The RSSI of a connection that has just written, read again when the last
+// reading is older than RSSI_EVERY_MS.
+static int8_t connection_rssi(uint16_t conn) {
+    if (!read_rssi) return RSSI_UNKNOWN;
+    const uint32_t now = millis();
+    RssiReading* reading = nullptr;
+    for (RssiReading& r : host_rssi) {
+        if (r.used && r.conn == conn) { reading = &r; break; }
+        if (!r.used) reading = &r;
+    }
+    if (!reading) return RSSI_UNKNOWN;
+    if (!reading->used || now - reading->at_ms >= RSSI_EVERY_MS) {
+        int8_t rssi = RSSI_UNKNOWN;
+        if (ble_gap_conn_rssi(conn, &rssi) != 0) rssi = RSSI_UNKNOWN;
+        *reading = {true, conn, now, rssi};
+    }
+    return reading->rssi;
+}
+
+// A connection that ends takes its reading with it: its number is used again.
+static void forget_rssi(uint16_t conn) {
+    for (RssiReading& r : host_rssi) {
+        if (r.used && r.conn == conn) r.used = false;
+    }
+}
+
 static int on_gap_event(ble_gap_event* event, void* arg) {
     ControlEvent control = {};
     switch (event->type) {
@@ -271,6 +311,7 @@ static int on_gap_event(ble_gap_event* event, void* arg) {
         case BLE_GAP_EVENT_DISCONNECT:
             control.kind = CONTROL_DISCONNECT;
             control.conn = event->disconnect.conn.conn_handle;
+            forget_rssi(control.conn);
             control.value = event->disconnect.reason;
             break;
         case BLE_GAP_EVENT_MTU:
@@ -303,6 +344,7 @@ public:
         NimBLEAttValue value = characteristic->getValue();
         host_write.conn = connection.getConnHandle();
         host_write.channel = channel;
+        host_write.rssi = connection_rssi(host_write.conn);
         host_write.len = value.length() < VALUE_MAX ? value.length() : VALUE_MAX;
         memcpy(host_write.data, value.data(), host_write.len);
         if (xQueueSend(write_queue, &host_write, 0) != pdTRUE) {
@@ -636,7 +678,7 @@ static void on_write(const WriteEvent& write) {
     slot->rx_next++;
     if (slot->rx_next == slot->rx_total) {
         slot->rx_active = false;
-        slot->deliver(slot->rx, slot->rx_len);
+        slot->deliver(slot->rx, slot->rx_len, write.rssi);
     }
 }
 
@@ -729,6 +771,9 @@ static void report() {
 }
 
 inline bool is_started() { return started; }
+
+// Whether what peers write comes with the connection's RSSI.
+inline void keep_signal(bool on) { read_rssi = on; }
 
 // Peers connected and identified right now (the display's Bluetooth bubble).
 inline uint8_t connected_peers() {

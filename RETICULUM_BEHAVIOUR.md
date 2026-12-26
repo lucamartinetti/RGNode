@@ -744,7 +744,9 @@ this order. Anything else is counted and dropped, one in sixteen logged:
    number, the title and the content bytes or text, the fields a map, and
    not a byte after the list.
 3. Its source is one of the up to four listed requesters.
-4. Its fields hold a telemetry request.
+4. Its fields hold a telemetry request, or, on a node that keeps tables
+   of its radio neighbours, a request for one ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md)
+   has its format). Both count for 5 to 7.
 5. It is not the request last answered for that requester, come again.
    That one has its packet proved again, up to four times, and gets no
    second reply: the sender did not get the first proof.

@@ -145,6 +145,7 @@ SETTINGS_TABLE = [
     (0x63, "telemetry_requester1", "address", 0, 0, ""),
     (0x64, "telemetry_requester2", "address", 0, 0, ""),
     (0x65, "telemetry_requester3", "address", 0, 0, ""),
+    (0x66, "telemetry_neighbours", "flag", 0, 1, ""),
     (0x70, "display_blank_minutes", "number8", 0, 255, ""),
     (0x71, "display_rotation", "number8", 0, 3, ""),
     (0x78, "battery_guard", "flag", 0, 1, ""),

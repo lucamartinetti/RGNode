@@ -289,6 +289,7 @@ Optional: let a collector ask this node how it is doing (battery, uptime, airtim
 | **Telemetry** | Enable/Disable. Enabled, the node has an LXMF address and announces it |
 | **Requester 1–4** | The LXMF addresses that may ask, 32 hex digits each (`tools/rgnode_telemetry.py address` prints the collector's). The node answers nobody else. With none listed, telemetry does not start |
 | **Announce the telemetry address every** | 1 to 24 hours (default 2) |
+| **Radio neighbours** | Enable/Disable (default). Enabled, and with telemetry on, the node keeps two tables for a requester to ask for: the nodes it hears directly over LoRa and Bluetooth, with their signal, and those it hears through a relay ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md)) |
 | **Telemetry Address** | Shown, not set: this node's LXMF address, to give to the collector. Available after the first normal boot |
 
 #### 📦 Firmware updates (LXMF) (V4)

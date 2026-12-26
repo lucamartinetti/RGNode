@@ -1518,6 +1518,7 @@ void setup() {
       fwupdate_init();
 #ifdef RGNODE_BLE
       if (firewall_state.ble_enabled && firewall_ble_has_psram()) {
+        ble::keep_signal(telemetry::neighbours() != nullptr);
         ble::start();
       }
       firewall_state.ble_running = ble::is_started();

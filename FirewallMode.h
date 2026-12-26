@@ -222,6 +222,10 @@ struct FirewallState {
     bool     telemetry_enabled;
     uint8_t  telemetry_requesters[FIREWALL_TELEMETRY_REQUESTERS][FIREWALL_TELEMETRY_ADDRESS_LEN];
     uint8_t  telemetry_announce_hours;   // 0 = the default
+    // Keep tables of the nodes heard by radio, for the requesters to ask
+    // for (RADIO_NEIGHBOURS.md): off unless turned on, and nothing
+    // with telemetry off. In NVS, not in the EEPROM image; applied at boot.
+    bool     telemetry_neighbours;
 
     // Firmware updates over LXMF (FirmwareUpdate.h): off unless turned on.
     // The node then takes new firmware from the updaters listed here, signed
@@ -367,6 +371,35 @@ inline bool firewall_lora_announces_store(uint8_t value) {
 #endif
 }
 
+// Whether the node keeps tables of its radio neighbours (FirewallState's
+// telemetry_neighbours), kept beside it. Off unless stored as 1.
+#define FIREWALL_RADIO_NVS_NBR   "neighbours"
+
+inline bool firewall_neighbours_load() {
+#if defined(ESP32)
+    Preferences store;
+    if (!store.begin(FIREWALL_RADIO_NVS_NS, true)) return false;
+    const bool on = store.getUChar(FIREWALL_RADIO_NVS_NBR, 0) == 1;
+    store.end();
+    return on;
+#else
+    return false;
+#endif
+}
+
+inline bool firewall_neighbours_store(bool on) {
+#if defined(ESP32)
+    Preferences store;
+    if (!store.begin(FIREWALL_RADIO_NVS_NS, false)) return false;
+    const bool stored = store.putUChar(FIREWALL_RADIO_NVS_NBR, on ? 1 : 0) == 1;
+    store.end();
+    return stored;
+#else
+    (void)on;
+    return false;
+#endif
+}
+
 inline void firewall_load_config() {
     // Check if firewall mode is configured
     uint8_t bmode = EEPROM.read(config_addr(ADDR_CONF_BMODE));
@@ -412,6 +445,7 @@ inline void firewall_load_config() {
         firewall_state.telemetry_enabled = false;
         memset(firewall_state.telemetry_requesters, 0, sizeof(firewall_state.telemetry_requesters));
         firewall_state.telemetry_announce_hours = 0;
+        firewall_state.telemetry_neighbours = false;
         firewall_state.update_enabled = false;
         memset(firewall_state.update_updaters, 0, sizeof(firewall_state.update_updaters));
         memset(firewall_state.update_keys, 0, sizeof(firewall_state.update_keys));
@@ -622,6 +656,8 @@ inline void firewall_load_config() {
     // Which announces go on LoRa: in NVS, as the EEPROM image has no room
     // left. Never stored: all.
     firewall_state.lora_announces = firewall_lora_announces_load();
+    // So is that of the radio neighbours. Never stored: off.
+    firewall_state.telemetry_neighbours = firewall_neighbours_load();
 
     // Reset runtime state
     firewall_state.packets_bridged_lora_to_tcp = 0;
@@ -775,6 +811,9 @@ inline void firewall_save_config() {
     // In NVS, written at once.
     if (firewall_lora_announces_load() != firewall_state.lora_announces) {
         firewall_lora_announces_store(firewall_state.lora_announces);
+    }
+    if (firewall_neighbours_load() != firewall_state.telemetry_neighbours) {
+        firewall_neighbours_store(firewall_state.telemetry_neighbours);
     }
 
     EEPROM.commit();

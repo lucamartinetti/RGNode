@@ -178,6 +178,8 @@ static void test_values() {
     check(takes(LORA_ANNOUNCES, {0}) && takes(LORA_ANNOUNCES, {1}) && takes(LORA_ANNOUNCES, {2}),
           "the announces on LoRa: all, none from a backbone, none");
     check(!takes(LORA_ANNOUNCES, {3}) && !takes(LORA_ANNOUNCES, number(1, 2)), "and no other value");
+    check(takes(TELEMETRY_NEIGHBOURS, {0}) && takes(TELEMETRY_NEIGHBOURS, {1}) && !takes(TELEMETRY_NEIGHBOURS, {2}),
+          "the radio neighbours: off or on");
     check(takes(GUARD_SLEEP_MV, number(3400, 2)) && !takes(GUARD_SLEEP_MV, number(1000, 2)), "a battery level");
 
     check(takes(NODE_NAME, text("roof, north")) && takes(NODE_NAME, {}), "a text, or an empty one");

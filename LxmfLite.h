@@ -28,6 +28,8 @@ static const size_t  ADDRESSING_LENGTH = HASH_LENGTH + SIGNATURE_LENGTH;  // bef
 static const uint8_t FIELD_TELEMETRY  = 0x02; // LXMF field: packed telemetry
 static const uint8_t FIELD_COMMANDS   = 0x09; // LXMF field: a list of commands
 static const uint8_t COMMAND_TELEMETRY_REQUEST = 0x01; // Sideband's command: send me your telemetry
+static const uint8_t FIELD_CUSTOM_TYPE = 0xFB; // LXMF's fields for data of an application's own: what it is,
+static const uint8_t FIELD_CUSTOM_DATA = 0xFC; // and the data
 
 // What one encrypted Reticulum packet holds, and so what a message sent in
 // one packet may be: the sender, the signature, then the list.
@@ -412,7 +414,67 @@ inline bool has_telemetry_request(const uint8_t* fields, size_t length) {
     return false;
 }
 
+// The most custom data that fits one packet beside a custom type of this
+// length: the list header, the time, an empty title, an empty content, a
+// map of two, each field's number, the type, and the data's 16-bit length.
+constexpr size_t custom_data_max(size_t type_length) {
+    return PACKET_CONTENT_MAX - ADDRESSING_LENGTH - (1 + 9 + 2 + 2 + 1 + 2 + 2 + type_length + 2 + 3);
+}
+
+// The custom data of a message whose custom type is `type`, from its fields
+// map as read_message() leaves it. False for any other message, and for data
+// that is empty or longer than one packet holds.
+inline bool read_custom(const uint8_t* fields, size_t fields_length, const char* type, size_t type_length,
+                        const uint8_t*& data, size_t& length) {
+    Reader r(fields, fields_length);
+    Head map;
+    if (!read_head(r, map) || map.kind != Kind::Map) { return false; }
+    bool typed = false, found = false;
+    for (uint64_t pair = 0; pair < map.number; pair++) {
+        Head key;
+        if (!read_head(r, key)) { return false; }
+        if (key.kind == Kind::Uint && key.number == FIELD_CUSTOM_TYPE) {
+            Head name;
+            if (!read_head(r, name) || (name.kind != Kind::Bin && name.kind != Kind::Str)) { return false; }
+            typed = name.number == type_length && memcmp(r.at, type, type_length) == 0;
+            r.at += name.number;
+            if (!typed) { return false; }
+        } else if (key.kind == Kind::Uint && key.number == FIELD_CUSTOM_DATA) {
+            Head bytes;
+            if (!read_head(r, bytes) || bytes.kind != Kind::Bin) { return false; }
+            data = r.at;
+            length = (size_t)bytes.number;
+            r.at += bytes.number;
+            found = true;
+        } else {
+            // The key was a number or something else: pass over what is left of it, and its value.
+            if (key.kind == Kind::Str || key.kind == Kind::Bin || key.kind == Kind::Ext) { r.at += key.number; }
+            else if (key.kind == Kind::Array || key.kind == Kind::Map) { return false; }
+            if (!skip(r)) { return false; }
+        }
+    }
+    return typed && found && length >= 1 && length <= custom_data_max(type_length);
+}
+
 // ─── What RGNode writes ─────────────────────────────────────────────────────
+// The list of a message that carries custom data and nothing else: the time,
+// an empty title, an empty content, and the two fields. Returns its length,
+// or 0 when it does not fit.
+inline size_t write_custom_message(uint8_t* out, size_t capacity, double timestamp, const char* type, size_t type_length,
+                                   const uint8_t* data, size_t length) {
+    Writer w(out, capacity);
+    w.array(4);
+    w.float64(timestamp);
+    w.bin(nullptr, 0);
+    w.bin(nullptr, 0);
+    w.map(2);
+    w.unsigned_int(FIELD_CUSTOM_TYPE);
+    w.bin((const uint8_t*)type, type_length);
+    w.unsigned_int(FIELD_CUSTOM_DATA);
+    w.bin(data, length);
+    return w.ok() ? w.size() : 0;
+}
+
 // The list of a message that carries telemetry and nothing else: the time,
 // an empty title, an empty content, and the telemetry field. Returns its
 // length, or 0 when it does not fit.

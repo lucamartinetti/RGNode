@@ -90,6 +90,7 @@ public:
             case ADVERT_IFAC:       return flag(firewall_state.advert_publish_ifac, out, length);
             case TELEMETRY_ENABLED: return flag(firewall_state.telemetry_enabled, out, length);
             case TELEMETRY_HOURS:   return number(firewall_state.telemetry_announce_hours, 1, out, length);
+            case TELEMETRY_NEIGHBOURS: return flag(firewall_state.telemetry_neighbours, out, length);
             case DISPLAY_BLANK_MINUTES: {
                 // The stored minutes, or what the display does with none stored.
                 uint32_t minutes = display_blanking_enabled ? display_blanking_timeout / 60000UL : 0;
@@ -166,6 +167,7 @@ public:
             case ADVERT_IFAC:       firewall_state.advert_publish_ifac = on; return true;
             case TELEMETRY_ENABLED: firewall_state.telemetry_enabled = on; return true;
             case TELEMETRY_HOURS:   firewall_state.telemetry_announce_hours = (uint8_t)n; return true;
+            case TELEMETRY_NEIGHBOURS: firewall_state.telemetry_neighbours = on; return true;
             case DISPLAY_BLANK_MINUTES:
                 EEPROM.write(eeprom_addr(ADDR_CONF_BSET), CONF_OK_BYTE);
                 EEPROM.write(eeprom_addr(ADDR_CONF_DBLK), (uint8_t)n);
