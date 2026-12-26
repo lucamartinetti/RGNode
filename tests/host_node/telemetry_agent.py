@@ -13,6 +13,8 @@ Commands:
                                 keep, what the collector knows of the node
                                 is kept for the next pull of it; way sets
                                 the way "auto" starts with
+    table {address, which, timeout, over}
+                                ask a node for a table of radio neighbours
     direct {address, timeout}   ask it as LXMF's direct delivery does, left
                                 to LXMF: a link, the request, and only then
                                 who the collector is
@@ -238,6 +240,13 @@ def main():
             emit(event="pull", id=command.get("id"), answered=answered, metrics=metrics, seconds=round(time.time() - started, 2),
                  confirmed=node.confirmed - before, confirmed_after=node.confirmed_after, over=node.asked_over,
                  link_up=node.link_up, way=node.way, outcome=rgnode_telemetry.outcome_text(node, answered))
+        elif cmd == "table":
+            node = rgnode_telemetry.Node("node", bytes.fromhex(command["address"]))
+            collector.delivery = command.get("over", "packet")
+            started = time.time()
+            answered = rgnode_telemetry.fetch_table(collector, node, command["which"], command.get("timeout", 60))
+            emit(event="table", id=command.get("id"), answered=answered, table=node.tables.get(command["which"]), identity=node.identity,
+                 seconds=round(time.time() - started, 2), now=time.time())
         elif cmd == "direct":
             emit(event="direct", id=command.get("id"), **direct(command))
         elif cmd == "links":

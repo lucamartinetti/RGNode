@@ -18,6 +18,7 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
 import rgnode_telemetry as collector  # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 A, B, C = bytes([1]) * 16, bytes([2]) * 16, bytes([3]) * 16
 failed = []
@@ -596,7 +597,169 @@ def decode_checks():
         check("malformed reply (%s) is a ValueError" % name, outcome == "ValueError", outcome)
 
 
+def table_message(kind, rows, kept=None, skipped=0, gave_way=0, kept_for=3600, relays=()):
+    """A node's table as RadioNeighbours.h writes it. Rows: (id, medium, rssi x 4, snr x 4 in quarters, samples, last, first),
+    with (hops, which relay) after the id in the relayed table."""
+    relayed = kind == 0x12
+    data = bytes([kind, len(rows) if kept is None else kept, 32 if relayed else 16, skipped]) + gave_way.to_bytes(3, "big") + kept_for.to_bytes(4, "big")
+    if relayed:
+        data += bytes([len(relays)]) + b"".join(relays)
+    for row in rows:
+        data += row[0]
+        if relayed:
+            (hops, which), row = row[1], row[1:]
+            data += bytes([hops, row[1] << 4 | which])
+        else:
+            data += bytes([row[1]])
+        rssi, snr, samples, last, first = row[2:]
+        data += bytes(-value for value in rssi) + bytes(value & 0xFF for value in snr)
+        data += samples.to_bytes(2, "big") + last.to_bytes(3, "big") + first.to_bytes(3, "big")
+    return data
+
+
+def an_id(n):
+    return bytes(range(n, n + 16))
+
+
+NONE4 = (-128,) * 4
+ROW_LORA = (an_id(0), 1, (-82, -84, -139, -78), (37, 35, -26, 40), 41, 12, 3000)
+ROW_BLE = (an_id(0), 2, (-60, -61, -70, -55), NONE4, 65535, 5, 10)
+ROW_FAR = (an_id(20), (3, 1), 1, (-97, -98, -99, -96), (21, 21, 20, 22), 2, 30, 90)
+ROW_NEAR = (an_id(30), (1, 0), 2, (-255,) * 4, NONE4, 1, 7, 7)
+RELAYS = (an_id(100), an_id(120))
+
+
+def table_checks():
+    direct = collector.decode_table(table_message(0x11, [ROW_BLE, ROW_LORA], kept=11, gave_way=3), 10000.5)
+    ble, lora = direct["entries"]
+    check("a table's header is read", (direct["kept"], direct["places"], direct["gave_way"], direct["time"], direct["kept_since"]) == (11, 16, 3, 10000.5, 6400.5), direct)
+    check("a LoRa entry", lora["node"] == an_id(0).hex() and lora["medium"] == "lora" and lora["samples"] == 41
+          and lora["rssi_dbm"] == {"last": -82, "smoothed": -84, "lowest": -139, "highest": -78}
+          and lora["snr_db"] == {"last": 9.25, "smoothed": 8.75, "lowest": -6.5, "highest": 10.0}, lora)
+    check("its times are counted back from the reply's", lora["last_heard"] == 9988.5 and lora["first_heard"] == 7000.5, lora)
+    check("a Bluetooth entry has no SNR, and says so", ble["medium"] == "ble" and ble["snr_db"] is None and ble["rssi_dbm"]["last"] == -60, ble)
+    relayed = collector.decode_table(table_message(0x12, [ROW_NEAR, ROW_FAR], relays=RELAYS), 10000)
+    near, far = relayed["entries"]
+    check("a relayed entry has its relay and hops", (far["node"], far["relay"], far["hops"], far["medium"]) == (an_id(20).hex(), an_id(120).hex(), 3, "lora"), far)
+    check("and its signal named as the last leg's, not its own", far["last_leg_rssi_dbm"]["last"] == -97 and far["last_leg_snr_db"]["last"] == 5.25
+          and "rssi_dbm" not in far and "snr_db" not in far, far)
+    check("one without any figure", near["last_leg_rssi_dbm"] is None and near["last_leg_snr_db"] is None and near["medium"] == "ble", near)
+    check("an empty table", collector.decode_table(table_message(0x12, []), 1)["entries"] == [] and collector.decode_table(table_message(0x11, []), 1)["entries"] == [])
+    good, good_relayed = table_message(0x11, [ROW_LORA]), table_message(0x12, [ROW_FAR], relays=RELAYS)
+    for name, data in (("cut short", good[:-1]), ("too long", good + b"\0"), ("empty", b""), ("another kind", b"\x13" + good[1:]), ("a request", b"\x01" + good[1:]),
+                       ("without its relays", good_relayed[:20]), ("without a count of relays", good_relayed[:11]), ("cut short, relayed", good_relayed[:-1]),
+                       ("with a relay it does not name", table_message(0x12, [ROW_FAR], relays=RELAYS[:1]))):
+        try:
+            collector.decode_table(data, 0)
+            outcome = "decoded"
+        except ValueError:
+            outcome = "ValueError"
+        check("a table %s is a ValueError" % name, outcome == "ValueError", outcome)
+
+    check("a reply is known by its type, as bytes or as text, and by what it answers",
+          collector.table_reply({0xFB: b"rgnb", 0xFC: good}) == (good, (1, 0)) and collector.table_reply({0xFB: "rgnb", 0xFC: table_message(0x12, [], skipped=7)})[1] == (2, 7))
+    check("and nothing else is taken for one", not any(collector.table_reply(fields) for fields in
+          (None, {}, {0xFC: good}, {0xFB: b"rgfw", 0xFC: good}, {0xFB: b"rgnb"}, {0xFB: b"rgnb", 0xFC: "text"}, {0xFB: b"rgnb", 0xFC: b"\x01"},
+           {0xFB: b"rgnb", 0xFC: b"\x01" + good[1:]}, {0xFB: b"rgnb", 0xFC: b"\x13" + good[1:]}, {0xFB: [1], 0xFC: good})))
+
+    # Two replies of one table, a minute apart: an entry heard again in
+    # between is in both.
+    again = ROW_LORA[:4] + (42, 3, 3060)
+    merged = collector.merge_tables([collector.decode_table(table_message(0x11, [ROW_BLE, ROW_LORA], kept=3), 10000),
+                                     collector.decode_table(table_message(0x11, [again, (an_id(9), 1) + ROW_LORA[2:]], kept=3, skipped=2), 10065)])
+    check("the replies of a table make one, each node once, heard last first", [(entry["node"][:2], entry["medium"], entry["samples"]) for entry in merged["entries"]]
+          == [("00", "lora", 42), ("09", "lora", 41), ("00", "ble", 65535)] and merged["time"] == 10065, merged)
+
+    text = collector.table_text(direct, False)
+    check("the direct table for people", "2 of the 11 in the table" in text and "3 gave way" in text and "+9.25" in text and "none" in text and "65535+" in text
+          and collector.time_text(9988.5) in text and collector.time_text(7000.5) in text, text)
+    text = collector.table_text(relayed, True)
+    check("the relayed one says whose signal it is", "the last leg, not the signal of the node named" in text and "through " + an_id(120).hex() in text, text)
+    as_json = json.loads(json.dumps(collector.table_json(relayed)))
+    stamp = as_json["entries"][1]["last_heard"]
+    check("as JSON: times with their offset, how many are in the table and how many were sent", as_json["in_table"] == 2 and as_json["sent"] == 2
+          and collector.datetime.datetime.fromisoformat(stamp).timestamp() == 9970 and collector.datetime.datetime.fromisoformat(stamp).tzinfo is not None
+          and as_json["entries"][1]["last_leg_rssi_dbm"]["last"] == -97 and collector.table_json(None) is None, as_json)
+
+    node = answered_node("a", A, 1000.25)
+    without = collector.exposition([node], 2700, 1001.0)
+    check("no neighbour series unless there is a table", "neighbour" not in without and "relayed_" not in without and "radio_nodes" not in without, without)
+    node.tables = {"direct": collector.decode_table(table_message(0x11, [ROW_BLE, ROW_LORA], kept=11), 2000.0),
+                   "relayed": collector.decode_table(table_message(0x12, [ROW_FAR], relays=RELAYS), 2065.0)}
+    text = collector.exposition([node], 2700, 2100.0)
+    one = 'node="a",neighbour="%s",medium="lora"' % an_id(0).hex()
+    far = 'node="a",origin="%s",relay="%s",medium="lora"' % (an_id(20).hex(), an_id(120).hex())
+    missing = [line for line in (
+        'rgnode_neighbour_snr_db{%s,stat="smoothed"} 8.75 2000000\n' % one, 'rgnode_neighbour_rssi_dbm{%s,stat="lowest"} -139 2000000\n' % one,
+        'rgnode_neighbour_samples_total{%s} 41 2000000\n' % one, 'rgnode_neighbour_last_heard_timestamp_seconds{%s} 1988 2000000\n' % one,
+        'rgnode_neighbour_first_heard_timestamp_seconds{%s} -1000 2000000\n' % one, 'rgnode_radio_nodes{node="a",table="direct"} 11 2000000\n',
+        'rgnode_radio_nodes{node="a",table="relayed"} 1 2065000\n', 'rgnode_relayed_hops{%s} 3 2065000\n' % far,
+        'rgnode_relayed_last_leg_rssi_dbm{%s,stat="last"} -97 2065000\n' % far, 'rgnode_relayed_last_leg_snr_db{%s,stat="last"} 5.25 2065000\n' % far,
+        'rgnode_relayed_last_heard_timestamp_seconds{%s} 2035 2065000\n' % far) if line not in text]
+    check("each node heard has its series, with the table's time", not missing, missing)
+    check("Bluetooth has an RSSI and no SNR", 'medium="ble",stat="last"} -60' in text and 'rgnode_neighbour_snr_db{node="a",neighbour="%s",medium="ble"' % an_id(0).hex() not in text)
+    check("an old table is given out no longer", "neighbour" not in collector.exposition([node], 2700, 2000 + 2701))
+
+    with open(os.path.join(HERE, "..", "RADIO_NEIGHBOURS.md")) as file:
+        document = file.read()
+    missing = [name for name, kind, text in collector.NEIGHBOUR_METRICS if "`%s`" % name not in document]
+    check("RADIO_NEIGHBOURS.md names every series", not missing, missing)
+
+
+def table_fetch_checks():
+    """What is asked for a table, and when: fetch_table() alone, and in serve's rounds."""
+    def table_puller(clock, asked, size, lost=()):
+        def pull_table(node, which, skip, timeout):
+            asked.append((round(clock.now - 1000), node.name, which, skip))
+            clock.now += 2
+            if len(asked) in lost:
+                return None
+            node.table_reply = clock.now
+            kind = 0x11 if which == "direct" else 0x12
+            rows = [(an_id(i),) + (((2, 0), 1) if kind == 0x12 else (1,)) + ROW_LORA[2:] for i in range(skip, min(size, skip + 8))]
+            return collector.decode_table(table_message(kind, rows, kept=size, skipped=skip, relays=RELAYS), clock.now)
+        return pull_table
+
+    def fetch(size, **how):
+        clock, asked = Clock(), []
+        fake = FakeCollector(clock, {}, 1800)
+        fake.pull_table = table_puller(clock, asked, size, how.pop("lost", ()))
+        node = collector.Node("a", A)
+        got = collector.fetch_table(fake, node, "direct", 120, clock=clock.time, sleep=clock.sleep, **how)
+        return got, [(at, skip) for at, name, which, skip in asked], len(node.tables["direct"]["entries"]) if got else None
+
+    check("one reply, unless asked for everything", fetch(16) == (True, [(0, 0)], 8), fetch(16))
+    check("everything: the rest, each a minute after the last", fetch(16, everything=True) == (True, [(0, 0), (67, 8)], 16), fetch(16, everything=True))
+    check("no request for nothing more", fetch(8, everything=True) == (True, [(0, 0)], 8) and fetch(0, everything=True) == (True, [(0, 0)], 0))
+    check("a lost one is sent again, a minute later", fetch(16, everything=True, tries=2, lost=(2,)) == (True, [(0, 0), (67, 8), (134, 8)], 16),
+          fetch(16, everything=True, tries=2, lost=(2,)))
+    check("what came is kept when the rest does not", fetch(16, everything=True, lost=(2,)) == (True, [(0, 0), (67, 8)], 8))
+    check("and none is none", fetch(16, tries=2, lost=(1, 2))[0] is False)
+
+    def run(count=1, every=1800, answers=None, timeout=120, interval=1800, lost=()):
+        clock, asked = Clock(), []
+        fake = FakeCollector(clock, answers or {"a": [1], "b": [1]}, interval)
+        fake.pull_table = table_puller(clock, asked, 3, lost)
+        nodes = [collector.Node("a", A), collector.Node("b", B)]
+        collector.rounds(fake, nodes, interval, timeout, (120, 300, 600), clock=clock.time, sleep=clock.sleep, count=count, neighbours_every=every)
+        return fake, asked, nodes
+
+    check("serve asks for no table unless told to", run(every=None)[1] == [])
+    asked = run()[1]
+    # a answers at 2 s, b at 4 s; each is left its minute, twice.
+    check("each node is asked for both, a minute after its last reply", asked == [(67, "a", "direct", 0), (69, "b", "direct", 0), (134, "a", "relayed", 0), (136, "b", "relayed", 0)], asked)
+    asked = [at for at, name, which, skip in run(count=4, every=3600)[1] if name == "a" and which == "direct"]
+    check("every hour is every other round", asked == [67, 3667], asked)
+    check("a node that does not answer telemetry is not asked", all(name == "a" for at, name, which, skip in run(answers={"a": [1]})[1]))
+    fake, asked, nodes = run(lost=(1,))
+    check("nor for the second when the first got no answer", [(name, which) for at, name, which, skip in asked] == [("a", "direct"), ("b", "direct"), ("b", "relayed")] and nodes[0].tables == {}, asked)
+    fake, asked, nodes = run(interval=240, every=240)
+    check("nor when that would take the next round's minute", asked == [] and any("no time left" in line for line in fake.lines), fake.lines)
+
+
 with tempfile.TemporaryDirectory() as work:
+    table_checks()
+    table_fetch_checks()
     decode_checks()
     kept_checks()
     exposition_checks()

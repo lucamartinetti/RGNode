@@ -122,6 +122,9 @@ class Collector(Agent):
     def pull(self, address, timeout, **how):
         return self.call("pull", timeout + 30, address=address, timeout=timeout, **how)
 
+    def table(self, address, which, timeout, **how):
+        return self.call("table", timeout + 30, address=address, which=which, timeout=timeout, **how)
+
     def direct(self, address, timeout):
         return self.call("direct", timeout + 60, address=address, timeout=timeout)
 
@@ -152,7 +155,7 @@ class Air(Agent):
 class Node:
     """A host_node process."""
 
-    def __init__(self, binary, work, name, lan_port, wan_port=None, requesters=None, announce_interval=None):
+    def __init__(self, binary, work, name, lan_port, wan_port=None, requesters=None, announce_interval=None, neighbours=None):
         self.binary = binary
         self.arguments = ["--lan", "127.0.0.1:%d" % lan_port, "--keep", os.path.join(work, name + "-kept")]
         if wan_port:
@@ -161,6 +164,8 @@ class Node:
             self.arguments += ["--telemetry", ",".join(requesters)]
         if announce_interval:
             self.arguments += ["--announce-interval", str(announce_interval)]
+        if neighbours:
+            self.arguments += ["--neighbours", neighbours]
         os.makedirs(os.path.join(work, name + "-kept"), exist_ok=True)
         self.log_path = os.path.join(work, name + ".log")
         self.process = None
@@ -279,6 +284,11 @@ def gateway(binary, python, work, port, report):
         replies += 1 if later["answered"] else 0
         rejected = later["metrics"].get("rgnode_telemetry_rejected_total", 0)
 
+        # Its radio neighbours, of which this node keeps no table.
+        time.sleep(REPLY_INTERVAL + 2)
+        off = collector.table(address, "direct", 12)
+        report.check("no-neighbours-when-off", not off["answered"], "a node with them turned off: %s" % ("answered" if off["answered"] else "no answer"))
+
         # Someone the node does not list, and someone using a listed address.
         unlisted = stranger.pull(address, 25)
         report.check("stranger", not unlisted["answered"], "an unlisted collector: %s" % ("answered" if unlisted["answered"] else "no answer"))
@@ -361,7 +371,7 @@ def lora_only(binary, python, work, port, report):
             raise RuntimeError("the collector did not start")
 
         nodes.append(Node(binary, work, "gateway", air_port, wan_port))
-        far_node = Node(binary, work, "node", air_port, None, [collector_ready["address"]])
+        far_node = Node(binary, work, "node", air_port, None, [collector_ready["address"]], neighbours="-97,5.25")
         nodes.append(far_node)
         address = far_node.telemetry_address()
 
@@ -380,6 +390,25 @@ def lora_only(binary, python, work, port, report):
         report.check("over-a-link", linked["answered"] and linked["link_up"], linked.get("outcome", ""))
         if linked["answered"]:
             check_way_back(report, "way-back-on-a-link", linked["metrics"], None, LORA)
+
+        # Whom the node hears by radio: the collector, whose announce came
+        # through the gateway, the server and the air; so through one relay,
+        # the air, and nobody directly.
+        for name, which, over in (("neighbours-direct", "direct", "packet"), ("neighbours-relayed", "relayed", "packet"),
+                                  ("neighbours-over-a-link", "relayed", "link")):
+            time.sleep(REPLY_INTERVAL + 2)
+            answer = collector.table(address, which, 60, over=over)
+            table = answer["table"] or {"entries": [], "kept": None, "time": 0}
+            entries = table["entries"]
+            good = answer["answered"] and table["kept"] == len(entries) and answer["now"] - 60 < table["time"] <= answer["now"]
+            if which == "direct":
+                good = good and entries == []
+            else:
+                good = good and len(entries) >= 1 and len({entry["relay"] for entry in entries}) == 1 and all(
+                    entry["hops"] >= 2 and entry["medium"] == "lora" and set(entry["last_leg_rssi_dbm"].values()) == {-97}
+                    and set(entry["last_leg_snr_db"].values()) == {5.25}
+                    and table["kept_since"] - 1 <= entry["first_heard"] <= entry["last_heard"] <= table["time"] for entry in entries)
+            report.check(name, good, "%.1f s, %r" % (answer["seconds"], [(entry["node"][:8], entry.get("relay", "")[:8], entry.get("hops"), entry["samples"]) for entry in entries]))
 
         time.sleep(STALE_AFTER + 8)
         stale = collector.pull(address, 40)

@@ -22,7 +22,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`0x66`), and only with telemetry on. The tables go to the listed
   requesters when they ask, under the same checks and the same one reply a
   minute as telemetry. The node only listens: it sends nothing for them,
-  and routing does not use them. Not run on a board yet. Proposed by
+  and routing does not use them. Asked for with
+  `tools/rgnode_telemetry.py neighbours`, or by `serve --neighbours`, which
+  gives out Prometheus series for each node heard. Not run on a board yet. Proposed by
   valeriogioia ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md);
   `tests/native/test_radio_neighbours.cpp`,
   `tests/host/test_radio_announces.cpp`, `test_neighbour_request.cpp`).

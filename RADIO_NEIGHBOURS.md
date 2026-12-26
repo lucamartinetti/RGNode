@@ -20,9 +20,9 @@ The node only listens. It sends nothing to find its neighbours, nothing
 about routing uses the tables, and they go only to a listed telemetry
 requester that asks for them.
 
-**Not run on a board yet.** The tables and the requests are tested on
-a host ("Tests", below). Reading Bluetooth's RSSI is only compiled: no test
-reaches it.
+**Not run on a board yet.** The tables, the requests and the collector are
+tested on a host, against Python LXMF too ("Tests", below). Reading
+Bluetooth's RSSI is only compiled: no test reaches it.
 
 ## Turning it on
 
@@ -37,6 +37,88 @@ The tables are in memory only: **a restart empties both**. "First heard" is
 the first time since then, not ever, and the same node starts over with one
 sample. Each reply says since when its table is kept, so a first heard just
 after that means nothing.
+
+## Asking for them
+
+```
+$ python tools/rgnode_telemetry.py neighbours roof=<telemetry address>
+roof: address 2d711642b726b04401627ca9fbac32f5, identity a1fce4363854ff888cff4b8e7875d600
+Heard directly: 3 of the 3 in the table, at 2026-12-26 10:05:03. The table is kept since 2026-12-25 08:05:03.
+                                                  SNR, dB                       RSSI, dBm
+  Node                                    Medium     last    avg    low   high    last   avg   low  high  Samples  First heard          Last heard
+  ca978112ca1bbdcafac231b39a23dc4d        BLE        none                          -61   -63   -78   -55        9  2026-12-26 08:04:53  2026-12-26 10:03:58
+  3e23e8160039594a33894f6564e1b134        LoRa      +5.50  +5.25  +3.00  +6.75     -97   -98  -103   -95       23  2026-12-25 08:14:52  2026-12-26 09:34:59
+  ca978112ca1bbdcafac231b39a23dc4d        LoRa      -6.25  -4.50  -9.75  -1.00    -112  -110  -119  -104        4  2026-12-25 17:05:03  2026-12-26 00:53:03
+Heard through a relay: 3 of the 3 in the table, at 2026-12-26 10:06:09. The table is kept since 2026-12-25 08:05:03.
+The signal is the relay's, received here: the last leg, not the signal of the node named.
+                                                  SNR, dB                       RSSI, dBm
+  Node                              Hops  Medium     last    avg    low   high    last   avg   low  high  Samples  First heard          Last heard
+ through 3e23e8160039594a33894f6564e1b134
+  2e7d2c03a9507ae265ecf5b5356885a5     2  LoRa      +5.00  +5.25  +3.00  +6.50     -98   -98  -103   -95       11  2026-12-25 10:12:38  2026-12-26 09:59:19
+  18ac3e7343f016890c510e93f9352611     4  LoRa      +5.75  +5.50  +4.00  +6.00     -96   -97  -101   -95        3  2026-12-25 22:59:29  2026-12-26 07:34:09
+ through 3f79bb7b435b05321651daefd374cdc6
+  2e7d2c03a9507ae265ecf5b5356885a5     3  LoRa      -9.50  -9.50  -9.50  -9.50    -118  -118  -118  -118        1  2026-12-25 09:39:29  2026-12-25 09:39:29
+```
+
+(Made-up values.)
+
+- A node gives one reply a minute, of any kind, so this takes over a
+  minute, and one more for each further reply a full table takes. `--first`
+  asks for one reply of each table, those heard last.
+- **Samples** are few. Announces are rare by design, so a neighbour gives a
+  few a day. That is enough to say who is heard, how well on average and
+  who has gone quiet. It is not enough to tune an antenna by watching the
+  numbers move.
+- **RSSI** over LoRa is the radio's own figure, as
+  `rgnode_lora_last_rssi_dbm` is. On a board with an amplifier in front of
+  its receiver it includes that amplifier's gain, so compare it between
+  neighbours of one node and not between boards. SNR has no such offset.
+- Without an answer, the node may have its radio neighbours turned off.
+
+`--json` has all it takes to draw who hears whom. For each node asked: its
+`address` and `identity`; and `direct` and `relayed`, each with the table's
+`time`, `kept_since`, how many entries are `in_table` and how many were
+`sent`, its `places`, how many `gave_way`, and the `entries`: `node`,
+`medium`, `samples`, `first_heard`, `last_heard`, and
+
+- in `direct`: `rssi_dbm` and `snr_db`, the signal from `node` to the node
+  asked;
+- in `relayed`: `relay`, `hops`, and `last_leg_rssi_dbm` and
+  `last_leg_snr_db`, the signal from `relay` to the node asked. Nothing
+  here says how well anybody hears `node` itself.
+
+Identities, relays and the node asked are all named by identity hash, so
+the same node has the same name everywhere. A signal has `last`,
+`smoothed`, `lowest` and `highest`, or is `null` where there is none. Times
+are ISO 8601, in the collector's local time with its offset.
+
+### In Prometheus
+
+`rgnode_telemetry.py serve --neighbours SECONDS` asks each node for one
+reply of each table too, once in that many seconds (no less than
+`--interval`), after its telemetry. As those heard last come first, the
+rounds together carry everybody who announces. Off by default: it costs the
+airtime below, and every node ever heard becomes a series.
+
+| Metric | Labels | |
+|---|---|---|
+| `rgnode_radio_nodes` | `table` | entries in the table, `direct` or `relayed` |
+| `rgnode_radio_nodes_gave_way_total` | `table` | entries that gave their place to another |
+| `rgnode_radio_nodes_since_timestamp_seconds` | `table` | since when the table is kept |
+| `rgnode_neighbour_rssi_dbm` | `neighbour`, `medium`, `stat` | heard directly; `stat` is `last`, `smoothed`, `lowest` or `highest` |
+| `rgnode_neighbour_snr_db` | `neighbour`, `medium`, `stat` | the same; not over Bluetooth |
+| `rgnode_neighbour_samples_total` | `neighbour`, `medium` | stops at 65,535 |
+| `rgnode_neighbour_first_heard_timestamp_seconds` | `neighbour`, `medium` | |
+| `rgnode_neighbour_last_heard_timestamp_seconds` | `neighbour`, `medium` | |
+| `rgnode_relayed_hops` | `origin`, `relay`, `medium` | to the node `origin`, heard through `relay` |
+| `rgnode_relayed_last_leg_rssi_dbm` | `origin`, `relay`, `medium`, `stat` | of the relay, not of `origin` |
+| `rgnode_relayed_last_leg_snr_db` | `origin`, `relay`, `medium`, `stat` | the same; not over Bluetooth |
+| `rgnode_relayed_samples_total` | `origin`, `relay`, `medium` | stops at 65,535 |
+| `rgnode_relayed_first_heard_timestamp_seconds` | `origin`, `relay`, `medium` | |
+| `rgnode_relayed_last_heard_timestamp_seconds` | `origin`, `relay`, `medium` | |
+
+All carry `node`, the one that was asked, and the time of its table. A node
+that is not in a reply has no new reading.
 
 ## Who is entered, and where
 
@@ -201,3 +283,8 @@ that is quiet may simply have sent nothing.
   on, with what signal; bad signatures, TCP and backbones, ingress control.
 - `tests/host/test_neighbour_request.cpp`: who is entered in which table,
   who gets them, the rate limit, and a node with them turned off.
+- `tests/host_node/run_telemetry.sh`: the node and the collector against
+  Python Reticulum and LXMF, in packets and over a link
+  ([CONTRACT_TESTS.md](CONTRACT_TESTS.md)).
+- `tests/collector_checks.py`: reading the tables, their series and JSON,
+  and what is asked for when.
