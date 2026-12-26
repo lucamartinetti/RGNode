@@ -81,6 +81,21 @@ void InterfaceImpl::handle_incoming(const Bytes& data) {
 	Transport::inbound(data, interface);
 }
 
+void InterfaceImpl::handle_incoming(const Bytes& data, RadioSignal::Medium medium, float rssi, float snr) {
+	RadioSignal signal;
+	signal.medium = medium;
+	signal.rssi = rssi;
+	signal.snr = snr;
+	signal.at = ingress_clock();
+	Interface::Receiving receiving(*this, signal);
+	handle_incoming(data);
+}
+
+void Interface::handle_incoming(const Bytes& data, RadioSignal::Medium medium, float rssi, float snr) {
+	assert(_impl);
+	_impl->handle_incoming(data, medium, rssi, snr);
+}
+
 void Interface::handle_incoming(const Bytes& data) {
 	//TRACE("Interface.handle_incoming: data: " + data.toHex());
 	TRACE("Interface.handle_incoming");
@@ -206,15 +221,15 @@ bool Interface::hold_new_announce(const Bytes& destination_hash, const Bytes& ra
 	IngressGate& gate = _impl->ingress_source(client);
 	// The full allowance fits in PSRAM, not in a board's internal RAM.
 	size_t limit = Utilities::OS::heap_in_psram() ? IngressGate::HOLD_LIMIT : IngressGate::HOLD_LIMIT_SMALL;
-	return gate.hold(destination_hash, raw, hops, limit, room_overall);
+	return gate.hold(destination_hash, HeldAnnounce{raw, _impl->_signal}, hops, limit, room_overall);
 }
 
-void Interface::release_held(std::vector<Bytes>& released) {
+void Interface::release_held(std::vector<HeldAnnounce>& released) {
 	assert(_impl);
 	uint64_t now = ingress_clock();
 	_impl->for_each_ingress([&](IngressGate& gate, int client) {
 		report(*this, client, gate, gate.look(now));
-		Bytes announce;
+		HeldAnnounce announce;
 		if (gate.release(now, announce)) {
 			released.push_back(announce);
 		}

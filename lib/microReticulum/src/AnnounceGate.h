@@ -7,8 +7,8 @@
 //
 // One gate per source (an interface, or a client slot on an interface that
 // serves several clients). It knows nothing about packets or interfaces: Blob
-// is any copyable type with ==, so the gate also builds and runs on a host
-// (tests/native/test_announce_gate.cpp). Times are milliseconds on one
+// is any copyable type with ==, and Announce whatever is kept of one, so the
+// gate also builds and runs on a host (tests/native/test_announce_gate.cpp). Times are milliseconds on one
 // monotonic clock, passed in by the caller.
 
 #include <algorithm>
@@ -18,7 +18,7 @@
 
 namespace RNS {
 
-template <typename Blob>
+template <typename Blob, typename Announce = Blob>
 class AnnounceGate {
 public:
 	static constexpr uint8_t  REMEMBERED_ARRIVALS    = 48;
@@ -76,7 +76,7 @@ public:
 	// Holds an announce, replacing any held for the same destination. A new
 	// destination is taken only with room left overall (room_overall) and
 	// under limit for this source. False: not held.
-	bool hold(const Blob& destination, const Blob& announce, uint8_t hops, size_t limit, bool room_overall) {
+	bool hold(const Blob& destination, const Announce& announce, uint8_t hops, size_t limit, bool room_overall) {
 		for (Held& held : _held) {
 			if (held.destination == destination) {
 				held.announce = announce;
@@ -91,7 +91,7 @@ public:
 
 	// The round's release, after look(): the nearest held announce, when the
 	// source is calm and its turn has come.
-	bool release(uint64_t now, Blob& announce) {
+	bool release(uint64_t now, Announce& announce) {
 		if (_flooding || _held.empty() || now < _next_release) { return false; }
 		if (_arrivals.rate((uint32_t)now) >= threshold(now)) { return false; }
 		auto nearest = std::min_element(_held.begin(), _held.end(),
@@ -107,7 +107,7 @@ public:
 private:
 	struct Held {
 		Blob destination;
-		Blob announce;
+		Announce announce;
 		uint8_t hops;
 	};
 
