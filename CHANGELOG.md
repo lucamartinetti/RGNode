@@ -12,20 +12,21 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Radio neighbours.** Whom the node hears by radio, in two tables: the
   nodes heard directly over LoRa or Bluetooth, with their signal (RSSI and,
-  over LoRa, SNR: last, smoothed, lowest, highest); and the nodes heard
-  through a relay, with that relay, the hops and the signal of the last
-  leg. Each entry says when it was first and last heard. Telemetry has one
-  signal reading for the whole radio, whoever sent the packet. Only
-  announces with a good signature are entered, which takes no signature
-  check beside the one they get already. Off unless turned on, in the setup
-  page under Telemetry or with the updater's `telemetry_neighbours`
-  (`0x66`), and only with telemetry on. The tables go to the listed
-  requesters when they ask, under the same checks and the same one reply a
-  minute as telemetry. The node only listens: it sends nothing for them,
-  and routing does not use them. Asked for with
-  `tools/rgnode_telemetry.py neighbours`, or by `serve --neighbours`, which
-  gives out Prometheus series for each node heard. Not run on a board yet. Proposed by
-  valeriogioia ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md);
+  over LoRa, SNR: last, smoothed, lowest, highest) and, for a program on
+  another device, that device; and the nodes heard through a relay, with
+  that relay, the hops and the signal of the last leg. Each entry says when
+  it was first and last heard. Telemetry has one signal reading for the
+  whole radio, whoever sent the packet. Only announces with a good
+  signature are entered, which takes no signature check beside the one they
+  get already. Off unless turned on, in the setup page under Telemetry or
+  with the updater's `telemetry_neighbours` (`0x66`), and only with
+  telemetry on. The tables go to the listed requesters when they ask, under
+  the same checks and the same one reply a minute as telemetry. The node
+  only listens: it sends nothing for them, and routing does not use them.
+  Asked for with `tools/rgnode_telemetry.py neighbours`, or by `serve
+  --neighbours`, which gives out Prometheus series for each node heard. Run
+  on one board so far. Proposed by valeriogioia
+  ([RADIO_NEIGHBOURS.md](RADIO_NEIGHBOURS.md);
   `tests/native/test_radio_neighbours.cpp`,
   `tests/host/test_radio_announces.cpp`, `test_neighbour_request.cpp`).
 

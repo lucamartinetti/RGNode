@@ -599,7 +599,7 @@ def decode_checks():
 
 def table_message(kind, rows, kept=None, skipped=0, gave_way=0, kept_for=3600, relays=()):
     """A node's table as RadioNeighbours.h writes it. Rows: (id, medium, rssi x 4, snr x 4 in quarters, samples, last, first),
-    with (hops, which relay) after the id in the relayed table."""
+    with (hops, which relay) after the id in the relayed table, and in the direct one a device's id at the end if there is one."""
     relayed = kind == 0x12
     data = bytes([kind, len(rows) if kept is None else kept, 32 if relayed else 16, skipped]) + gave_way.to_bytes(3, "big") + kept_for.to_bytes(4, "big")
     if relayed:
@@ -610,10 +610,11 @@ def table_message(kind, rows, kept=None, skipped=0, gave_way=0, kept_for=3600, r
             (hops, which), row = row[1], row[1:]
             data += bytes([hops, row[1] << 4 | which])
         else:
-            data += bytes([row[1]])
-        rssi, snr, samples, last, first = row[2:]
+            data += bytes([row[1] | (0x80 if len(row) > 7 else 0)])
+        rssi, snr, samples, last, first = row[2:7]
         data += bytes(-value for value in rssi) + bytes(value & 0xFF for value in snr)
         data += samples.to_bytes(2, "big") + last.to_bytes(3, "big") + first.to_bytes(3, "big")
+        data += b"".join(row[7:])
     return data
 
 
@@ -624,8 +625,9 @@ def an_id(n):
 NONE4 = (-128,) * 4
 ROW_LORA = (an_id(0), 1, (-82, -84, -139, -78), (37, 35, -26, 40), 41, 12, 3000)
 ROW_BLE = (an_id(0), 2, (-60, -61, -70, -55), NONE4, 65535, 5, 10)
+ROW_PROGRAM = (an_id(40),) + ROW_LORA[1:] + (an_id(60),)
 ROW_FAR = (an_id(20), (3, 1), 1, (-97, -98, -99, -96), (21, 21, 20, 22), 2, 30, 90)
-ROW_NEAR = (an_id(30), (1, 0), 2, (-255,) * 4, NONE4, 1, 7, 7)
+ROW_NEAR = (an_id(30), (2, 0), 2, (-255,) * 4, NONE4, 1, 7, 7)
 RELAYS = (an_id(100), an_id(120))
 
 
@@ -638,6 +640,13 @@ def table_checks():
           and lora["snr_db"] == {"last": 9.25, "smoothed": 8.75, "lowest": -6.5, "highest": 10.0}, lora)
     check("its times are counted back from the reply's", lora["last_heard"] == 9988.5 and lora["first_heard"] == 7000.5, lora)
     check("a Bluetooth entry has no SNR, and says so", ble["medium"] == "ble" and ble["snr_db"] is None and ble["rssi_dbm"]["last"] == -60, ble)
+    on_device = collector.decode_table(table_message(0x11, [ROW_PROGRAM, ROW_BLE]), 10000)
+    program, ble = on_device["entries"]
+    check("a program's entry names its device, and another none", (program["node"], program["device"], program["medium"], program["samples"]) == (an_id(40).hex(), an_id(60).hex(), "lora", 41)
+          and program["rssi_dbm"] == lora["rssi_dbm"] and ble["device"] is None and lora["device"] is None, on_device)
+    text = collector.table_text(on_device, False).splitlines()
+    check("for people too", text[-2].endswith("  " + an_id(60).hex()) and text[-1].endswith("  -"), text)
+    check("and in JSON", [entry["device"] for entry in collector.table_json(on_device)["entries"]] == [an_id(60).hex(), None])
     relayed = collector.decode_table(table_message(0x12, [ROW_NEAR, ROW_FAR], relays=RELAYS), 10000)
     near, far = relayed["entries"]
     check("a relayed entry has its relay and hops", (far["node"], far["relay"], far["hops"], far["medium"]) == (an_id(20).hex(), an_id(120).hex(), 3, "lora"), far)
@@ -646,7 +655,7 @@ def table_checks():
     check("one without any figure", near["last_leg_rssi_dbm"] is None and near["last_leg_snr_db"] is None and near["medium"] == "ble", near)
     check("an empty table", collector.decode_table(table_message(0x12, []), 1)["entries"] == [] and collector.decode_table(table_message(0x11, []), 1)["entries"] == [])
     good, good_relayed = table_message(0x11, [ROW_LORA]), table_message(0x12, [ROW_FAR], relays=RELAYS)
-    for name, data in (("cut short", good[:-1]), ("too long", good + b"\0"), ("empty", b""), ("another kind", b"\x13" + good[1:]), ("a request", b"\x01" + good[1:]),
+    for name, data in (("cut short", good[:-1]), ("cut short in a device", table_message(0x11, [ROW_PROGRAM])[:-1]), ("without its device", table_message(0x11, [ROW_PROGRAM])[:-16]), ("too long", good + b"\0"), ("empty", b""), ("another kind", b"\x13" + good[1:]), ("a request", b"\x01" + good[1:]),
                        ("without its relays", good_relayed[:20]), ("without a count of relays", good_relayed[:11]), ("cut short, relayed", good_relayed[:-1]),
                        ("with a relay it does not name", table_message(0x12, [ROW_FAR], relays=RELAYS[:1]))):
         try:
@@ -684,7 +693,7 @@ def table_checks():
     node = answered_node("a", A, 1000.25)
     without = collector.exposition([node], 2700, 1001.0)
     check("no neighbour series unless there is a table", "neighbour" not in without and "relayed_" not in without and "radio_nodes" not in without, without)
-    node.tables = {"direct": collector.decode_table(table_message(0x11, [ROW_BLE, ROW_LORA], kept=11), 2000.0),
+    node.tables = {"direct": collector.decode_table(table_message(0x11, [ROW_BLE, ROW_LORA, ROW_PROGRAM], kept=11), 2000.0),
                    "relayed": collector.decode_table(table_message(0x12, [ROW_FAR], relays=RELAYS), 2065.0)}
     text = collector.exposition([node], 2700, 2100.0)
     one = 'node="a",neighbour="%s",medium="lora"' % an_id(0).hex()
@@ -693,10 +702,12 @@ def table_checks():
         'rgnode_neighbour_snr_db{%s,stat="smoothed"} 8.75 2000000\n' % one, 'rgnode_neighbour_rssi_dbm{%s,stat="lowest"} -139 2000000\n' % one,
         'rgnode_neighbour_samples_total{%s} 41 2000000\n' % one, 'rgnode_neighbour_last_heard_timestamp_seconds{%s} 1988 2000000\n' % one,
         'rgnode_neighbour_first_heard_timestamp_seconds{%s} -1000 2000000\n' % one, 'rgnode_radio_nodes{node="a",table="direct"} 11 2000000\n',
+        'rgnode_neighbour_device_info{node="a",neighbour="%s",medium="lora",device="%s"} 1 2000000\n' % (an_id(40).hex(), an_id(60).hex()),
         'rgnode_radio_nodes{node="a",table="relayed"} 1 2065000\n', 'rgnode_relayed_hops{%s} 3 2065000\n' % far,
         'rgnode_relayed_last_leg_rssi_dbm{%s,stat="last"} -97 2065000\n' % far, 'rgnode_relayed_last_leg_snr_db{%s,stat="last"} 5.25 2065000\n' % far,
         'rgnode_relayed_last_heard_timestamp_seconds{%s} 2035 2065000\n' % far) if line not in text]
     check("each node heard has its series, with the table's time", not missing, missing)
+    check("only the program has a device", text.count("rgnode_neighbour_device_info{") == 1)
     check("Bluetooth has an RSSI and no SNR", 'medium="ble",stat="last"} -60' in text and 'rgnode_neighbour_snr_db{node="a",neighbour="%s",medium="ble"' % an_id(0).hex() not in text)
     check("an old table is given out no longer", "neighbour" not in collector.exposition([node], 2700, 2000 + 2701))
 

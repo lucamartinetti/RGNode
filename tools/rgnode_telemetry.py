@@ -178,6 +178,7 @@ NEIGHBOUR_METRICS = [
     ("rgnode_neighbour_samples_total", "counter", "Announces heard directly from a node. Stops at 65535."),
     ("rgnode_neighbour_first_heard_timestamp_seconds", "gauge", "When a node was first heard directly, since the table is kept."),
     ("rgnode_neighbour_last_heard_timestamp_seconds", "gauge", "When a node was last heard directly."),
+    ("rgnode_neighbour_device_info", "gauge", "1, and which device a program heard directly runs on. Only for those whose announce names it."),
     ("rgnode_relayed_hops", "gauge", "Hops to a node heard through a relay: 2 with the relay alone in between."),
     ("rgnode_relayed_last_leg_rssi_dbm", "gauge", "Signal strength of the relay that passed on a node's announces, not of that node."),
     ("rgnode_relayed_last_leg_snr_db", "gauge", "Signal to noise ratio of the relay that passed on a node's announces, not of that node. LoRa only."),
@@ -216,6 +217,7 @@ TABLE_HEADER = struct.Struct(">BBBB3sI")
 DIRECT_ENTRY = struct.Struct(">16sB4B4bH3s3s")
 RELAYED_ENTRY = struct.Struct(">16sBB4B4bH3s3s")
 MEDIA = {1: "lora", 2: "ble"}
+ON_DEVICE = 0x80        # in a direct entry's medium: the device's transport id follows the entry
 RSSI_NONE = 0xFF
 SNR_NONE = -128
 STATS = ("last", "smoothed", "lowest", "highest")
@@ -351,10 +353,11 @@ def decode_table(data, at):
         relays = [rest[1 + 16 * i:17 + 16 * i].hex() for i in range(rest[0])]
         rest = rest[1 + 16 * len(relays):]
     layout = RELAYED_ENTRY if relayed else DIRECT_ENTRY
-    if len(rest) % layout.size:
-        raise ValueError("%d bytes of entries of %d" % (len(rest), layout.size))
     entries = []
-    for fields in layout.iter_unpack(rest):
+    while rest:
+        if len(rest) < layout.size:
+            raise ValueError("%d bytes left, an entry has %d" % (len(rest), layout.size))
+        fields, rest = layout.unpack_from(rest), rest[layout.size:]
         entry = {"node": fields[0].hex()}
         if relayed:
             hops, which = fields[1:3]
@@ -364,6 +367,11 @@ def decode_table(data, at):
             fields, medium = fields[3:], which >> 4
         else:
             fields, medium = fields[2:], fields[1]
+            entry["device"] = None
+            if medium & ON_DEVICE:
+                if len(rest) < 16:
+                    raise ValueError("an entry's device is cut short")
+                entry["device"], rest, medium = rest[:16].hex(), rest[16:], medium & ~ON_DEVICE
         entry["medium"] = MEDIA.get(medium, "medium %d" % medium)
         # A relayed frame was received from the relay: its signal is named so.
         prefix = "last_leg_" if relayed else ""
@@ -414,16 +422,17 @@ def table_text(table, relayed):
         return "\n".join(lines)
     if relayed:
         lines.append("The signal is the relay's, received here: the last leg, not the signal of the node named.")
-    columns = "  %-32s  %4s  %-6s  %28s  %24s  %7s  %-19s  %-19s"
-    head = [columns % ("", "", "", "SNR, dB".ljust(28), "RSSI, dBm".ljust(24), "", "", ""),
-            columns % ("Node", "Hops" if relayed else "", "Medium", "   last    avg    low   high", "  last   avg   low  high", "Samples", "First heard", "Last heard")]
+    columns = "  %-32s  %4s  %-6s  %28s  %24s  %7s  %-19s  %-19s  %s"
+    head = [columns % ("", "", "", "SNR, dB".ljust(28), "RSSI, dBm".ljust(24), "", "", "", ""),
+            columns % ("Node", "Hops" if relayed else "", "Medium", "   last    avg    low   high", "  last   avg   low  high", "Samples", "First heard", "Last heard", "" if relayed else "On the device")]
     def figures(values, form, width):
         return "".join(form % values[stat] for stat in STATS) if values else "none".rjust(width // 4).ljust(width)
     def row(entry):
         prefix = "last_leg_" if relayed else ""
         return columns % (entry["node"], entry.get("hops", ""), {"lora": "LoRa", "ble": "BLE"}.get(entry["medium"], entry["medium"]),
                           figures(entry[prefix + "snr_db"], "%+7.2f", 28), figures(entry[prefix + "rssi_dbm"], "%6d", 24),
-                          "65535+" if entry["samples"] == 65535 else entry["samples"], time_text(entry["first_heard"]), time_text(entry["last_heard"]))
+                          "65535+" if entry["samples"] == 65535 else entry["samples"], time_text(entry["first_heard"]), time_text(entry["last_heard"]),
+                          "" if relayed else entry["device"] or "-")
     if not relayed:
         return "\n".join(line.rstrip() for line in lines + head + [row(entry) for entry in table["entries"]])
     lines += head
@@ -566,6 +575,8 @@ def exposition(nodes, stale_after=None, now=None):
                 else:
                     name, leg = "rgnode_neighbour_", ""
                     this = 'neighbour="%s",medium="%s"' % (entry["node"], entry["medium"])
+                    if entry["device"]:
+                        put(name + "device_info", this + ',device="%s"' % entry["device"], 1)
                 for figure in ("rssi_dbm", "snr_db"):
                     for stat, value in (entry[leg + figure] or {}).items():
                         put(name + leg + figure, this + ',stat="%s"' % stat, value)

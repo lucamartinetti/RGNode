@@ -3,7 +3,8 @@
 Whom a node hears by radio, how well and when, in two tables:
 
 - **Heard directly**: the nodes whose own announces come straight to this
-  one over LoRa or Bluetooth, each with its signal.
+  one over LoRa or Bluetooth, each with its signal; programs on another
+  device too, with that device.
 - **Heard through a relay**: the nodes whose announces another node passed
   on, each with that relay, the number of hops, and the signal of the last
   leg, from the relay to here.
@@ -20,9 +21,10 @@ The node only listens. It sends nothing to find its neighbours, nothing
 about routing uses the tables, and they go only to a listed telemetry
 requester that asks for them.
 
-**Not run on a board yet.** The tables, the requests and the collector are
-tested on a host, against Python LXMF too ("Tests", below). Reading
-Bluetooth's RSSI is only compiled: no test reaches it.
+**One board so far**, a gateway with an earlier build: both tables answered.
+The tables, the requests and the collector are tested on a host, against
+Python LXMF too ("Tests", below). No test reaches the reading of
+Bluetooth's RSSI.
 
 ## Turning it on
 
@@ -43,12 +45,13 @@ after that means nothing.
 ```
 $ python tools/rgnode_telemetry.py neighbours roof=<telemetry address>
 roof: address 2d711642b726b04401627ca9fbac32f5, identity a1fce4363854ff888cff4b8e7875d600
-Heard directly: 3 of the 3 in the table, at 2026-12-26 10:05:03. The table is kept since 2026-12-25 08:05:03.
+Heard directly: 4 of the 4 in the table, at 2026-12-26 10:05:03. The table is kept since 2026-12-25 08:05:03.
                                                   SNR, dB                       RSSI, dBm
-  Node                                    Medium     last    avg    low   high    last   avg   low  high  Samples  First heard          Last heard
-  ca978112ca1bbdcafac231b39a23dc4d        BLE        none                          -61   -63   -78   -55        9  2026-12-26 08:04:53  2026-12-26 10:03:58
-  3e23e8160039594a33894f6564e1b134        LoRa      +5.50  +5.25  +3.00  +6.75     -97   -98  -103   -95       23  2026-12-25 08:14:52  2026-12-26 09:34:59
-  ca978112ca1bbdcafac231b39a23dc4d        LoRa      -6.25  -4.50  -9.75  -1.00    -112  -110  -119  -104        4  2026-12-25 17:05:03  2026-12-26 00:53:03
+  Node                                    Medium     last    avg    low   high    last   avg   low  high  Samples  First heard          Last heard           On the device
+  148de9c5a7a44d19e56cd9ae1a554bf6        LoRa      +5.25  +5.00  +3.50  +6.00     -98   -98  -102   -96        7  2026-12-25 11:49:43  2026-12-26 10:04:12  3e23e8160039594a33894f6564e1b134
+  ca978112ca1bbdcafac231b39a23dc4d        BLE        none                          -61   -63   -78   -55        9  2026-12-26 08:04:53  2026-12-26 10:03:58  -
+  3e23e8160039594a33894f6564e1b134        LoRa      +5.50  +5.25  +3.00  +6.75     -97   -98  -103   -95       23  2026-12-25 08:14:52  2026-12-26 09:34:59  -
+  ca978112ca1bbdcafac231b39a23dc4d        LoRa      -6.25  -4.50  -9.75  -1.00    -112  -110  -119  -104        4  2026-12-25 17:05:03  2026-12-26 00:53:03  -
 Heard through a relay: 3 of the 3 in the table, at 2026-12-26 10:06:09. The table is kept since 2026-12-25 08:05:03.
 The signal is the relay's, received here: the last leg, not the signal of the node named.
                                                   SNR, dB                       RSSI, dBm
@@ -82,7 +85,8 @@ The signal is the relay's, received here: the last leg, not the signal of the no
 `medium`, `samples`, `first_heard`, `last_heard`, and
 
 - in `direct`: `rssi_dbm` and `snr_db`, the signal from `node` to the node
-  asked;
+  asked; and `device`, the transport identity of the device that `node` is
+  a program on, or `null` when its announce names none;
 - in `relayed`: `relay`, `hops`, and `last_leg_rssi_dbm` and
   `last_leg_snr_db`, the signal from `relay` to the node asked. Nothing
   here says how well anybody hears `node` itself.
@@ -110,6 +114,7 @@ airtime below, and every node ever heard becomes a series.
 | `rgnode_neighbour_samples_total` | `neighbour`, `medium` | stops at 65,535 |
 | `rgnode_neighbour_first_heard_timestamp_seconds` | `neighbour`, `medium` | |
 | `rgnode_neighbour_last_heard_timestamp_seconds` | `neighbour`, `medium` | |
+| `rgnode_neighbour_device_info` | `neighbour`, `medium`, `device` | 1; which device a program runs on, only for those whose announce names it |
 | `rgnode_relayed_hops` | `origin`, `relay`, `medium` | to the node `origin`, heard through `relay` |
 | `rgnode_relayed_last_leg_rssi_dbm` | `origin`, `relay`, `medium`, `stat` | of the relay, not of `origin` |
 | `rgnode_relayed_last_leg_snr_db` | `origin`, `relay`, `medium`, `stat` | the same; not over Bluetooth |
@@ -128,13 +133,41 @@ was found good.
 
 | An announce heard by radio | Entered |
 |---|---|
-| with no relay named, sent with 0 hops | heard directly: the identity that announces, with the signal it was received with |
-| with a relay's transport id in its header | heard through a relay: the identity that announces, with the relay, the hops, and the signal of the frame, which the relay sent |
-| with hops behind it but no relay named | nowhere: nobody can be named |
+| at 1 hop | heard directly: the identity that announces, with the signal it was received with, and the device, if a transport id in its header names one |
+| at 2 hops or more, with a relay's transport id in its header | heard through a relay: the identity that announces, with the relay, the hops, and the signal of the frame, which the relay sent |
+| the same, but a path response | nowhere |
+| at 2 hops or more, with no relay named | nowhere: nobody can be named |
 | with a bad signature | nowhere |
 
+Hops are as Reticulum counts them: 1 when the announce was received from
+the device it was made on.
+
 A relay gets no entry, and no sample, for what it passes on. It is heard
-directly only when it announces itself.
+directly only when it announces itself, or a program on it does.
+
+**Programs on another device.** Where programs share a device's Reticulum
+instance, that instance sends their announces, with its own transport id
+and without counting a hop. The frame came straight from the device, so the
+program is heard directly, and its entry names the device. An announce of
+the device's own names none. The entry has the device of the newest
+announce. (With Reticulum's option `local_hops_delta` an instance claims
+some hops more on purpose, for itself and its programs. They then show as
+heard through it, and nothing tells them from nodes that are.)
+
+**Path responses.** A relay answers a request for a path with the last
+announce it kept, of whatever age. That does not say the node was heard: it
+may have been off for a week. So a relay's path responses are not entered.
+At 1 hop the answer came from the device itself, for itself or for a
+program on it, and is a direct reception. No other device's can come with
+1 hop: a relay's own distance to anybody not on it is 1 at least, and its
+answer is counted one more here. Of a program, such an answer proves that
+its device was heard, not that the program still runs.
+
+**Announces this node sent.** What it sends out over LoRa for the clients
+of its TCP server, and for nodes it relays, comes back from the relays that
+hear it, at least two hops farther than this node's own distance. These
+entries are kept: they can be the only sign of a relay, and they show that
+the relay hears this node.
 
 Announces from the local TCP server or a backbone are never entered. Nor
 are the node's own that come back, nor one the node does not take at all:
@@ -154,7 +187,7 @@ as none, not as 0. A V3 has no Bluetooth.
 medium, so a change of relay shows: the new one has an entry of its own,
 and the old one stays with the time it was last heard. The hops are those
 of the last announce through that relay. 2 hops is the relay alone in
-between; 1 is a program on the relay itself.
+between.
 
 **In both tables.** Every neighbour's announce comes back from the relays
 around it, and would fill the second table with nodes heard directly. So
@@ -167,8 +200,8 @@ times say that it was heard directly until then, and through whom since.
 The signature covers the node's identity, not the way the announce came:
 
 - **Proven**: that the node named made the announce.
-- **Not proven**: the relay's id and the number of hops, which are not
-  signed. Somebody in radio range can write any relay into a frame.
+- **Not proven**: the relay's or the device's id and the number of hops,
+  which are not signed. Somebody in radio range can write any into a frame.
 - **A real announce can be replayed.** Recorded and sent again, it enters
   its node as heard now, and directly, with the signal of whoever replayed
   it.
@@ -235,16 +268,18 @@ heard last first, as many as fit:
 |---|---|
 | 16 | the node's identity |
 | 1 | through a relay only: hops |
-| 1 | medium: 1 LoRa, 2 Bluetooth; through a relay, that in the upper four bits and which of the relays above, from 0, in the lower |
+| 1 | medium: 1 LoRa, 2 Bluetooth, and `0x80` more when the entry ends with a device; through a relay, the medium in the upper four bits and which of the relays above, from 0, in the lower |
 | 4 | RSSI last, smoothed, lowest, highest, each as dBm below zero (97 is -97 dBm); `0xFF`: none |
 | 4 | SNR last, smoothed, lowest, highest, signed, in quarters of a dB; `0x80`: none |
 | 2 | samples, up to 65,535 |
 | 3 | age of the last, in seconds, up to 16,777,215 (194 days) |
 | 3 | age of the first, the same |
+| 16 | heard directly only, and only with that `0x80`: the transport id of the device it is a program on |
 
-A reply has room for 275 bytes beside the type: eight nodes heard directly,
-or seven heard through one relay (five, if each has a relay of its own).
-Full tables take two replies and five to seven.
+A reply has room for 275 bytes beside the type: eight nodes heard directly
+(seven with up to two on a named device, six with up to four, five if all
+are), or seven heard through one relay (five, if each has a relay of its
+own). Full tables take two to four replies and five to seven.
 
 **The time.** The node has no clock. A reply's time is the requester's,
 from its request, and what passed since it arrived, as for telemetry; the
@@ -260,14 +295,14 @@ signature check (`tests/bench_sha`).
 
 | | Off | On |
 |---|---|---|
-| Flash | 6.6 kB more on every board; a V3 then uses 50.5 % of its slot | the same |
+| Flash | 6.8 kB more on every board; a V3 then uses 50.5 % of its slot | the same |
 | Static RAM | none on a V3, 48 bytes on a V4 (Bluetooth) | the same |
-| Heap | none; while ingress control holds announces, 24 bytes more for each | 3 KB when telemetry starts, where Reticulum's other objects are (PSRAM on a V4), and no more after |
+| Heap | none; while ingress control holds announces, 24 bytes more for each | 3.3 KB when telemetry starts, where Reticulum's other objects are (PSRAM on a V4), and no more after |
 | Loop time | a copy of 24 bytes per radio packet | the same, and for each announce by radio whose signature was good, one SHA-256 of 64 bytes and a walk over at most 48 entries |
 | Signature checks | none | none: Transport checks each copy of an announce it takes, 15 ms each, with or without this. A bad one goes no further, so a flood of them costs what it did |
 | Bluetooth's task | nothing | a command to the controller for the RSSI, and the wait for its answer, once in five seconds for each connection that writes. `loop()` never waits for it |
 | Flash writes | none | one when the setting is changed |
-| Airtime | none | none until asked. Each request over LoRa at SF8 and 250 kHz: the request 0.3 s, its proof 0.15 s, the reply up to 0.7 s when full (1.2 s at SF9), and the reply's proof. Everything from full tables is seven to nine of these, a minute apart |
+| Airtime | none | none until asked. Each request over LoRa at SF8 and 250 kHz: the request 0.3 s, its proof 0.15 s, the reply up to 0.7 s when full (1.2 s at SF9), and the reply's proof. Everything from full tables is seven to eleven of these, a minute apart |
 
 ## What it does not say
 
@@ -278,13 +313,14 @@ that is quiet may simply have sent nothing.
 ## Tests
 
 - `tests/native/test_radio_neighbours.cpp`: the tables (places, two media,
-  relays, hops, limits, times across a clock's wrap) and their bytes.
+  devices, relays, hops, limits, times across a clock's wrap) and their bytes.
 - `tests/host/test_radio_announces.cpp`: which announces Transport hands
   on, with what signal; bad signatures, TCP and backbones, ingress control.
 - `tests/host/test_neighbour_request.cpp`: who is entered in which table,
-  who gets them, the rate limit, and a node with them turned off.
+  path responses and programs on a device included, who gets them, the rate limit, and a node with them turned off.
 - `tests/host_node/run_telemetry.sh`: the node and the collector against
-  Python Reticulum and LXMF, in packets and over a link
+  Python Reticulum and LXMF, in packets and over a link, and beside a
+  device whose shared instance serves a program
   ([CONTRACT_TESTS.md](CONTRACT_TESTS.md)).
 - `tests/collector_checks.py`: reading the tables, their series and JSON,
   and what is asked for when.

@@ -246,6 +246,7 @@ def main():
             started = time.time()
             answered = rgnode_telemetry.fetch_table(collector, node, command["which"], command.get("timeout", 60))
             emit(event="table", id=command.get("id"), answered=answered, table=node.tables.get(command["which"]), identity=node.identity,
+                 identity_of_collector=collector.identity.hash.hex(),
                  seconds=round(time.time() - started, 2), now=time.time())
         elif cmd == "direct":
             emit(event="direct", id=command.get("id"), **direct(command))

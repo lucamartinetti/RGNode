@@ -280,11 +280,19 @@ and answers on it), way-back-on-a-link (the reply on the link says only
 its side), and neighbours-direct, neighbours-relayed and
 neighbours-over-a-link (B keeps the tables of its radio neighbours,
 RADIO_NEIGHBOURS.md, with a made-up signal for all it hears on its LAN
-side: nobody directly; and through one relay, the air, the collector and
-node A, with that signal and times between the table's start and now). Node A lists nobody and has
+side: nobody directly; and through one relay, the air, node A, with that
+signal and times between the table's start and now. The collector is not
+there: its announce came only as the answer to B's path request). Node A lists nobody and has
 telemetry off; its firewall lets the request through to B because B's
 announce came from the LAN side, and the collector's announce through to B
 because B asked for it.
+
+The run "device" has a node beside a device whose shared Reticulum instance
+serves a program, the collector, once with the device's transport on and
+once off: device-transport-on and -off (the program asks the node and gets
+an answer), program-is-direct (heard directly, on that device),
+device-is-direct (the device's own announce, naming no device) and
+nobody-relayed.
 
 The two stale-path checks are there for `Transport::heard_from()`. With
 that call taken out of the responder (tried once, 2026-11-28), they are the

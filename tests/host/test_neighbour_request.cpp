@@ -60,6 +60,10 @@ static Bytes passed_on(const Bytes& raw, const Bytes& transport_id, uint8_t hops
     out << (uint8_t)((raw.data()[0] & 0x2F) | 0x50) << hops << transport_id << raw.mid(2);
     return out;
 }
+// The same as an answer to a path request: the context, after the hashes.
+static Bytes path_response(const Bytes& raw) {
+    return host::with_byte(raw, 2 + 16 + ((raw.data()[0] & 0x40) ? 16 : 0), RNS::Type::Packet::PATH_RESPONSE);
+}
 
 // The newest message the node sent to the collector on a port, decrypted and
 // its signature checked: its fields, empty when there is none, and its time.
@@ -92,7 +96,8 @@ static unsigned number(const Bytes& b, size_t at, int bytes) {
     while (bytes-- > 0) out = out << 8 | b.data()[at++];
     return out;
 }
-// The nth entry of a table, or none. A relayed one from its identity on.
+// The nth entry of a table, or none, with none before it on a named device.
+// A relayed one from its identity on.
 static Bytes entry(const Bytes& table, size_t n) {
     const bool relayed = table.size() > 11 && table.data()[0] == 0x12;
     const size_t length = relayed ? 34 : 33, at = (relayed ? 12 + 16 * table.data()[11] : 11) + n * length;
@@ -171,8 +176,8 @@ static int run(Run which) {
     from_lora(passed_on(far, relay, 1), -110, -10);
     CHECK(direct.count() == 3 && relayed.count() == 1 && relayed[0].hops == 2, "a relayed announce is not in the direct table");
     from_lora(passed_on(far, relay2, 2), -80, 3);
-    from_ble(passed_on(host::announce_raw(others[1], "test", "b"), relay, 0), -55);
-    CHECK(direct.count() == 3 && relayed.count() == 3 && relayed[2].hops == 1, "another relay another entry; what runs on the relay itself is relayed too");
+    from_ble(passed_on(host::announce_raw(others[1], "test", "b"), relay, 1), -55);
+    CHECK(direct.count() == 3 && relayed.count() == 3 && relayed[2].hops == 2, "another relay another entry, and another medium");
     from_lora(passed_on(host::announce_raw(stranger, "test", "c"), relay, 1), -110, -10);
     CHECK(relayed.count() == 3, "a neighbour's announce repeated is not entered");
 
@@ -190,6 +195,13 @@ static int run(Run which) {
     tcp.receive(passed_on(host::announce_raw(others[4], "test", "i"), relay, 1));
     steps(5);
     CHECK(direct.count() == 3 && relayed.count() == 3, "nobody's, badly signed or not by radio: in neither table");
+
+    // A relay's answer to a path request, out of its path table: of any age,
+    // so it does not say that the node was heard. Neither a new node's nor
+    // that of one in the table.
+    from_lora(path_response(passed_on(host::announce_raw(others[4], "test", "j"), relay, 3)), -50, 10);
+    from_lora(path_response(passed_on(host::announce_raw(others[0], "test", "k"), relay, 1)), -50, 10);
+    CHECK(direct.count() == 3 && relayed.count() == 3 && relayed[0].samples == 1, "a relay's path response is not entered");
 
     // Who gets them.
     const uint32_t rejected = telemetry::rejected();
@@ -214,7 +226,7 @@ static int run(Run which) {
     table = table_of(ask(RELAYED, collector, collector));
     CHECK(table.size() == 12 + 2 * 16 + 3 * 34 && table.data()[0] == 0x12 && table.data()[1] == 3 && table.data()[11] == 2, "then the other table: two relays, three entries");
     const Bytes newest = entry(table, 0), through2 = entry(table, 1), through1 = entry(table, 2);
-    CHECK(newest.size() && newest.left(16) == others[1].hash() && newest.data()[16] == 1 && newest.data()[17] == 0x20 && newest.data()[18] == 55 && newest.data()[22] == 0x80,
+    CHECK(newest.size() && newest.left(16) == others[1].hash() && newest.data()[16] == 2 && newest.data()[17] == 0x20 && newest.data()[18] == 55 && newest.data()[22] == 0x80,
           "over Bluetooth through the first relay");
     CHECK(through2.size() && through2.left(16) == others[0].hash() && through2.data()[16] == 3 && through2.data()[17] == 0x11 && through2.data()[18] == 80, "the second relay's copy, with its hops and signal");
     CHECK(through1.size() && through1.left(16) == others[0].hash() && through1.data()[16] == 2 && through1.data()[17] == 0x10 && through1.data()[18] == 110, "and the first's");
@@ -222,6 +234,26 @@ static int run(Run which) {
     steps(60);
     table = table_of(ask(RELAYED, collector, collector, 2));
     CHECK(table.size() == 12 + 16 + 34 && table.data()[1] == 3 && table.data()[3] == 2 && entry(table, 0).left(16) == others[0].hash(), "from the third on, as asked");
+
+    // One hop with a transport id: a program on that device, whose shared
+    // instance sent the frame. The device was heard, and so directly.
+    from_lora(passed_on(host::announce_raw(others[5], "lxmf", "delivery"), relay, 0), -70, 8);
+    CHECK(direct.count() == 4 && relayed.count() == 3, "a program on a device is heard directly, not through it");
+    from_lora(passed_on(host::announce_raw(others[5], "test", "l"), relay2, 2), -110, -10);
+    CHECK(relayed.count() == 3, "and its announce repeated by a relay is not entered");
+    from_lora(passed_on(host::announce_raw(others[5], "test", "m"), node_identity.hash(), 0), -50, 10);
+    CHECK(direct[3].samples == 1, "nor one that names this node as its device");
+    steps(60);
+    table = table_of(ask(DIRECT, collector, collector));
+    const Bytes program = table.mid(11, 49);
+    CHECK(table.size() == 11 + 4 * 33 + 16 && program.left(16) == others[5].hash() && program.data()[16] == 0x81 && program.data()[17] == 70
+          && program.mid(33, 16) == relay && table.mid(60, 16) == stranger.hash(), "its entry has its signal, and names the device");
+    // Path responses with one hop: the device's own answer, for itself and
+    // for a program on it.
+    from_lora(path_response(host::announce_raw(others[3], "test", "n")), -71, 8);
+    CHECK(direct.count() == 5 && direct[4].samples == 1 && !direct[4].on_device, "a node's own path response is a direct reception");
+    from_lora(path_response(passed_on(host::announce_raw(others[5], "test", "o"), relay, 0)), -72, 8);
+    CHECK(direct.count() == 5 && direct[3].samples == 2 && direct[3].on_device && relayed.count() == 3, "and so is its device's for a program on it");
 
     steps(60);
     Bytes fields = ask(TELEMETRY, collector, collector);

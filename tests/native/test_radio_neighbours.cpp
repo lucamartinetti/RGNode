@@ -22,6 +22,7 @@ static Id id(uint8_t n) {
 // The replies, read back from their description in RADIO_NEIGHBOURS.md.
 struct Row {
     int who, hops, medium, relay;      // identities by their first byte; relay -1 in the direct table
+    int device = -1;                   // the direct table: the device it runs on, -1 when none was named
     int rssi[4], snr[4];               // last, smoothed, lowest, highest; SNR in quarters
     unsigned samples, last, first;
 };
@@ -66,12 +67,14 @@ static Reply reply(const Tables& tables, uint8_t kind, uint32_t now, uint8_t ski
             check((which & 15) < relays.size(), "the relay is one of those named");
             row.relay = relays.at(which & 15);
         }
-        else { row.medium = number(at, 1); }
+        const bool on_device = !relayed && (*at & 0x80);
+        if (!relayed) { row.medium = number(at, 1) & 0x7F; }
         for (int& value : row.rssi) { value = -(int)number(at, 1); }
         for (int& value : row.snr)  { value = (int8_t)number(at, 1); }
         row.samples = number(at, 2);
         row.last = number(at, 3);
         row.first = number(at, 3);
+        if (on_device) { row.device = at[0]; at += 16; }
         out.rows.push_back(row);
     }
     check(at == end, "and ends where its last entry does");
@@ -121,6 +124,41 @@ static void test_bluetooth() {
     tables.heard_directly(id(2), BLE, NAN, NAN, 60);
     const Row row = direct(tables, 60).rows[0];
     check(are(row.rssi, -70, -70, -70, -70) && row.samples == 3 && row.last == 0, "a figure that comes later is the first, and stays when the next has none");
+}
+
+static void test_device() {
+    // A program on another device: the device's own frame, which names it.
+    Tables tables(0);
+    tables.heard_directly(id(1), LORA, -90, 5, 10, id(100));
+    tables.heard_directly(id(2), LORA, -80, 6, 20);
+    Reply r = direct(tables, 20);
+    check(r.length == 11 + 33 + 33 + 16 && r.rows.size() == 2 && r.rows[1].who == 1 && r.rows[1].device == 100 && r.rows[1].medium == 1, "a direct entry says which device it is on");
+    check(r.rows[0].who == 2 && r.rows[0].device == -1, "and one whose announce named none says so");
+    tables.heard_through(id(1), id(101), 3, LORA, -80, 9, 10 + DIRECT_COUNTS_S - 1);
+    check(relayed(tables, 10 + DIRECT_COUNTS_S).kept == 0, "it was heard directly: a relay's copies are not entered for six hours");
+
+    // The newest announce says the device; the entry stays one.
+    tables.heard_directly(id(1), LORA, -90, 5, 40, id(120));
+    tables.heard_directly(id(1), LORA, -90, 5, 30, id(110));
+    check(direct(tables, 40).kept == 2 && direct(tables, 40).rows[0].device == 120, "moved to another device: the newest announce's, in the same entry");
+    tables.heard_directly(id(1), LORA, -90, 5, 50);
+    check(direct(tables, 50).rows[0].device == -1, "or to none");
+
+    // How many fit a reply: eight with no device, seven with up to two, six
+    // with up to four, five with one each. All are reached, once each.
+    const unsigned fit[] = {8, 7, 7, 6, 6, 5, 5, 5, 5};
+    for (uint8_t devices = 0; devices <= 8; devices++) {
+        Tables full(0);
+        for (uint8_t i = 0; i < 16; i++) { full.heard_directly(id(i), LORA, -90, 5, 100 - i, i < devices ? (const uint8_t*)id(200) : nullptr); }
+        check(direct(full, 100).rows.size() == fit[devices], std::to_string(devices) + " with a device leave room for " + std::to_string(fit[devices]));
+    }
+    Tables full(0);
+    for (uint8_t i = 0; i < 16; i++) { full.heard_directly(id(i), LORA, -90, 5, 100 - i, id((uint8_t)(200 + i))); }
+    unsigned seen = 0, replies = 0;
+    for (; seen < 16 && replies < 16; replies++) {
+        for (const Row& row : direct(full, 100, (uint8_t)seen).rows) { check(row.who == (int)seen && row.device == 200 + (int)seen, "in order, each on its own"); seen++; }
+    }
+    check(seen == 16 && replies == 4, "a full table with a device each takes four replies");
 }
 
 static void test_smoothing_and_limits() {
@@ -250,6 +288,7 @@ static void test_request() {
 int main() {
     test_direct();
     test_bluetooth();
+    test_device();
     test_smoothing_and_limits();
     test_relayed();
     test_in_both();

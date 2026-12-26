@@ -56,7 +56,8 @@ static const uint8_t RELAYED_TABLE   = 0x12;
 // has been kept, in seconds (4). Entries follow, those heard last first, as
 // many as fit. Ages are in seconds, in 3 bytes.
 //   Direct: identity (16), medium, signal (8), samples (2), ages of the last
-//     and the first (3 each).
+//     and the first (3 each); with ON_DEVICE in the medium, the transport id
+//     of the device the node runs on follows (16).
 //   Relayed: first a count of relays and their transport ids (16 each); then
 //     entries: identity (16), hops, medium << 4 | which relay, signal (8),
 //     samples (2), ages of the last and the first (3 each).
@@ -66,6 +67,7 @@ static const size_t   HEADER_LENGTH  = 1 + 1 + 1 + 1 + 3 + 4;
 static const size_t   SIGNAL_LENGTH  = 8;
 static const size_t   DIRECT_LENGTH  = ID_LENGTH + 1 + SIGNAL_LENGTH + 2 + 3 + 3;
 static const size_t   RELAYED_LENGTH = ID_LENGTH + 1 + 1 + SIGNAL_LENGTH + 2 + 3 + 3;
+static const uint8_t  ON_DEVICE      = 0x80;       // in a direct entry's medium: its device follows
 static const uint8_t  RELAYS_MAX     = 15;         // what the relay's four bits count to
 static const uint32_t AGE_MAX        = 0xFFFFFF;   // the longest age said: this long, or longer
 static const uint8_t  RSSI_NONE      = 0xFF;       // no figure
@@ -153,6 +155,8 @@ struct Heard {
 
 struct Direct : Heard {
     uint8_t id[ID_LENGTH] = {};
+    uint8_t device[ID_LENGTH] = {};
+    bool    on_device = false;       // the newest announce named one
     uint8_t medium = 0;
 };
 
@@ -224,14 +228,19 @@ class Tables {
 public:
     explicit Tables(uint32_t now) : _since(now) {}
 
-    // An announce straight from the node that made it. One entry for each
+    // An announce straight from the device it was made on. `device` is that
+    // device's transport id, when the announce named it: a program's does,
+    // that another Reticulum on the device sent for it. One entry for each
     // medium: their figures do not compare.
-    void heard_directly(const uint8_t id[ID_LENGTH], uint8_t medium, float rssi, float snr, uint32_t at) {
+    void heard_directly(const uint8_t id[ID_LENGTH], uint8_t medium, float rssi, float snr, uint32_t at, const uint8_t* device = nullptr) {
         Direct* entry = _direct.find_or_make([&](const Direct& e) { return e.medium == medium && memcmp(e.id, id, ID_LENGTH) == 0; }, at);
         if (entry == nullptr) { return; }
         memcpy(entry->id, id, ID_LENGTH);
         entry->medium = medium;
-        entry->add(rssi, snr, at);
+        if (entry->add(rssi, snr, at)) {
+            entry->on_device = device != nullptr;
+            if (device != nullptr) { memcpy(entry->device, device, ID_LENGTH); }
+        }
     }
 
     // An announce that a relay passed on; the signal is the relay's. One
@@ -265,12 +274,14 @@ private:
         _direct.order(order);
         uint8_t* at = out;
         _direct.write_header(at, DIRECT_TABLE, skip, since(_since, now));
-        for (uint8_t i = skip; i < _direct.count() && at + DIRECT_LENGTH <= out + REPLY_MAX; i++) {
+        for (uint8_t i = skip; i < _direct.count(); i++) {
             const Direct& entry = _direct[order[i]];
+            if (at + DIRECT_LENGTH + (entry.on_device ? ID_LENGTH : 0) > out + REPLY_MAX) { break; }
             memcpy(at, entry.id, ID_LENGTH);
             at += ID_LENGTH;
-            *at++ = entry.medium;
+            *at++ = (uint8_t)(entry.medium | (entry.on_device ? ON_DEVICE : 0));
             entry.write(at, now);
+            if (entry.on_device) { memcpy(at, entry.device, ID_LENGTH); at += ID_LENGTH; }
         }
         return at - out;
     }

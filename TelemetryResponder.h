@@ -197,27 +197,33 @@ static void ask_for(Requester& requester) {
 // The tables' clock, in seconds: time since start, which nothing sets.
 static uint32_t neighbour_clock() { return (uint32_t)(RNS::ingress_clock() / 1000); }
 
-// Transport hands over each copy of an announce that a radio received, once
-// its signature is good (Transport.h, set_radio_announce_callback()). The
-// identity is so proven; what the header says is not signed: the hops, and
-// the transport id of the relay that passed it on. With no transport id and
-// one hop counted, the frame came straight from its sender. With hops and no
-// transport id nobody can be named, and it is left out.
+// Transport hands every announce here that came by radio and whose signature
+// is good, each copy of it (Transport::set_radio_announce_callback()).
+// It carries the public key of the identity that made it, and, passed on, the
+// transport id of who sent this copy. The identity is proven; the hops and
+// the transport id are not signed.
+//
+// One hop counted: the device it was made on sent the frame itself. Its
+// header names that device when the announce is a program's and the device's
+// shared Reticulum instance sent it, which does not count a hop. More hops:
+// the one named is a relay. With hops and nobody named it is left out.
+//
+// A relay's answer to a path request is an announce out of its path table,
+// of any age: it does not say that the node was heard, and is not entered.
+// With one hop the device sent it, and was heard.
 static void on_radio_announce(const RNS::Packet& packet, const RNS::RadioSignal& signal) {
     if (!started() || state->neighbours == nullptr) { return; }
     static_assert(RadioNeighbours::LORA == RNS::RadioSignal::LORA && RadioNeighbours::BLE == RNS::RadioSignal::BLE, "the media are the same");
+    const bool straight = packet.hops() == 1, named = packet.header_type() == RNS::Type::Packet::HEADER_2;
+    if (!straight && (!named || packet.context() == RNS::Type::Packet::PATH_RESPONSE)) { return; }
     const RNS::Bytes& own = RNS::Transport::identity().hash();
+    const RNS::Bytes& sender = packet.transport_id();
+    if (named && (sender.size() != RadioNeighbours::ID_LENGTH || sender == own)) { return; }
     const RNS::Bytes id = RNS::Identity::truncated_hash(packet.data().left(RNS::Type::Identity::KEYSIZE / 8));
     if (id == own) { return; }
     const uint32_t at = (uint32_t)(signal.at / 1000);
-    if (packet.header_type() == RNS::Type::Packet::HEADER_2) {
-        const RNS::Bytes& relay = packet.transport_id();
-        if (relay.size() != RadioNeighbours::ID_LENGTH || relay == own) { return; }
-        state->neighbours->heard_through(id.data(), relay.data(), packet.hops(), signal.medium, signal.rssi, signal.snr, at);
-    }
-    else if (packet.hops() == 1) {
-        state->neighbours->heard_directly(id.data(), signal.medium, signal.rssi, signal.snr, at);
-    }
+    if (straight) { state->neighbours->heard_directly(id.data(), signal.medium, signal.rssi, signal.snr, at, named ? sender.data() : nullptr); }
+    else { state->neighbours->heard_through(id.data(), sender.data(), packet.hops(), signal.medium, signal.rssi, signal.snr, at); }
 }
 
 // The tables; nullptr with telemetry or the neighbours turned off.
